@@ -3,9 +3,12 @@
 // panel re-renders on every state change (the host wiring calls render()
 // on each pedal setParam and ownership change; the 250 ms poll is only the
 // safety net) and skips a control the host user is currently dragging — a
-// phone update must not yank the slider from under the host's finger.
+// phone update must not yank the knob from under the host's finger.
+// Each knob renders as an amp-style dial (same geometry as the phone,
+// src/shared/pedal.ts); the range input stays in the DOM as the value
+// holder — visually hidden, but still the one routing path into onSet.
 
-import { PEDAL_KNOBS, formatPedalValue } from '../shared/pedal.ts'
+import { PEDAL_KNOBS, formatPedalValue, knobAngle, knobDragValue, type PedalKnob } from '../shared/pedal.ts'
 
 export interface PedalOwner {
   id: string
@@ -16,8 +19,12 @@ export class PedalPanel {
   private readonly ownerEl: HTMLElement
   private readonly valueEls = new Map<string, HTMLElement>()
   private readonly inputs = new Map<string, HTMLInputElement>()
+  private readonly indicators = new Map<string, HTMLElement>()
   private readonly buttons = new Map<string, HTMLButtonElement>()
   private readonly dragging = new Set<string>()
+  /** The single live dial drag (host input is one mouse). */
+  private drag: { knob: PedalKnob; input: HTMLInputElement; ind: HTMLElement; x0: number; y0: number; v0: number } | null =
+    null
 
   constructor(
     private readonly root: HTMLElement,
@@ -29,12 +36,17 @@ export class PedalPanel {
     this.ownerEl.className = 'pedal-owner'
     this.root.append(this.ownerEl)
 
+    const rack = document.createElement('div')
+    rack.className = 'pedal-knobs'
+    this.root.append(rack)
+
     for (const knob of PEDAL_KNOBS) {
-      const row = document.createElement('div')
-      row.className = 'pedal-row'
+      const cell = document.createElement('div')
+      cell.className = 'pedal-knob'
       const label = document.createElement('label')
+      label.className = 'pedal-name'
       label.textContent = `${knob.label}:`
-      row.append(label)
+      cell.append(label)
       if (knob.toggle) {
         const btn = document.createElement('button')
         btn.type = 'button'
@@ -46,8 +58,43 @@ export class PedalPanel {
           this.render()
         })
         this.buttons.set(knob.id, btn)
-        row.append(btn)
+        cell.append(btn)
       } else {
+        const dial = document.createElement('div')
+        dial.className = 'pedal-dial'
+        const ind = document.createElement('div')
+        ind.className = 'pedal-ind'
+        dial.append(ind)
+        this.indicators.set(knob.id, ind)
+        dial.addEventListener('pointerdown', (e) => {
+          this.dragging.add(knob.id)
+          try {
+            dial.setPointerCapture(e.pointerId)
+          } catch {
+            // pointer already gone — the drag simply ends on the next move
+          }
+          this.drag = {
+            knob,
+            input,
+            ind,
+            x0: e.clientX,
+            y0: e.clientY,
+            v0: this.getValues()[knob.id] ?? knob.default,
+          }
+        })
+        dial.addEventListener('pointermove', (e) => {
+          const d = this.drag
+          if (!d || d.knob.id !== knob.id) return
+          const v = knobDragValue(d.knob, d.v0, e.clientX - d.x0, e.clientY - d.y0)
+          // the input is the router: assigning clamps to its min/max,
+          // the input event runs the same onSet path as the phone-driven turn
+          d.input.value = String(v)
+          d.input.dispatchEvent(new Event('input'))
+          d.ind.style.transform = `rotate(${knobAngle(d.knob, v)}deg)`
+        })
+        cell.append(dial)
+
+        // value holder + routing input (hidden, see the #pedal CSS in host.html)
         const input = document.createElement('input')
         input.type = 'range'
         input.min = String(knob.min)
@@ -55,24 +102,24 @@ export class PedalPanel {
         input.step = String((knob.max - knob.min) / 100)
         input.dataset.knob = knob.id
         input.addEventListener('input', () => this.onSet(knob.id, Number(input.value)))
-        input.addEventListener('pointerdown', () => this.dragging.add(knob.id))
         this.inputs.set(knob.id, input)
-        row.append(input)
+        cell.append(input)
       }
       const value = document.createElement('span')
       value.className = 'pedal-v'
       value.dataset.knob = knob.id
-      row.append(value)
+      cell.append(value)
       this.valueEls.set(knob.id, value)
-      this.root.append(row)
+      rack.append(cell)
     }
-    // pointer capture keeps the drag alive outside the input — release ends it
+    // pointer capture keeps the drag alive outside the dial — release ends it
     window.addEventListener('pointerup', this.endDrag)
     window.addEventListener('pointercancel', this.endDrag)
   }
 
   private readonly endDrag = (): void => {
     this.dragging.clear()
+    this.drag = null
   }
 
   render(): void {
@@ -88,6 +135,8 @@ export class PedalPanel {
       if (this.dragging.has(knob.id)) continue
       const input = this.inputs.get(knob.id)
       if (input) input.value = String(v)
+      const ind = this.indicators.get(knob.id)
+      if (ind) ind.style.transform = `rotate(${knobAngle(knob, v)}deg)`
       const btn = this.buttons.get(knob.id)
       if (btn) btn.classList.toggle('on', v >= 0.5)
     }

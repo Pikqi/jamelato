@@ -5,62 +5,125 @@
   <title>Jam Elato — host</title>
   <style>
     :root { color-scheme: dark; }
-    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #111; color: #eee; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font: 17px/1.5 system-ui, sans-serif;
+      background: #0d0d0f; color: #ecebe9;
+    }
     /* visualizer: vertical oscilloscope overlay, 80% of the viewport wide,
        centered — does not block clicks */
     #visualizer {
       position: fixed; top: 0; left: 10%; width: 80%; height: 100vh;
       pointer-events: none; z-index: 3;
     }
-    header { display: flex; gap: 12px; padding: 10px 14px; align-items: baseline; }
-    h1 { font-size: 16px; margin: 0; }
-    #status { margin-left: auto; font-size: 12px; color: #8f8; }
-    section { padding: 0 14px 10px; }
-    h2 { font-size: 13px; color: #aaa; margin: 10px 0 4px; }
-    #audioState { font: 13px/1.6 monospace; color: #cec; }
+    header {
+      display: flex; gap: 16px; padding: 22px 36px; align-items: baseline;
+    }
+    h1 { font-size: 26px; margin: 0; font-weight: 600; }
+    #status { margin-left: auto; font-size: 16px; color: #8f8; }
+    main {
+      max-width: 1240px; margin: 0 auto; padding: 0 36px 44px;
+      display: flex; flex-direction: column; gap: 24px;
+    }
+    section.panel {
+      background: #17171b; border: 1px solid #2a2a30; border-radius: 16px;
+      padding: 22px 28px;
+    }
+    h2 {
+      font-size: 15px; font-weight: 600; color: #8a8a92;
+      text-transform: uppercase; letter-spacing: 2.5px;
+      margin: 0 0 16px;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    /* the room is the hero: QR + code readable from across the room */
+    .room-hero { display: flex; gap: 36px; align-items: center; }
+    #roomCode {
+      font: 700 64px/1.1 monospace; letter-spacing: 14px; color: #fff;
+    }
+    #joinUrl { font: 16px monospace; color: #8f8; margin-top: 8px; }
+    #audioState { font: 16px/1.7 monospace; color: #cec; margin: 0; }
+    .tempo { display: flex; gap: 14px; align-items: center; }
+    #bpm {
+      background: #101014; color: #eee; border: 1px solid #3a3a42;
+      border-radius: 8px; padding: 8px 12px; font: 18px monospace; width: 6em;
+    }
+    /* the pedal rack: same amp-knob geometry as the phone (shared/pedal.ts) */
+    #pedal { user-select: none; }
+    #pedal .pedal-owner { font: 16px/1.4 monospace; color: #ff8; margin-bottom: 18px; }
+    #pedal .pedal-knobs {
+      display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-start;
+    }
+    #pedal .pedal-knob { width: 120px; text-align: center; }
+    #pedal .pedal-name {
+      display: block; font: 15px monospace; color: #9a9aa2; margin-bottom: 12px;
+    }
+    #pedal .pedal-dial {
+      position: relative; width: 96px; height: 96px; margin: 0 auto;
+      border-radius: 50%; border: 3px solid #0a0a0a;
+      background: radial-gradient(circle at 35% 30%, #4d4d4d, #191919 65%);
+      box-shadow: 0 6px 14px rgba(0,0,0,.55), inset 0 2px 3px rgba(255,255,255,.18);
+      cursor: grab; touch-action: none;
+    }
+    #pedal .pedal-dial:active { cursor: grabbing; }
+    #pedal .pedal-ind {
+      position: absolute; left: 50%; top: 7px; width: 6px; height: 20px;
+      margin-left: -3px; border-radius: 3px; background: #f5f5f5;
+      transform-origin: 50% 41px; box-shadow: 0 0 2px #000;
+    }
+    #pedal .pedal-v {
+      display: block; margin-top: 12px; font: 600 16px monospace; color: #8f8;
+      font-variant-numeric: tabular-nums;
+    }
+    /* the routing input stays in the DOM and focusable — invisible only */
+    #pedal input[type="range"] {
+      position: absolute; width: 1px; height: 1px; opacity: 0;
+      pointer-events: none; margin: 0;
+    }
+    #pedal .pbtn {
+      font: 15px monospace; color: #ddd; background: #262626;
+      border: 1px solid #3a3a3a; border-radius: 10px; padding: 12px 18px;
+      cursor: pointer;
+    }
+    #pedal .pbtn:hover { border-color: #666; }
+    #pedal .pbtn.pedal-bypass.on {
+      color: #111; background: #e05d5d; border-color: #e05d5d;
+    }
     #players {
-      font: 13px/1.6 monospace;
-      display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-      gap: 10px; align-items: start;
+      font: 16px/1.7 monospace;
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 16px; align-items: start;
     }
     .pcard {
-      background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 10px;
-      padding: 10px 12px;
+      background: #101014; border: 1px solid #2a2a30; border-radius: 12px;
+      padding: 16px 20px;
     }
-    .phead { color: #fff; }
-    .pins { color: #ff8; margin-left: 6px; }
-    .pstats { color: #8b8; margin-left: 6px; }
-    .pnums { color: #ada; margin: 2px 0; }
-    .loopwrap { position: relative; margin-top: 8px; }
-    .pscope { display: block; width: 100%; height: 28px; margin-top: 8px; }
-    .loopgrid { display: grid; gap: 2px; }
-    .loopcell { height: 9px; border-radius: 2px; background: #2a2a2a; }
+    .phead { color: #fff; font-size: 17px; }
+    .pins { color: #ff8; margin-left: 8px; }
+    .pstats { color: #8b8; margin-left: 8px; }
+    .pnums { color: #ada; margin: 4px 0; }
+    .loopwrap { position: relative; margin-top: 10px; }
+    .pscope { display: block; width: 100%; height: 36px; margin-top: 10px; }
+    .loopgrid { display: grid; gap: 3px; }
+    .loopcell { height: 12px; border-radius: 3px; background: #26262c; }
     .loopcell.hit { background: #8f8; }
     .loopplay {
-      position: absolute; top: -3px; bottom: -3px; width: 2px;
+      position: absolute; top: -4px; bottom: -4px; width: 2px;
       background: #fff; border-radius: 1px;
     }
     .pcard.muted { opacity: 0.45; }
-    .pcard.soloed { border-color: #ffd24a; }
-    .pctl { display: flex; gap: 6px; margin-top: 8px; }
+    .pcard.soloed { border-color: #ffd24a; box-shadow: 0 0 0 1px #ffd24a; }
+    .pctl { display: flex; gap: 10px; margin-top: 12px; }
     .pbtn {
-      font: 12px monospace; color: #ddd; background: #262626;
-      border: 1px solid #3a3a3a; border-radius: 6px; padding: 2px 10px;
+      font: 14px monospace; color: #ddd; background: #262626;
+      border: 1px solid #3a3a3a; border-radius: 8px; padding: 6px 16px;
       cursor: pointer;
     }
     .pbtn:hover { border-color: #666; }
     .pbtn.mute.on { color: #111; background: #e05d5d; border-color: #e05d5d; }
     .pbtn.solo.on { color: #111; background: #ffd24a; border-color: #ffd24a; }
-    .pbtn.pedal-bypass.on { color: #111; background: #e05d5d; border-color: #e05d5d; }
-    #pedal { font: 13px/1.8 monospace; }
-    #pedal .pedal-owner { color: #ff8; }
-    #pedal .pedal-row { display: flex; gap: 10px; align-items: center; }
-    #pedal .pedal-row label { width: 64px; color: #aaa; }
-    #pedal .pedal-row input[type="range"] { width: 220px; }
-    #pedal .pedal-v { color: #8f8; min-width: 7em; }
     #log {
-      margin: 0 14px 14px; padding: 8px; background: #1a1a1a; border-radius: 8px;
-      height: 45vh; overflow: auto; white-space: pre-wrap; font: 11px/1.5 monospace;
+      margin: 0; font: 13px/1.6 monospace; color: #b9b9bd;
+      height: 26vh; overflow: auto; white-space: pre-wrap;
     }
   </style>
 </head>
@@ -70,36 +133,43 @@
     <h1>Jam Elato — host tab</h1>
     <span id="status">connecting…</span>
   </header>
-  <section>
-    <h2>Room (phones scan the QR — same WiFi network)</h2>
-    <div style="display: flex; gap: 14px; align-items: center;">
-      <div id="qr"></div>
-      <div>
-        <div id="roomCode" style="font: 700 28px/1.2 monospace; letter-spacing: 6px; color: #fff;">—</div>
-        <div id="joinUrl" style="font: 12px monospace; color: #8f8; margin-top: 2px;"></div>
+  <main>
+    <section class="panel">
+      <h2>Room (phones scan the QR — same WiFi network)</h2>
+      <div class="room-hero">
+        <div id="qr"></div>
+        <div>
+          <div id="roomCode">—</div>
+          <div id="joinUrl"></div>
+        </div>
       </div>
+    </section>
+    <div class="row">
+      <section class="panel">
+        <h2>Audio</h2>
+        <pre id="audioState">context: —</pre>
+      </section>
+      <section class="panel">
+        <h2>Tempo (shared by everyone — the drums align to it)</h2>
+        <div class="tempo">
+          <label for="bpm" style="font-size: 17px;">BPM:</label>
+          <input id="bpm" type="number" min="60" max="180" step="1" value="100">
+        </div>
+      </section>
     </div>
-  </section>
-  <section>
-    <h2>Audio</h2>
-    <pre id="audioState">context: —</pre>
-  </section>
-  <section>
-    <h2>Tempo (shared by everyone — the drums align to it)</h2>
-    <label for="bpm" style="font-size: 14px;">BPM:</label>
-    <input id="bpm" type="number" min="60" max="180" step="1" value="100"
-      style="background: #1a1a1a; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 6px 8px; font: 14px monospace;">
-  </section>
-  <section>
-    <h2>Pedal (shared FX — one phone owns it, the host can turn it too)</h2>
-    <div id="pedal"></div>
-  </section>
-  <section>
-    <h2>Phones (instrumentation)</h2>
-    <div id="players">(nobody yet)</div>
-  </section>
-  <h2 style="padding: 0 14px; font-size: 13px; color: #aaa; margin: 10px 0 4px;">Message flow</h2>
-  <pre id="log"></pre>
+    <section class="panel">
+      <h2>Pedal (shared FX — one phone owns it, the host can turn it too)</h2>
+      <div id="pedal"></div>
+    </section>
+    <section class="panel">
+      <h2>Phones (instrumentation)</h2>
+      <div id="players">(nobody yet)</div>
+    </section>
+    <section class="panel">
+      <h2>Message flow</h2>
+      <pre id="log"></pre>
+    </section>
+  </main>
   <script type="module" src="/src/host/host.ts"></script>
 </body>
 </html>

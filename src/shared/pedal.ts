@@ -60,3 +60,21 @@ export function applyPedalValues(state: Record<string, number>, values: Record<s
 export function formatPedalValue(knob: PedalKnob, v: number): string {
   return knob.format ? knob.format(v) : String(Math.round(v))
 }
+
+/** Drag distance (px) for a knob's full value range — on either axis. */
+const DRAG_PX = 250
+
+/** Indicator sweep for a knob value: −135° at min, +135° at max — the
+ *  classic amp-knob arc with the gap at the bottom. Shared by the phone
+ *  knob UI and the host panel so both show the same dial. */
+export function knobAngle(knob: PedalKnob, v: number): number {
+  const t = (clampPedalValue(knob, v) - knob.min) / (knob.max - knob.min)
+  return -135 + 270 * t
+}
+
+/** Value after a knob drag of dx/dy pixels: BOTH axes turn the knob —
+ *  up and right increase, down and left decrease (whichever the thumb
+ *  finds natural). Clamping happens at the value's consumer. */
+export function knobDragValue(knob: PedalKnob, v0: number, dx: number, dy: number): number {
+  return v0 + ((dx - dy) / DRAG_PX) * (knob.max - knob.min)
+}

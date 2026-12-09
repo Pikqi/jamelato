@@ -7,10 +7,12 @@ import {
   clampPedalValue,
   defaultPedalState,
   formatPedalValue,
+  knobAngle,
+  knobDragValue,
   pedalKnob,
 } from '../src/shared/pedal.ts'
 import { confirmPedalOwner } from '../src/host/pedal.ts'
-import { Pedal, knobAngle, knobDragValue } from '../src/phone/pedal.ts'
+import { Pedal } from '../src/phone/pedal.ts'
 import type { ParamMsg } from '../src/shared/protocol.ts'
 import { channelFor, CH_CTRL, CH_EVENTS } from '../src/shared/rtc.ts'
 
