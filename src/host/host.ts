@@ -151,7 +151,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r26: any disconnect releases the player on every engine — a loop outlives an instrument switch, not its player'
+const REV = 'r27: big-screen host page — visualizer capped at 80% width, amp-style pedal knobs on the host panel'
 
 const bus = new Bus(
   true,
