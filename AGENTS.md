@@ -198,9 +198,7 @@ stays in the POC repo as a reference.
 
 ## Debug handles (used by e2e tests — do not remove)
 
-- host: `window.__elato` = `{audio, instruments, dashboard, bus, hub}`;
-  the first line of `#log` is the host code revision (`REV` in host.ts)
+- host: `window.__elato` = `{audio, instruments, dashboard, bus, hub}`
 - phone: `window.__elato` = `{instrument, mounted, bus}` (the mounted
   instrument instance — for pad that is the `Pad`), `window.__pongs`
   counter; held notes are read via `mounted.activeIds()`
-- when changing host behavior, bump `REV` in `src/host/host.ts`
