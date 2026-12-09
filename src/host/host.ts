@@ -22,7 +22,6 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)
 
 const statusEl = $('#status')
 const logEl = $('#log')
-const audioBtn = $<HTMLButtonElement>('#audioBtn')
 const bpmInput = $<HTMLInputElement>('#bpm')
 
 const audio = new AudioHost()
@@ -91,7 +90,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r17: English UI; the phone remembers name + instrument (localStorage)'
+const REV = 'r18: no enable-sound button — the AudioContext resumes on the first page gesture'
 
 const bus = new Bus(
   true,
@@ -225,21 +224,12 @@ const bus = new Bus(
   },
 )
 
-// Audio unlocks on the first click in the host tab (browser autoplay
-// policy); note messages still try to resume afterwards.
-const unlock = () => {
-  audio.resume().then(
-    () => {
-      audioBtn.textContent = 'sound: on'
-      audioBtn.disabled = true
-    },
-    () => {
-      audioBtn.textContent = 'sound: failed — click again'
-    },
-  )
+// Audio unlocks on the first user gesture anywhere in the page (browser
+// autoplay policy — any tap, touch or keypress counts); #audioState shows
+// the context state, note messages still create it lazily (AudioHost.ensure).
+for (const ev of ['pointerdown', 'keydown', 'touchstart'] as const) {
+  document.addEventListener(ev, () => void audio.resume(), { once: true })
 }
-audioBtn.addEventListener('click', unlock)
-document.addEventListener('pointerdown', () => void audio.resume(), { once: true })
 
 /** Host audio output latency (ms, 0 when the browser does not report it)
  *  — broadcast with the grid so the phone playhead shows what is
