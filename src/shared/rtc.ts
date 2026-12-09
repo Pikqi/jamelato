@@ -1,7 +1,9 @@
 // P2P layer: channel configuration and shared helpers for the hub and
-// the phone. No STUN/TURN — ICE 'host' candidates (mDNS .local on the
-// LAN) are expected to suffice; a public STUN fallback applies only to
-// networks where multicast fails.
+// the phone. LAN host candidates (mDNS .local) are the fast path; public
+// STUN is configured as a fallback because real networks (guest SSIDs,
+// AP/client isolation, blocked multicast) can have no usable host
+// candidate at all — without srflx candidates ICE fails silently there.
+// Loopback tests never touch the STUN servers; the field does.
 //
 // Two channels per connection:
 //  - ctrl   — ordered + reliable: hello/welcome, ping/pong, state
@@ -29,9 +31,16 @@ export function channelFor(msg: Record<string, unknown> | null | undefined): str
   return CH_CTRL
 }
 
-/** PeerConnection without iceServers — LAN host candidates only. */
+/** Public STUN fallback (exported for the config test): on a healthy LAN
+ *  the mDNS host candidates win and STUN is never contacted; on guest or
+ *  isolated networks srflx candidates are the only possible path. */
+export const ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+]
+
 export function newPeerConnection(): RTCPeerConnection {
-  return new RTCPeerConnection({ iceServers: [] })
+  return new RTCPeerConnection({ iceServers: ICE_SERVERS })
 }
 
 export function createCtrlChannel(pc: RTCPeerConnection): RTCDataChannel {

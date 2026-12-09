@@ -84,7 +84,18 @@ interface PeerChannels {
   ctrl: RTCDataChannel | null
   events: RTCDataChannel | null
   ice: IceQueue
+  /** Deadline for the setup (see startPeer) — ICE can hang forever
+   *  without ever reaching 'failed'. */
+  setupTimer: ReturnType<typeof setTimeout> | null
 }
+
+/** A failed setup is retried through signaling at most this many times
+ *  (with backoff); a hopeless network must not spin hot. */
+const MAX_SETUP_RETRIES = 3
+const SETUP_RETRY_MS = [2000, 5000, 10000]
+/** Whole-setup deadline per attempt — covers ICE that neither fails nor
+ *  completes (no candidates, blocked ports). */
+const SETUP_TIMEOUT_MS = 15000
 
 export class PhoneBus implements BusImpl {
   onOpen: (() => void) | null = null
@@ -97,6 +108,9 @@ export class PhoneBus implements BusImpl {
   private roomTimer: ReturnType<typeof setTimeout> | null = null
   private pongTimer: ReturnType<typeof setInterval> | null = null
   private lastPong = 0
+  /** Failed setups since the last successful link-up (bounded retry). */
+  private setupFails = 0
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
   /** for e2e/debug: signaling messages from the server (error/…) */
   onSigNote: ((line: string) => void) | null = null
 
@@ -141,8 +155,10 @@ export class PhoneBus implements BusImpl {
     this.closed = true
     if (this.roomTimer !== null) clearTimeout(this.roomTimer)
     if (this.pongTimer !== null) clearInterval(this.pongTimer)
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer)
     this.sig.close()
     if (this.peer) {
+      this.clearSetupTimer(this.peer)
       try {
         this.peer.pc.close()
       } catch {
@@ -196,6 +212,7 @@ export class PhoneBus implements BusImpl {
   private startPeer(sdp: string): void {
     // duplicate offer (host tab reload?) — shut down the old one first
     if (this.peer) {
+      this.clearSetupTimer(this.peer)
       this.onStatus(false)
       try {
         this.peer.pc.close()
@@ -205,9 +222,14 @@ export class PhoneBus implements BusImpl {
       this.peer = null
     }
     const pc = newPeerConnection()
-    const peer: PeerChannels = { pc, ctrl: null, events: null, ice: new IceQueue() }
+    const peer: PeerChannels = { pc, ctrl: null, events: null, ice: new IceQueue(), setupTimer: null }
     this.peer = peer
     this.lastPong = 0
+    // ICE can hang forever without ever reaching 'failed' (no usable
+    // candidate pair): the setup gets one deadline, then counts as failed
+    peer.setupTimer = setTimeout(() => {
+      if (this.peer === peer && !this.up) this.failSetup(peer)
+    }, SETUP_TIMEOUT_MS)
 
     pc.ondatachannel = (e) => {
       const ch = e.channel
@@ -225,7 +247,10 @@ export class PhoneBus implements BusImpl {
       ch.onclose = () => {
         // ctrl carries the connection — its end means the jam is over;
         // the events channel is unreliable and not closed separately
-        if (ch.label === 'ctrl') this.teardown()
+        if (ch.label === 'ctrl' && this.peer === peer) {
+          if (this.up) this.teardown()
+          else this.failSetup(peer)
+        }
       }
       ch.onopen = () => this.maybeLinkUp(peer)
     }
@@ -234,7 +259,9 @@ export class PhoneBus implements BusImpl {
       if (e.candidate) this.sig.send({ type: 'ice', to: 'host', candidate: e.candidate })
     }
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') this.teardown()
+      if (pc.connectionState !== 'failed' || this.peer !== peer) return
+      if (this.up) this.teardown()
+      else this.failSetup(peer)
     }
 
     pc.setRemoteDescription({ type: 'offer', sdp })
@@ -244,7 +271,45 @@ export class PhoneBus implements BusImpl {
         this.sig.send({ type: 'answer', to: 'host', sdp: pc.localDescription?.sdp })
         await peer.ice.flushTo(pc)
       })
-      .catch(() => this.teardown())
+      .catch(() => {
+        if (this.peer === peer) {
+          if (this.up) this.teardown()
+          else this.failSetup(peer)
+        }
+      })
+  }
+
+  private clearSetupTimer(peer: PeerChannels): void {
+    if (peer.setupTimer !== null) {
+      clearTimeout(peer.setupTimer)
+      peer.setupTimer = null
+    }
+  }
+
+  /** Setup failed before the channels ever opened (ICE failed, or the
+   *  setup deadline passed): bounded retry through signaling (a new offer)
+   *  with backoff. Past the limit the phone stays idle — a hopeless
+   *  network must not spin hot, the user has to act (reload, different
+   *  WiFi). A link-up resets the counter, so a later mid-jam drop starts
+   *  fresh. */
+  private failSetup(peer: PeerChannels): void {
+    if (this.peer !== peer) return
+    this.clearSetupTimer(peer)
+    try {
+      peer.pc.close()
+    } catch {
+      // already closed
+    }
+    this.peer = null
+    this.up = false
+    this.onStatus(false)
+    this.setupFails++
+    if (this.setupFails > MAX_SETUP_RETRIES || this.closed) return
+    const delay = SETUP_RETRY_MS[Math.min(this.setupFails - 1, SETUP_RETRY_MS.length - 1)]
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      if (!this.closed) this.sig.reconnect()
+    }, delay)
   }
 
   private maybeLinkUp(peer: PeerChannels): void {
@@ -256,6 +321,8 @@ export class PhoneBus implements BusImpl {
 
   private linkUp(peer: PeerChannels): void {
     if (this.up || this.peer !== peer) return
+    this.clearSetupTimer(peer)
+    this.setupFails = 0 // a mid-jam drop later starts the retry budget fresh
     this.up = true
     this.lastPong = Date.now()
     this.onStatus(true)
@@ -266,7 +333,12 @@ export class PhoneBus implements BusImpl {
    *  signaling again (new socket → new join → the host makes a new offer;
    *  ~1–2 s of ICE/DTLS). */
   private teardown(): void {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
     if (this.peer) {
+      this.clearSetupTimer(this.peer)
       try {
         this.peer.pc.close()
       } catch {

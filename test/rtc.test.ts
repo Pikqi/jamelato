@@ -1,6 +1,6 @@
 // Unit tests for message-to-channel routing (rtc.ts): node --experimental-strip-types test/rtc.test.ts
 // note off MUST go on the reliable ctrl channel — a lost off = a stuck voice forever.
-import { CH_CTRL, CH_EVENTS, channelFor } from '../src/shared/rtc.ts'
+import { CH_CTRL, CH_EVENTS, ICE_SERVERS, channelFor } from '../src/shared/rtc.ts'
 
 let pass = 0
 const fail: string[] = []
@@ -38,6 +38,15 @@ eq('drumloop → ctrl (must be reliable)', channelFor({ type: 'drumloop', bars: 
 // follow it; a lost push is corrected by the next host turn
 eq('pedal state push → ctrl', channelFor({ type: 'pedal', values: { drive: 0.5 }, t: 0 }), CH_CTRL)
 eq('unknown type → ctrl (reliable)', channelFor({ type: 'future-drum' }), CH_CTRL)
+
+// ICE config: public STUN must be configured — on guest/isolated WiFi the
+// LAN host candidates never connect and srflx is the only fallback path
+eq('ICE config: at least two STUN servers', ICE_SERVERS.length >= 2, true)
+eq(
+  'ICE config: all servers are stun: URLs (no TURN credentials in the bundle)',
+  ICE_SERVERS.every((s) => String(s.urls).startsWith('stun:')),
+  true,
+)
 
 if (fail.length > 0) {
   console.error('FAIL\n' + fail.join('\n'))

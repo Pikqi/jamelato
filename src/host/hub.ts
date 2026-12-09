@@ -291,7 +291,14 @@ export class HostBus {
     }
     pc.oniceconnectionstatechange = () => {
       peer.stats.ice = pc.iceConnectionState
-      if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') dead()
+      if (pc.iceConnectionState === 'failed') {
+        // field debugging needs this line: a phone stuck on "connecting…"
+        // with no card on the host is almost always this
+        this.logSink?.(
+          `${peer.playerId}: ICE failed — no usable network path (guest/isolated WiFi often blocks direct connections)`,
+        )
+        dead()
+      } else if (pc.iceConnectionState === 'closed') dead()
     }
 
     pc.createOffer()

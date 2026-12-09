@@ -151,7 +151,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r23: pedal mirror refreshes on every state change (host turns included)'
+const REV = 'r24: public STUN fallback, bounded phone-side ICE retry, ICE failures logged on the host'
 
 const bus = new Bus(
   true,
