@@ -106,6 +106,8 @@ interface Room {
 }
 
 const rooms = new Map<string, Room>()
+/** socket → its room; the inverse of Room, kept in sync by join/leave paths */
+const memberOf = new Map<Socket, { room: Room; code: string }>()
 
 function parseJson(text: string): Record<string, unknown> | null {
   try {
@@ -123,15 +125,16 @@ function send(socket: Socket | null | undefined, obj: unknown): void {
 }
 
 function roomOf(socket: Socket): { room: Room; code: string } | null {
-  for (const [code, room] of rooms) {
-    if (room.host === socket || room.phones.has(socket)) return { room, code }
-  }
-  return null
+  return memberOf.get(socket) ?? null
 }
 
 function destroyRoom(code: string, room: Room): void {
   // host is gone — notify phones and drop the room
-  for (const [socket] of room.phones) send(socket, { type: 'leave', id: 'host' })
+  for (const [socket] of room.phones) {
+    send(socket, { type: 'leave', id: 'host' })
+    memberOf.delete(socket)
+  }
+  if (room.host) memberOf.delete(room.host)
   rooms.delete(code)
   console.log(`[sig] room ${code} gone (host left)`)
 }
@@ -175,6 +178,7 @@ function onMessage(socket: Socket, text: string): void {
 function phoneGone(code: string, room: Room, socket: Socket): void {
   const info = room.phones.get(socket)
   room.phones.delete(socket)
+  memberOf.delete(socket)
   if (room.phones.size === 0 && room.host === null) rooms.delete(code)
   if (info) send(room.host, { type: 'leave', id: info.id, sid: info.sid })
   console.log(
@@ -200,6 +204,7 @@ function joinRoom(socket: Socket, roomCode: string, role: string, sid: string): 
     if (!room) room = { host: null, phones: new Map(), counter: 0 }
     room.host = socket
     rooms.set(code, room)
+    memberOf.set(socket, { room, code })
     send(socket, { type: 'joined', room: code, id: 'host' })
     // phones that joined before the host still need an offer
     for (const info of room.phones.values()) {
@@ -211,6 +216,7 @@ function joinRoom(socket: Socket, roomCode: string, role: string, sid: string): 
     const id = `s${++room.counter}`
     room.phones.set(socket, { id, sid })
     rooms.set(code, room)
+    memberOf.set(socket, { room, code })
     send(socket, { type: 'joined', room: code, id })
     send(room.host, { type: 'peer', id, sid })
     console.log(`[sig] + phone ${id} in room ${code} (sid ${sid})`)
