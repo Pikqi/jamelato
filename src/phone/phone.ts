@@ -42,7 +42,10 @@ bus.onOpen = () => {
 }
 bus.connect()
 
-setInterval(() => bus.send({ type: 'ping', t: Date.now() }), 150)
+// Heartbeat ping na ~150 ms: drži WiFi radio budnim (glavna protivmera
+// power-save spike-ovima) i nosi listu držanih nota (held) — host po
+// njoj sam leči glas čiji off se izgubi bilo kojim putanjom.
+setInterval(() => bus.send({ type: 'ping', t: Date.now(), held: pad.activeIds() }), 150)
 
 const pad = new Pad({
   send: (note: NoteMsg) => {

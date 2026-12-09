@@ -19,6 +19,7 @@ const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 export class Pad {
   private readonly io: PadIO
   private readonly active = new Set<number>()
+  private seqCounter = 0
   private readonly now: () => number
   private tapMode_ = false
 
@@ -29,6 +30,12 @@ export class Pad {
 
   isActive(pointerId: number): boolean {
     return this.active.has(pointerId)
+  }
+
+  /** Id-ovi nota koje su trenutno dole — ide u ping heartbeat (host po
+   *  njima zna da glas bez potvrde više ne treba da svira). */
+  activeIds(): string[] {
+    return [...this.active].map(String)
   }
 
   get tapMode(): boolean {
@@ -52,17 +59,17 @@ export class Pad {
     // host je tretira kao tap dok metronom radi
     const px = this.tapMode_ ? 0.5 : clamp01(x)
     const py = this.tapMode_ ? 0.5 : clamp01(y)
-    this.io.send({ type: 'note', id: String(pointerId), on: true, x: px, y: py, t: this.now() })
+    this.io.send({ type: 'note', id: String(pointerId), on: true, x: px, y: py, t: this.now(), seq: ++this.seqCounter })
   }
 
   /** Povlačenje prsta: poruka on:true sa novim x/y — host od toga pravi glajd. */
   move(pointerId: number, x: number, y: number): void {
     if (this.tapMode_ || !this.active.has(pointerId)) return
-    this.io.send({ type: 'note', id: String(pointerId), on: true, x: clamp01(x), y: clamp01(y), t: this.now() })
+    this.io.send({ type: 'note', id: String(pointerId), on: true, x: clamp01(x), y: clamp01(y), t: this.now(), seq: ++this.seqCounter })
   }
 
   up(pointerId: number): void {
     if (!this.active.delete(pointerId)) return
-    this.io.send({ type: 'note', id: String(pointerId), on: false, t: this.now() })
+    this.io.send({ type: 'note', id: String(pointerId), on: false, t: this.now(), seq: ++this.seqCounter })
   }
 }

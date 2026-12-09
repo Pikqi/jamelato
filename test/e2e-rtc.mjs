@@ -234,6 +234,39 @@ try {
     JSON.stringify(raceState),
   )
 
+  // --- held heartbeat: off koji NIKAD ne stigne → host sam pušta ton (~2 s) ---
+  // "izgubljen off": note on pođe direktno sa bus-a (nije u pad-u), pa ga
+  // held lista u pingovima nikad ne potvrdi — host mora sam da pusti glas.
+  await phone.evalJs('window.__elato.bus.send({ type: "note", id: "ghost", on: true, x: 0.3, y: 0.3, t: Date.now() })')
+  await sleep(400)
+  const ghostOn = await host.evalJs('document.querySelector("#audioState").textContent')
+  check('held heartbeat: glas gore (off nije stigao)', /aktivni glasovi: 1/.test(ghostOn), JSON.stringify(ghostOn))
+  let healed = ''
+  for (let i = 0; i < 20; i++) {
+    await sleep(500)
+    healed = await host.evalJs('document.querySelector("#audioState").textContent')
+    if (/aktivni glasovi: 0/.test(healed)) break
+  }
+  check(
+    'held heartbeat: izgubljen off → host sam pušta glas (≤ ~2.5 s)',
+    /aktivni glasovi: 0/.test(healed),
+    JSON.stringify(healed),
+  )
+
+  // --- held heartbeat: prst stvarno drži notu 3 s → glas NE SME da se pusti ---
+  await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] })
+  await sleep(3000)
+  const droneState = await host.evalJs('document.querySelector("#audioState").textContent')
+  check(
+    'held heartbeat: drone (prst dole 3 s) i dalje svira',
+    /aktivni glasovi: 1/.test(droneState),
+    JSON.stringify(droneState),
+  )
+  await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await sleep(400)
+  const droneOff = await host.evalJs('document.querySelector("#audioState").textContent')
+  check('drone: touchEnd → glas pušten', /aktivni glasovi: 0/.test(droneOff), JSON.stringify(droneOff))
+
   // --- M5 reconnect proba: pad SAMO signalizacije dok P2P živi ---
   // Telefonu se ubija signalizacioni WS; P2P kanali ostaju. Host mora da
   // prepozna isti sid kad se telefon tiho javi ponovo (~2 s) — NE pravi

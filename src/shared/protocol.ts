@@ -17,11 +17,20 @@ export interface NoteMsg {
   x?: number
   y?: number
   t: number
+  /** Monotona sekvenca događaja pada (raste po svakom on/move/off,
+   *  resetuje se samo sa stranicom) — host po njoj tačno ređa poruke
+   *  nezavisno od sata (ms rezolucija t-a znači da brz tap može da ima
+   *  isti t za on i off; a NTP skok sata unazad bi pokvario t poređenje). */
+  seq?: number
 }
 
 export interface PingMsg {
   type: 'ping'
   t: number
+  /** Id-ovi nota koje telefon trenutno DRŽI (prsti na ekranu) — host po
+   *  njima sam leči zaglavljen glas: off koji se izgubi bilo kojim
+   *  putanjom se pokriva time što id nestane iz ove liste. */
+  held?: string[]
 }
 
 export type ClientMsg = HelloMsg | NoteMsg | PingMsg

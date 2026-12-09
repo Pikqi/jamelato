@@ -53,9 +53,19 @@ function oneWayDelay(playerId: string, t: number): number | null {
   return h === null ? null : Date.now() - h
 }
 
-/** Poslednji note off po `${playerId}/${noteId}` (telefonov sat iz poruke) —
- *  pokriva trku kanala: off (ctrl) stiže pre on-a (events) kod brzog tapa. */
-const lastOff = new Map<string, number>()
+/** Poslednji note off po `${playerId}/${noteId}` — telefonov sat t iz poruke
+ *  i monatona sekvenca seq (tačan redosled i kad sat skoči unazad ili kad
+ *  brz tap ima isti ms za on i off). Pokriva trku kanala: off (ctrl) može
+ *  da stigne pre on-a (events). */
+const lastOff = new Map<string, { seq?: number; t: number }>()
+
+/** poslednja potvrda da je prst i dalje DOLE po `${playerId}/${noteId}` —
+ *  telefon je potvrđuje u svakom ping-u (held lista, 150 ms). Glas bez
+ *  potvrde duže od HELD_TIMEOUT_MS je zaglavljen (off se izgubio bilo
+ *  kojim putanjom: transport, mid-reconnect drop, reorder) → host ga
+ *  sam pušta. Prst koji stvarno drži notu (drone) se potvrđuje stalno. */
+const heldSince = new Map<string, number>()
+const HELD_TIMEOUT_MS = 2000
 
 // Metronom (faza 4): klikovi se šeduluju kroz lookahead prozor motora;
 // beat0WallMs/intervalMs služe za grešku tapa na zidnom satu.
@@ -83,6 +93,9 @@ const bus = new Bus(
         for (const k of lastOff.keys()) {
           if (k.startsWith(`${msg.playerId}/`)) lastOff.delete(k)
         }
+        for (const k of heldSince.keys()) {
+          if (k.startsWith(`${msg.playerId}/`)) heldSince.delete(k)
+        }
         break
       }
       case 'ping': {
@@ -94,6 +107,22 @@ const bus = new Bus(
           bus.send({ type: 'pong', playerId: msg.playerId, t0, t1 })
           p.offset.observe(msg.t, t0, t1)
           p.delay.push(oneWayDelay(msg.playerId, msg.t))
+        }
+        // held heartbeat: potvrdi držane note i operi zaglavljene glasove
+        if (Array.isArray(msg.held)) {
+          const now = Date.now()
+          for (const id of msg.held) {
+            heldSince.set(`${msg.playerId}/${String(id)}`, now)
+          }
+          for (const id of engine.activeIds(msg.playerId)) {
+            const since = heldSince.get(`${msg.playerId}/${id}`) ?? now
+            if (now - since > HELD_TIMEOUT_MS) {
+              // off se izgubio (bilo kojom putanjom) — telefon kaže da
+              // nota nije dole, pa glas puštamo sami
+              heldSince.delete(`${msg.playerId}/${id}`)
+              engine.noteOff(msg.playerId, id)
+            }
+          }
         }
         break
       }
@@ -114,15 +143,26 @@ const bus = new Bus(
           // preko ctrl — off može da STIGNE PRE on-a (brz tap). Bez ovog
           // pokrivnog: off uradi noteOff na nepostojeći glas (no-op), pa
           // zakasneli on upali glas koji niko više ne gasi — ton zauvek.
-          // t je telefonov sat (isti za oba), pa je poređenje pouzdano.
-          if (msg.t <= (lastOff.get(`${msg.playerId}/${msg.id}`) ?? -Infinity)) break
+          // Poređenje: seq kad ga obje strane nose (monoton, ne zavisi od
+          // sata ni od ms rezolucije), inače t. <= : jednakost/off dobija
+          // prednost — najgore je ignorisan on (rupa u zvuku), nikad
+          // zaglavljen ton.
+          const last = lastOff.get(`${msg.playerId}/${msg.id}`)
+          const stale =
+            last !== undefined &&
+            (typeof msg.seq === 'number' && typeof last.seq === 'number'
+              ? msg.seq <= last.seq
+              : msg.t <= last.t)
+          if (stale) break
+          heldSince.set(`${msg.playerId}/${msg.id}`, Date.now()) // seed grace
           if (engine.hasVoice(msg.playerId, msg.id)) {
             engine.noteMove(msg.playerId, msg.id, msg.x, msg.y) // prst se povlači — glajd
           } else {
             engine.noteOn(msg.playerId, msg.id, msg.x, msg.y) // novi prst — novi glas
           }
         } else {
-          lastOff.set(`${msg.playerId}/${msg.id}`, msg.t)
+          lastOff.set(`${msg.playerId}/${msg.id}`, { seq: msg.seq, t: msg.t })
+          heldSince.delete(`${msg.playerId}/${msg.id}`)
           engine.noteOff(msg.playerId, msg.id)
         }
         break

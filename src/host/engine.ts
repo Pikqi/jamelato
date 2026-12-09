@@ -102,6 +102,17 @@ export class Engine {
     return this.voices.has(`${playerId}:${id}`)
   }
 
+  /** Id-ovi nota igrača koje su trenutno dole — za held heartbeat proveru
+   *  u host.ts (glas bez potvrde 2 s se pušta: off se izgubio). */
+  activeIds(playerId: string): string[] {
+    const prefix = `${playerId}:`
+    const out: string[] = []
+    for (const key of this.voices.keys()) {
+      if (key.startsWith(prefix)) out.push(key.slice(prefix.length))
+    }
+    return out
+  }
+
   noteOn(playerId: string, id: string, x: number, y: number): void {
     const ctx = this.ensure()
     if (!ctx || !this.compressor) return
