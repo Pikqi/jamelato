@@ -279,6 +279,33 @@ try {
     JSON.stringify(back.slice(0, 80)),
   )
 
+  // --- host reload: kod sobe se pamti (sessionStorage) → ista soba ---
+  // Reload taba: stari host socket pada (server javlja telefonom leave),
+  // novi tab čita KOD iz sessionStorage i javlja se ISTOJ sobi; telefon
+  // re-signališe kroz ~2 s i vraća se kao novi peer (p1 — Mika; brojač
+  // playerId-a kreće iz početka na svežoj stranici).
+  const codeBefore = await host.evalJs('document.querySelector("#roomCode").textContent')
+  await host.send('Page.reload')
+  let codeAfter = ''
+  for (let i = 0; i < 100; i++) {
+    await sleep(300)
+    if ((await host.evalJs('typeof window.__elato')) !== 'object') continue
+    codeAfter = await host.evalJs('document.querySelector("#roomCode").textContent')
+    if (codeAfter === codeBefore) break
+  }
+  check('host reload: isti kod sobe (pamti se po tab-u)', codeAfter === codeBefore, `${codeBefore} → ${codeAfter}`)
+  let rejoined = ''
+  for (let i = 0; i < 60; i++) {
+    await sleep(500)
+    rejoined = await host.evalJs('document.querySelector("#players").textContent')
+    if (/p1 — Mika/.test(rejoined)) break
+  }
+  check(
+    'host reload: telefon se sam vraća u istu sobu (p1 — Mika)',
+    /p1 — Mika/.test(rejoined) && !/p2 —/.test(rejoined),
+    JSON.stringify(rejoined.slice(0, 80)),
+  )
+
   // --- bye: telefon nestane → host skida igrača i gasi glasove ---
   phone.chrome.kill('SIGKILL')
   let gone = ''

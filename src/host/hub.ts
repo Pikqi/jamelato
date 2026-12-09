@@ -61,6 +61,35 @@ export interface HubIO {
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' // bez 0O1IL
 
+/** sessionStorage ključ za kod sobe — po tab-u, ne globalno. */
+const CODE_KEY = 'elato-room-code'
+
+/** Kod sobe: pamti se po tab-u (sessionStorage) da reload host taba NE
+ *  pravi novu sobu — host se javlja starom kodu, a telefoni se kroz
+ *  signalizacioni reconnect (~2 s) sami vraćaju u istu sobu. Novi tab
+ *  (novi sessionStorage) dobija novi kod. Trka sa starim socket-om na
+ *  reloadu (server još vidi starog hosta) rešava se na serveru: error
+ *  "već ima hosta" + auto-retry signalizacije na 2 s. */
+function pickRoomCode(alphabet: string): string {
+  let saved: string | null = null
+  try {
+    saved = sessionStorage.getItem(CODE_KEY)
+  } catch {
+    saved = null
+  }
+  if (saved !== null && /^[A-Z0-9]{4,6}$/.test(saved)) return saved
+  let code = ''
+  for (let i = 0; i < 4; i++) {
+    code += alphabet[Math.floor(Math.random() * alphabet.length)]
+  }
+  try {
+    sessionStorage.setItem(CODE_KEY, code)
+  } catch {
+    // sessionStorage nedostupan — kod samo neće preživeti reload
+  }
+  return code
+}
+
 export class HostBus {
   /** Kod sobe — host ga generiše i prikazuje kao QR (plan faza 2/5). */
   readonly roomCode: string
@@ -78,11 +107,7 @@ export class HostBus {
   private watchdogTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(private readonly io: HubIO) {
-    let code = ''
-    for (let i = 0; i < 4; i++) {
-      code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)]
-    }
-    this.roomCode = code
+    this.roomCode = pickRoomCode(CODE_ALPHABET)
     this.sig = new SigClient(
       (m) => this.onSig(m),
       () => {
