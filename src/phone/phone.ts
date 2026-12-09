@@ -27,7 +27,6 @@ const $ = <T extends HTMLElement>(sel: string) =>
   document.querySelector<T>(sel)!;
 
 const statusEl = $("#status");
-const heldEl = $("#held");
 const bpmEl = $("#bpm");
 const noteEl = $("#note");
 const nameEl = $<HTMLInputElement>("#name");
@@ -83,6 +82,15 @@ let pickerEl: HTMLElement | null = null;
 let clockOffsetMs = 0
 const pendingPings: number[] = []
 
+// The status pill: text + a color state ("up" green, "lost" red, "" amber —
+// connecting/waiting). A stage while still connected (a signaling-only
+// server error) keeps the pill green: the P2P link is what matters.
+let statusUp = false;
+const setStatus = (text: string, cls: "up" | "lost" | ""): void => {
+  statusEl.textContent = text;
+  statusEl.className = cls;
+};
+
 const bus = new Bus(
   false,
   (msg: AnyMsg) => {
@@ -131,14 +139,13 @@ const bus = new Bus(
     }
   },
   (up) => {
-    statusEl.textContent = up
-      ? "connected"
-      : "connection lost — reconnecting…";
+    statusUp = up;
+    setStatus(up ? "connected" : "connection lost — reconnecting…", up ? "up" : "lost");
   },
   // stage text from the bus (no room code, waiting for the host, ICE
   // failed…) — where the connection actually is
   (text) => {
-    statusEl.textContent = text;
+    setStatus(text, statusUp ? "up" : "");
   },
 );
 
@@ -309,14 +316,10 @@ backEl.addEventListener("click", () => {
 });
 
 // Heartbeat ping every ~150 ms: keeps the WiFi radio awake and carries the
-// list of held notes — the host releases a voice whose off got lost. The
-// held count is also shown on screen (debug): a number stuck above zero
-// after lifting a finger means the phone missed the release event. Each
+// list of held notes — the host releases a voice whose off got lost. Each
 // ping also feeds the pong Cristian offset (drums grid alignment).
 setInterval(() => {
-  const ids = mounted.activeIds();
-  sendPing(ids);
-  heldEl.textContent = `held notes: ${ids.length}${ids.length > 0 ? ` (${ids.join(", ")})` : ""}`;
+  sendPing(mounted.activeIds());
 }, 150);
 
 // Handle for e2e tests (headless access to the mounted instrument).

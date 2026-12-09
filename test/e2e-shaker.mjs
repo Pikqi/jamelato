@@ -173,7 +173,7 @@ try {
   // --- host tab (autoplay policy: the looper needs a live ctx clock) ---
   const host = await openPage(`${BASE}/host`, 9222, true)
   const room = await host.evalJs('document.querySelector("#roomCode").textContent')
-  check('host: room code shown', /^[A-Z0-9]{4}$/.test(String(room)), String(room))
+  check('host: room code shown (6 chars)', /^[A-Z0-9]{6}$/.test(String(room)), String(room))
 
   // --- phone with the shaker instrument preselected from the URL ---
   const phone = await openPage(`${BASE}/play?instrument=shaker#${room}`, 9223, false)
@@ -234,14 +234,14 @@ try {
   await phone.evalJs('window.__elato.mounted.tap(Date.now())')
   const liveOn = await hostShaker(host, 'window.__elato.instruments.get("shaker").debugState("p1").live === true', 3000)
   check('tap → live note on the host (voice on)', liveOn === true)
-  const heldShown = await phone.evalJs('document.querySelector("#held").textContent')
-  check('tap → held indicator sees the shake', /held notes: 1 \(shake\)/.test(heldShown), JSON.stringify(heldShown))
+  const heldShown = await pollJs(phone, 'window.__elato.mounted.activeIds().join(",") === "shake"', 1500)
+  check('tap → held list sees the shake', heldShown === true, JSON.stringify(heldShown))
   // the spike decays on its own: one off, held back to zero, no stuck hiss
   await sleep(1000)
   const settled = await hostShaker(host, 'window.__elato.instruments.get("shaker").debugState("p1").live === false', 3000)
   check('tap spike decays → the voice releases (no stuck hiss)', settled === true)
-  const heldAfter = await phone.evalJs('document.querySelector("#held").textContent')
-  check('settled → held indicator empty', /held notes: 0/.test(heldAfter), JSON.stringify(heldAfter))
+  const heldAfter = await pollJs(phone, 'window.__elato.mounted.activeIds().length === 0', 1500)
+  check('settled → held list empty', heldAfter === true, JSON.stringify(heldAfter))
 
   // --- looper: 1 bar via the UI select, REC via the real button ---
   await phone.evalJs(`(function () {

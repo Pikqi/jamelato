@@ -149,10 +149,6 @@ const lastParam = new Map<string, { seq?: number; t: number }>()
 const heldSince = new Map<string, number>()
 const HELD_TIMEOUT_MS = 2000
 
-/** Host behavior revision — logged at startup so it is clear which code a
- *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r28: shaker — analog motion instrument (accel energy rides NoteMsg, shakeloop envelope looper)'
-
 const bus = new Bus(
   true,
   (raw: AnyMsg) => {
@@ -387,9 +383,6 @@ setInterval(() => {
 }, 250)
 dashboard.render()
 pedalPanel.render()
-
-// Which host revision this tab runs (debug — see REV above).
-log(REV)
 
 // Handle for e2e tests (headless access to engine state and stats).
 export const __elato = { audio, instruments, dashboard, bus, hub }

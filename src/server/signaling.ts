@@ -30,6 +30,12 @@ import type { Socket } from 'node:net'
 const PORT = Number(process.env.PORT ?? 3001) || 3001
 const DIST = normalize(fileURLToPath(new URL('../../dist', import.meta.url)))
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+/** Signaling payloads are a few KB (offers with ICE); anything bigger is
+ *  an attack or a bug — a client dribbling data into a never-completing
+ *  frame must not grow the buffer without bound. */
+const MAX_BUFFER_BYTES = 1024 * 1024
+/** A socket that never joins is parked dead weight (slowloris) — drop it. */
+const JOIN_TIMEOUT_MS = 10 * 60 * 1000
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -228,8 +234,14 @@ function handleSocket(socket: Socket): void {
   socket.setNoDelay(true)
   let buffer: Buffer = Buffer.alloc(0)
   let joined = false
+  const joinTimer = setTimeout(() => socket.destroy(), JOIN_TIMEOUT_MS)
+  joinTimer.unref()
   socket.on('data', (chunk: Buffer) => {
     buffer = Buffer.concat([buffer, chunk])
+    if (buffer.length > MAX_BUFFER_BYTES) {
+      socket.destroy()
+      return
+    }
     const { frames, rest } = parseFrames(buffer)
     buffer = rest
     for (const { opcode, payload } of frames) {
@@ -239,6 +251,7 @@ function handleSocket(socket: Socket): void {
           const msg = parseJson(text)
           if (msg?.type === 'join' && typeof msg.room === 'string') {
             joined = true
+            clearTimeout(joinTimer)
             joinRoom(
               socket,
               msg.room,
@@ -261,6 +274,7 @@ function handleSocket(socket: Socket): void {
   })
 
   const gone = () => {
+    clearTimeout(joinTimer)
     const where = roomOf(socket)
     if (!where) return
     if (where.room.host === socket) destroyRoom(where.code, where.room)

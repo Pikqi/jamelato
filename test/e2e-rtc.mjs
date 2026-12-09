@@ -144,7 +144,7 @@ try {
   // --- host tab ---
   const host = await openPage(`${BASE}/host`, 9222)
   const room = await host.evalJs('document.querySelector("#roomCode").textContent')
-  check('host: room code shown (4 chars)', /^[A-Z0-9]{4}$/.test(String(room)), String(room))
+  check('host: room code shown (6 chars)', /^[A-Z0-9]{6}$/.test(String(room)), String(room))
   const joinUrl = await host.evalJs('document.querySelector("#joinUrl").textContent')
   check('host: join URL with #hash', String(joinUrl).endsWith(`#${room}`), String(joinUrl))
   check('host: QR drawn', (await host.evalJs('document.querySelector("#qr svg") !== null')) === true)
@@ -353,8 +353,8 @@ try {
   // --- held heartbeat: a finger really holding a note for 3 s → the voice must NOT be released ---
   await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] })
   await sleep(300)
-  const heldOn = await phone.evalJs('document.querySelector("#held").textContent')
-  check('phone: held-notes indicator sees the finger down', /held notes: 1/.test(heldOn), JSON.stringify(heldOn))
+  const heldOn = await phone.evalJs('window.__elato.mounted.activeIds().length')
+  check('phone: held list sees the finger down', heldOn === 1, JSON.stringify(heldOn))
   await sleep(2700)
   const droneState = await host.evalJs('document.querySelector("#audioState").textContent')
   check(
@@ -364,8 +364,8 @@ try {
   )
   await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await sleep(400)
-  const heldOff = await phone.evalJs('document.querySelector("#held").textContent')
-  check('phone: held-notes indicator empty after touchEnd', /held notes: 0/.test(heldOff), JSON.stringify(heldOff))
+  const heldOff = await phone.evalJs('window.__elato.mounted.activeIds().length')
+  check('phone: held list empty after touchEnd', heldOff === 0, JSON.stringify(heldOff))
   const droneOff = await host.evalJs('document.querySelector("#audioState").textContent')
   check('drone: touchEnd → voice released', /active voices: 0/.test(droneOff), JSON.stringify(droneOff))
 
@@ -400,10 +400,10 @@ try {
   await phone.evalJs(`document.querySelector('.picker-card[data-instrument="pad"]').click()`)
   await sleep(400)
   const switchState = await host.evalJs('document.querySelector("#audioState").textContent')
-  const switchHeld = await phone.evalJs('document.querySelector("#held").textContent')
+  const switchHeld = await phone.evalJs('window.__elato.mounted.activeIds().length')
   check(
     'instrument switch: held notes released, none stuck (0 active)',
-    /active voices: 0/.test(switchState) && /held notes: 0/.test(switchHeld),
+    /active voices: 0/.test(switchState) && switchHeld === 0,
     JSON.stringify([switchState, switchHeld]),
   )
   await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
