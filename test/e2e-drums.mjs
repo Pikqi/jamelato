@@ -15,16 +15,21 @@
 // advance without a user gesture). Assertions read the rendered DOM and
 // the documented debug handles (window.__elato), not internals.
 //
-// Standalone: starts signaling (:3001) + vite (:5173). Ports 3001/5173/
-// 9222/9223 must be free. Run: node test/e2e-drums.mjs (CHROME=… for a
-// different binary).
+// Standalone: starts signaling + vite itself. Ports are configurable via
+// env so parallel worktrees do not fight over the defaults: SIG_PORT
+// (default 3001), HTTP_PORT (default 5173, vite), CDP_BASE (default
+// 9222; one debug port per browser, +1 each). Ports must be free.
+// Run: node test/e2e-drums.mjs  (CHROME=… for a different binary).
 
 import { spawn } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const BASE = 'http://localhost:5173'
+const SIG_PORT = Number(process.env.SIG_PORT) || 3001
+const HTTP_PORT = Number(process.env.HTTP_PORT) || 5173
+const CDP_BASE = Number(process.env.CDP_BASE) || 9222
+const BASE = `http://localhost:${HTTP_PORT}`
 const CHROME = process.env.CHROME ?? 'chromium'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -47,14 +52,14 @@ async function portFree(port) {
 }
 
 for (const [port, name] of [
-  [3001, 'signaling'],
-  [5173, 'vite'],
-  [9222, 'host CDP'],
-  [9223, 'phone CDP'],
+  [SIG_PORT, 'signaling'],
+  [HTTP_PORT, 'vite'],
+  [CDP_BASE, 'host CDP'],
+  [CDP_BASE + 1, 'phone CDP'],
 ]) {
   if (!(await portFree(port))) {
     console.log(
-      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running`,
+      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set SIG_PORT/HTTP_PORT/CDP_BASE)`,
     )
     process.exit(1)
   }
@@ -63,9 +68,11 @@ for (const [port, name] of [
 // --- servers ---
 const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
   stdio: ['ignore', 'ignore', 'inherit'],
+  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
-const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', '5173', '--strictPort'], {
+const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(HTTP_PORT), '--strictPort'], {
   stdio: ['ignore', 'ignore', 'inherit'],
+  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
 async function waitHttp(url, ms = 20000) {
   const t0 = Date.now()
@@ -78,7 +85,7 @@ async function waitHttp(url, ms = 20000) {
   return false
 }
 if (!(await waitHttp(`${BASE}/play`))) {
-  console.log('FAIL  vite did not come up on :5173')
+  console.log(`FAIL  vite did not come up on :${HTTP_PORT}`)
   sig.kill('SIGKILL')
   vite.kill('SIGKILL')
   process.exit(1)
@@ -172,12 +179,12 @@ async function pollJs(page, expr, timeoutMs) {
 
 try {
   // --- host tab (autoplay policy: the looper needs a live ctx clock) ---
-  const host = await openPage(`${BASE}/host`, 9222, true)
+  const host = await openPage(`${BASE}/host`, CDP_BASE, true)
   const room = await host.evalJs('document.querySelector("#roomCode").textContent')
   check('host: room code shown', /^[A-Z0-9]{6}$/.test(String(room)), String(room))
 
   // --- phone with the drums instrument preselected from the URL ---
-  const phone = await openPage(`${BASE}/play?instrument=drums#${room}`, 9223, false)
+  const phone = await openPage(`${BASE}/play?instrument=drums#${room}`, CDP_BASE + 1, false)
   check('phone: ?instrument= preselects drums', (await phone.evalJs('window.__elato.instrument')) === 'drums')
   check('phone: an explicit ?instrument= skips the first-visit picker', (await phone.evalJs('document.querySelector(".picker") === null')) === true)
 

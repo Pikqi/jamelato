@@ -1,13 +1,13 @@
 // E2E test for signaling: rooms, offer/answer/ice routing, second-host
 // rejection, leave notifications, clean room map.
-// Standalone: starts the signaling server on port 3001 itself.
+// Standalone: starts the signaling server itself (port 3001, or SIG_PORT).
 // Run: node test/e2e-sig.mjs
 
 import { spawn } from 'node:child_process'
 import net from 'node:net'
 import { randomBytes } from 'node:crypto'
 
-const PORT = 3001
+const PORT = Number(process.env.SIG_PORT) || 3001
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 let pass = 0
@@ -18,8 +18,22 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`)
 }
 
+async function portFree(port) {
+  try {
+    await fetch(`http://localhost:${port}/`)
+    return false
+  } catch {
+    return true
+  }
+}
+if (!(await portFree(PORT))) {
+  console.log(`FAIL  port ${PORT} (signaling) is busy — kill leftover servers before running (or set SIG_PORT)`)
+  process.exit(1)
+}
+
 const server = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
   stdio: ['ignore', 'pipe', 'pipe'],
+  env: { ...process.env, SIG_PORT: String(PORT) },
 })
 let serverLog = ''
 server.stdout.on('data', (d) => (serverLog += d))

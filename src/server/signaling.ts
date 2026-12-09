@@ -26,8 +26,9 @@ import { extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Socket } from 'node:net'
 
-// PaaS hosts inject PORT; a missing or garbage value falls back to 3001
-const PORT = Number(process.env.PORT ?? 3001) || 3001
+// PaaS hosts inject PORT; SIG_PORT is the explicit override (dev, e2e);
+// a missing or garbage value falls back to 3001
+const PORT = Number(process.env.SIG_PORT ?? process.env.PORT ?? 3001) || 3001
 const DIST = normalize(fileURLToPath(new URL('../../dist', import.meta.url)))
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 /** Signaling payloads are a few KB (offers with ICE); anything bigger is

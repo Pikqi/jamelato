@@ -4,9 +4,12 @@
 // "connected" with two cards on the host (the multi-device case), and the
 // fragment-less /play must show the room-code hint.
 //
-// Standalone: starts the signaling server (:3001). dist/ must be built
-// first (`pnpm build`) — the test never builds. Ports 3001/9222-9225 must
-// be free. Assertions read the rendered DOM.
+// Standalone: starts the signaling server itself (it serves dist/ on one
+// port). Ports are configurable via env so parallel worktrees do not
+// fight over the defaults: SIG_PORT (default 3001, pages + signaling
+// behind one origin), CDP_BASE (default 9222; one debug port per
+// browser, +1 each). dist/ must be built first (`pnpm build`) — the test
+// never builds. Ports must be free. Assertions read the rendered DOM.
 // Run: node test/e2e-prod.mjs  (CHROME=… for a different binary)
 
 import { spawn } from 'node:child_process'
@@ -15,7 +18,9 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const BASE = 'http://localhost:3001'
+const SIG_PORT = Number(process.env.SIG_PORT) || 3001
+const CDP_BASE = Number(process.env.CDP_BASE) || 9222
+const BASE = `http://localhost:${SIG_PORT}`
 const CHROME = process.env.CHROME ?? 'chromium'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -38,15 +43,15 @@ async function portFree(port) {
 }
 
 for (const [port, name] of [
-  [3001, 'signaling'],
-  [9222, 'host CDP'],
-  [9223, 'phone1 CDP'],
-  [9224, 'phone2 CDP'],
-  [9225, 'no-hash phone CDP'],
+  [SIG_PORT, 'signaling'],
+  [CDP_BASE, 'host CDP'],
+  [CDP_BASE + 1, 'phone1 CDP'],
+  [CDP_BASE + 2, 'phone2 CDP'],
+  [CDP_BASE + 3, 'no-hash phone CDP'],
 ]) {
   if (!(await portFree(port))) {
     console.log(
-      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running`,
+      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set SIG_PORT/CDP_BASE)`,
     )
     process.exit(1)
   }
@@ -60,6 +65,7 @@ if (!existsSync('dist/play.html')) {
 // --- server: signaling, which also serves dist/ in production ---
 const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
   stdio: ['ignore', 'ignore', 'inherit'],
+  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
 async function waitHttp(url, ms = 20000) {
   const t0 = Date.now()
@@ -72,7 +78,7 @@ async function waitHttp(url, ms = 20000) {
   return false
 }
 if (!(await waitHttp(`${BASE}/host`))) {
-  console.log('FAIL  signaling did not come up on :3001')
+  console.log(`FAIL  signaling did not come up on :${SIG_PORT}`)
   sig.kill('SIGKILL')
   process.exit(1)
 }
@@ -152,15 +158,15 @@ async function pollText(evalJs, sel, want, ms) {
 
 try {
   // --- host tab (served from dist/ by the signaling server) ---
-  const host = await openPage(`${BASE}/host`, 9222)
+  const host = await openPage(`${BASE}/host`, CDP_BASE)
   const room = await host.evalJs('document.querySelector("#roomCode").textContent')
   check('host: room code shown (6 chars)', /^[A-Z0-9]{6}$/.test(String(room)), String(room))
   const joinUrl = await host.evalJs('document.querySelector("#joinUrl").textContent')
   check('host: join URL with #hash', String(joinUrl).endsWith(`#${room}`), String(joinUrl))
 
   // --- two phones simultaneously: the multi-device field case ---
-  const phone1 = await openPage(`${BASE}/play#${room}`, 9223)
-  const phone2 = await openPage(`${BASE}/play#${room}`, 9224)
+  const phone1 = await openPage(`${BASE}/play#${room}`, CDP_BASE + 1)
+  const phone2 = await openPage(`${BASE}/play#${room}`, CDP_BASE + 2)
   for (const [p, label, name] of [
     [phone1, 'phone1', 'Bojan'],
     [phone2, 'phone2', 'Pera'],
@@ -196,7 +202,7 @@ try {
   check('phone1 still connected after phone2 joined', stillUp === 'connected', JSON.stringify(stillUp))
 
   // --- fragment-less URL: the status must name the problem, never "connected" ---
-  const noHash = await openPage(`${BASE}/play`, 9225)
+  const noHash = await openPage(`${BASE}/play`, CDP_BASE + 3)
   await sleep(2500) // the waitRoom poll re-renders the hint every 2 s
   const hint = await noHash.evalJs('document.querySelector("#status").textContent')
   check(

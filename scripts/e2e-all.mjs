@@ -1,0 +1,55 @@
+// Runs the e2e suites sequentially (they share default ports). Pass
+// suite names to run a subset: node scripts/e2e-all.mjs e2e-sig e2e-rtc
+// Chromium comes from CHROME, or the nix store is searched (it is not on
+// the PATH globally). SIG_PORT/HTTP_PORT/CDP_BASE pass through to shift
+// all ports off the defaults when another agent/worktree is running.
+import { spawnSync } from 'node:child_process'
+import { existsSync, readdirSync } from 'node:fs'
+
+const ALL = ['e2e-sig', 'e2e-rtc', 'e2e-drums', 'e2e-pedal', 'e2e-prod']
+const requested = process.argv.slice(2).map((a) => a.replace(/^test\//, '').replace(/\.mjs$/, ''))
+const suites = requested.length ? requested : ALL
+for (const s of suites) {
+  if (!ALL.includes(s)) {
+    console.log(`unknown suite "${s}" — known: ${ALL.join(', ')}`)
+    process.exit(1)
+  }
+}
+
+function findChrome() {
+  if (process.env.CHROME) return process.env.CHROME
+  try {
+    // store name: <32-char hash>-chromium-<version> — skips -unwrapped and
+    // -sandbox packages; verified by the binary actually being there
+    const hits = readdirSync('/nix/store')
+      .filter((d) => /^.{32}-chromium-[\d.]+$/.test(d))
+      .sort()
+    for (const d of hits) {
+      const bin = `/nix/store/${d}/bin/chromium`
+      if (existsSync(bin)) return bin
+    }
+  } catch {}
+  return 'chromium' // fall back to PATH — the suites fail loudly if missing
+}
+const CHROME = findChrome()
+
+function run(label, cmd, env = {}) {
+  console.log(`\n=== ${label} ===`)
+  const r = spawnSync(cmd[0], cmd.slice(1), {
+    stdio: 'inherit',
+    env: { ...process.env, CHROME, ...env },
+  })
+  return r.status === 0
+}
+
+const failed = []
+if (suites.includes('e2e-prod')) {
+  if (!run('pnpm build (dist/ for e2e-prod)', [process.execPath, 'node_modules/vite/bin/vite.js', 'build']))
+    failed.push('build')
+}
+for (const s of suites) {
+  if (!run(s, [process.execPath, `test/${s}.mjs`])) failed.push(s)
+}
+
+console.log(`\n${failed.length === 0 ? 'ALL PASS' : `FAILED: ${failed.join(', ')}`} (${suites.length - failed.length}/${suites.length} suites)`)
+process.exit(failed.length === 0 ? 0 : 1)

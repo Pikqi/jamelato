@@ -5,8 +5,11 @@
 // pushed back to the owner phone, and a second phone asking for the pedal
 // is switched to the default instrument by the welcome.
 //
-// Standalone: starts signaling (:3001) + vite (:5173). Ports 3001/5173/
-// 9222/9223/9224 must be free. Assertions read the rendered DOM.
+// Standalone: starts signaling + vite itself. Ports are configurable via
+// env so parallel worktrees do not fight over the defaults: SIG_PORT
+// (default 3001), HTTP_PORT (default 5173, vite), CDP_BASE (default
+// 9222; one debug port per browser, +1 each). Ports must be free.
+// Assertions read the rendered DOM.
 // Run: node test/e2e-pedal.mjs  (CHROME=… for a different binary)
 
 import { spawn } from 'node:child_process'
@@ -14,7 +17,10 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const BASE = 'http://localhost:5173'
+const SIG_PORT = Number(process.env.SIG_PORT) || 3001
+const HTTP_PORT = Number(process.env.HTTP_PORT) || 5173
+const CDP_BASE = Number(process.env.CDP_BASE) || 9222
+const BASE = `http://localhost:${HTTP_PORT}`
 const CHROME = process.env.CHROME ?? 'chromium'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -37,15 +43,15 @@ async function portFree(port) {
 }
 
 for (const [port, name] of [
-  [3001, 'signaling'],
-  [5173, 'vite'],
-  [9222, 'host CDP'],
-  [9223, 'phone1 CDP'],
-  [9224, 'phone2 CDP'],
+  [SIG_PORT, 'signaling'],
+  [HTTP_PORT, 'vite'],
+  [CDP_BASE, 'host CDP'],
+  [CDP_BASE + 1, 'phone1 CDP'],
+  [CDP_BASE + 2, 'phone2 CDP'],
 ]) {
   if (!(await portFree(port))) {
     console.log(
-      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running`,
+      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set SIG_PORT/HTTP_PORT/CDP_BASE)`,
     )
     process.exit(1)
   }
@@ -54,9 +60,11 @@ for (const [port, name] of [
 // --- servers ---
 const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
   stdio: ['ignore', 'ignore', 'inherit'],
+  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
-const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', '5173', '--strictPort'], {
+const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(HTTP_PORT), '--strictPort'], {
   stdio: ['ignore', 'ignore', 'inherit'],
+  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
 async function waitHttp(url, ms = 20000) {
   const t0 = Date.now()
@@ -69,7 +77,7 @@ async function waitHttp(url, ms = 20000) {
   return false
 }
 if (!(await waitHttp(`${BASE}/play`))) {
-  console.log('FAIL  vite did not come up on :5173')
+  console.log(`FAIL  vite did not come up on :${HTTP_PORT}`)
   sig.kill('SIGKILL')
   vite.kill('SIGKILL')
   process.exit(1)
@@ -164,7 +172,7 @@ async function pollText(page, sel, re, timeoutMs) {
 try {
   // --- host tab (autoplay: the FX chain builds an AudioContext on the
   // first param — a suspended context must not block node values) ---
-  const host = await openPage(`${BASE}/host`, 9222, true)
+  const host = await openPage(`${BASE}/host`, CDP_BASE, true)
   const room = await host.evalJs('document.querySelector("#roomCode").textContent')
   check('host: room code shown', /^[A-Z0-9]{6}$/.test(String(room)), String(room))
 
@@ -176,7 +184,7 @@ try {
   )
 
   // --- phone1: the pedal owner ---
-  const phone1 = await openPage(`${BASE}/play?instrument=pedal#${room}`, 9223, false)
+  const phone1 = await openPage(`${BASE}/play?instrument=pedal#${room}`, CDP_BASE + 1, false)
   check('phone1: ?instrument=pedal preselects the pedal', (await phone1.evalJs('window.__elato.instrument')) === 'pedal')
   await phone1.evalJs(`(function () {
     const el = document.querySelector('#name')
@@ -247,7 +255,7 @@ try {
   check('host: Bypass footswitch on the phone shows in the mirror (bypassed)', bypassLine === true)
 
   // --- phone2 asks for the pedal → welcome switches it to the pad ---
-  const phone2 = await openPage(`${BASE}/play?instrument=pedal#${room}`, 9224, false)
+  const phone2 = await openPage(`${BASE}/play?instrument=pedal#${room}`, CDP_BASE + 2, false)
   await phone2.evalJs(`(function () {
     const el = document.querySelector('#name')
     el.value = 'Pera'

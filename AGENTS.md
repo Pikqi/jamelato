@@ -69,27 +69,43 @@ E2E tests also need `chromium` on the PATH (not installed globally):
 take it from the nix store (`ls /nix/store/*-chromium-*/bin/chromium`) and
 put it first on the PATH in front of `nix-shell --run`.
 
+The signaling port honors `SIG_PORT` (then `PORT`, for PaaS hosts);
+vite's `/sig` proxy follows the same variable, so `SIG_PORT=3101 pnpm run
+dev` moves both ends consistently.
+
 ## Tests
 
 ```sh
-# unit (pure logic, run from plain node):
+# unit (pure logic, no browser, ~10 s) — the default loop while coding:
+nix-shell shell.nix --run 'pnpm test'    # all *.test.ts, stops at the first failure
+# a single unit file:
 nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
-# likewise: stats, pad, rtc, transport, drums, bass tests
 
-# e2e (standalone — they start signaling + vite themselves):
-nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 15 checks
-nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 42 checks (3 chromiums: host + phone + no-hash page)
-nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 34 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
-nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 16 checks (3 chromiums: host + two phones, CDP ports 9222-9224)
+# e2e (standalone — they start signaling + vite themselves).
+# ALL suites, sequentially, chromium resolved from the nix store:
+nix-shell shell.nix --run 'pnpm test:e2e'
+#   (a subset: node scripts/e2e-all.mjs e2e-rtc e2e-pedal)
+# one suite by hand — set CHROME or put the nix-store chromium on the PATH:
+nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 17 checks
+nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 49 checks (3 chromiums: host + phone + no-hash page)
+nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 42 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
+nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 18 checks (3 chromiums: host + two phones)
 nix-shell shell.nix --run 'node test/e2e-prod.mjs'   # 8 checks (4 chromiums: host + two phones + no-hash page; the
                                                      #  PROD path — signaling serves dist/, no vite; `pnpm build` first)
+
+# running alongside another agent/worktree? shift ALL ports via env:
+SIG_PORT=3101 HTTP_PORT=5281 CDP_BASE=9322 nix-shell shell.nix --run 'node test/e2e-rtc.mjs'
 ```
 
-- E2E requires ports **3001/5173/9222-9224 to be free** (e2e-prod needs no
-  vite, but 9225 in addition; e2e-prod also needs a fresh `pnpm build`).
-  The tests check
-  that themselves and fail loudly. Kill leftover servers by pid from
-  `ss -tlnp`, NEVER `pkill -f` (it kills your own session too).
+- E2E ports are configurable via env: **`SIG_PORT`** (signaling, default
+  3001 — also read by vite's `/sig` proxy), **`HTTP_PORT`** (vite dev
+  server, default 5173; e2e-prod ignores it — prod serves the pages from
+  the signaling port), **`CDP_BASE`** (first chromium debug port, default
+  9222; each browser takes the next one). The defaults collide between
+  parallel worktrees/agents — shift all three before running concurrently.
+  The tests check the ports themselves and fail loudly. Kill leftover
+  servers by pid from `ss -tlnp`, NEVER `pkill -f` (it kills your own
+  session too).
 - Two headless chromiums tend to OOM on a constrained VM — if an e2e run
   dies without output ("Killed"), suspect leftover servers/zombie processes
   or memory: run `ss -tlnp` first, kill leftovers, retry.

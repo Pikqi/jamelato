@@ -7,8 +7,11 @@
 // state), not internal objects — that is the point of e2e: what the user
 // sees. The phone is asserted via the window.__pongs counter (phone.ts).
 //
-// Standalone: starts the signaling server (:3001) and vite (:5173). Ports
-// must be free (no leftover servers/chromium on :9222/:9223).
+// Standalone: starts the signaling server and vite itself. Ports are
+// configurable via env so parallel worktrees do not fight over the
+// defaults: SIG_PORT (default 3001), HTTP_PORT (default 5173, vite),
+// CDP_BASE (default 9222; one debug port per browser, +1 each). Ports
+// must be free (no leftover servers/chromium).
 // Run: node test/e2e-rtc.mjs  (or CHROME=… for a different binary)
 
 import { spawn } from 'node:child_process'
@@ -16,7 +19,10 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const BASE = 'http://localhost:5173'
+const SIG_PORT = Number(process.env.SIG_PORT) || 3001
+const HTTP_PORT = Number(process.env.HTTP_PORT) || 5173
+const CDP_BASE = Number(process.env.CDP_BASE) || 9222
+const BASE = `http://localhost:${HTTP_PORT}`
 const CHROME = process.env.CHROME ?? 'chromium'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -39,15 +45,15 @@ async function portFree(port) {
 }
 
 for (const [port, name] of [
-  [3001, 'signaling'],
-  [5173, 'vite'],
-  [9222, 'host CDP'],
-  [9223, 'phone CDP'],
-  [9224, 'no-hash phone CDP'],
+  [SIG_PORT, 'signaling'],
+  [HTTP_PORT, 'vite'],
+  [CDP_BASE, 'host CDP'],
+  [CDP_BASE + 1, 'phone CDP'],
+  [CDP_BASE + 2, 'no-hash phone CDP'],
 ]) {
   if (!(await portFree(port))) {
     console.log(
-      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running`,
+      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set SIG_PORT/HTTP_PORT/CDP_BASE)`,
     )
     process.exit(1)
   }
@@ -56,9 +62,11 @@ for (const [port, name] of [
 // --- servers ---
 const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
   stdio: ['ignore', 'ignore', 'inherit'],
+  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
-const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', '5173', '--strictPort'], {
+const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(HTTP_PORT), '--strictPort'], {
   stdio: ['ignore', 'ignore', 'inherit'],
+  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
 async function waitHttp(url, ms = 20000) {
   const t0 = Date.now()
@@ -71,7 +79,7 @@ async function waitHttp(url, ms = 20000) {
   return false
 }
 if (!(await waitHttp(`${BASE}/play`))) {
-  console.log('FAIL  vite did not come up on :5173')
+  console.log(`FAIL  vite did not come up on :${HTTP_PORT}`)
   sig.kill('SIGKILL')
   vite.kill('SIGKILL')
   process.exit(1)
@@ -142,7 +150,7 @@ async function openPage(url, debugPort) {
 
 try {
   // --- host tab ---
-  const host = await openPage(`${BASE}/host`, 9222)
+  const host = await openPage(`${BASE}/host`, CDP_BASE)
   const room = await host.evalJs('document.querySelector("#roomCode").textContent')
   check('host: room code shown (6 chars)', /^[A-Z0-9]{6}$/.test(String(room)), String(room))
   const joinUrl = await host.evalJs('document.querySelector("#joinUrl").textContent')
@@ -150,7 +158,7 @@ try {
   check('host: QR drawn', (await host.evalJs('document.querySelector("#qr svg") !== null')) === true)
 
   // --- telefon ---
-  const phone = await openPage(`${BASE}/play#${room}`, 9223)
+  const phone = await openPage(`${BASE}/play#${room}`, CDP_BASE + 1)
 
   // --- first visit (no ?instrument=, fresh profile): the instrument
   // picker — one card per instrument of this build ---
@@ -586,7 +594,7 @@ try {
   // Without a #CODE there is nothing to connect to — the status must say
   // so (the old build claimed "connection lost", but it never connected)
   // and must never reach "connected".
-  const noHash = await openPage(`${BASE}/play`, 9224)
+  const noHash = await openPage(`${BASE}/play`, CDP_BASE + 2)
   await sleep(2500) // the waitRoom poll re-renders the hint every 2 s
   const hint = await noHash.evalJs('document.querySelector("#status").textContent')
   check(
