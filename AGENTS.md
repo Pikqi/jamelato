@@ -22,12 +22,22 @@ hub logic lives in the host tab, NOT on the server.
 - `src/server/signaling.ts` — stateless signaling server; also serves
   `dist/` in production
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
-  `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade)
-- `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats), `host.ts`
-  (engine + dashboard + QR), audio engine modules
-- `src/phone/` — phone page and XY pad
+  `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade),
+  `instruments.ts` (instrument ids)
+- `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
+  `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext),
+  `instruments.ts` (InstrumentEngine + registry), `engine.ts` (pad synth),
+  `dashboard.ts`, `stats.ts`
+- `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
+  `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
 - `test/` — unit tests (`*.test.ts`) and standalone e2e tests (`e2e-*.mjs`)
+- `.agents/skills/` — `add-instrument` (recipe for new instruments),
+  `webrtc-invariants` (transport rules)
+
+New instruments follow the registry pattern: id in `src/shared/instruments.ts`,
+phone entry in `src/phone/instruments.ts`, host engine in
+`src/host/instruments.ts` — see the `add-instrument` skill for the recipe.
 
 ## Environment (not on PATH!)
 
@@ -88,7 +98,9 @@ Modules copied unchanged from the POC repo (`../jam-elato`):
 `src/host/engine.ts`, `stats.ts`, `dashboard.ts`, `src/phone/pad.ts`,
 `phone.ts` and their unit tests. Change
 them only for a serious reason (so far: `pad.activeIds()`,
-`engine.activeIds()`, heartbeat/held in `phone.ts`) — every change must
+`engine.activeIds()`, heartbeat/held in `phone.ts`, instrument
+abstraction — `engine.ts` now takes the shared `AudioHost`, `phone.ts`
+mounts instruments through `src/phone/instruments.ts`) — every change must
 come with a test.
 
 New (WebRTC branch): `src/server/signaling.ts`,
@@ -123,8 +135,9 @@ stays in the POC repo as a reference.
 
 ## Debug handles (used by e2e tests — do not remove)
 
-- host: `window.__elato` = `{engine, dashboard, bus, hub}`;
+- host: `window.__elato` = `{audio, instruments, dashboard, bus, hub}`;
   the first line of `#log` is the host code revision (`REV` in host.ts)
-- phone: `window.__elato` = `{pad, bus}`, `window.__pongs` counter,
-  `#held` shows held notes
+- phone: `window.__elato` = `{instrument, mounted, bus}` (the mounted
+  instrument instance — for pad that is the `Pad`), `window.__pongs`
+  counter, `#held` shows held notes
 - when changing host behavior, bump `REV` in `src/host/host.ts`

@@ -3,9 +3,14 @@
 // so the only unknown is the device clock offset, which the host
 // estimates with Cristian's algorithm over ping/pong pairs.
 
+import type { InstrumentId } from './instruments'
+
 export interface HelloMsg {
   type: 'hello'
   name: string
+  /** Which instrument this phone plays — the host routes the player's
+   *  note messages to the matching engine (src/host/instruments.ts). */
+  instrument: InstrumentId
   t: number
 }
 
@@ -51,10 +56,12 @@ export interface PongMsg {
 }
 
 /** Sent by the hub (src/host/hub.ts) when a hello arrives — the phone
- *  learns its playerId from it (debug log only for now). */
+ *  learns its playerId from it (debug log only for now) and gets its
+ *  instrument echoed back (confirmed by the hub, not guessed). */
 export interface WelcomeMsg {
   type: 'welcome'
   playerId: string
+  instrument: InstrumentId
 }
 
 export type HostMsg = PongMsg | WelcomeMsg

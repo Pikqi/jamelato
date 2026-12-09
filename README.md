@@ -51,10 +51,14 @@ fail loudly otherwise.
 
 - `src/server/` — `signaling.ts` (stateless signaling + statics)
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
-  `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade)
+  `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade),
+  `instruments.ts` (instrument ids)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
-  `host.ts` (engine + dashboard + QR), audio engine modules
-- `src/phone/` — phone and XY pad (room comes from the `#CODE` in the URL)
+  `host.ts` (instrument routing + dashboard + QR), `audio.ts` (shared
+  AudioContext), `instruments.ts` (engine registry), `engine.ts` (pad
+  synth), `dashboard.ts`, `stats.ts`
+- `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
+  `instruments.ts` (phone instrument registry; `?instrument=` in the URL)
 - `scripts/dev.mjs` — signaling + vite runner for development
 - `host.html`, `play.html` — vite entries (root)
 ```

@@ -1,0 +1,49 @@
+---
+name: webrtc-invariants
+description: Load before touching the WebRTC transport of Jam Elato (src/shared/rtc.ts, bus.ts, sig.ts, src/host/hub.ts, signaling) or any code that sends messages over it — channels, seq, held heartbeat, watchdog, sid dedup, reconnect rules. Breaking these invariants brings back stuck tones and duplicate peers.
+---
+
+# WebRTC transport invariants
+
+Why this transport looks the way it does: phones play live music over LAN WiFi. Latency is the product; a stuck tone is the worst failure. Every rule below was added because of a real, reproduced bug — `test/e2e-rtc.mjs` asserts each one, so do not remove debug handles (`window.__elato`, `window.__pongs`, `#held`, `#log` with `REV`).
+
+## Channels — `channelFor` (src/shared/rtc.ts)
+
+- Two data channels per connection: `ctrl` (ordered/reliable — hello/welcome, ping/pong, note **off**) and `events` (unordered, `maxRetransmits: 0` — note **on/move**).
+- Reasoning: TCP-style retransmission and head-of-line blocking kill latency; a lost note-on is the lesser evil vs delaying everything after it. A lost note-off would be a tone stuck forever (neither watchdog nor bye can guess it) — that is why off goes reliable.
+- Routing is centralized in `channelFor`: `type === 'note' && on !== false` → events, everything else → ctrl. Unknown types go to ctrl (reliable, safe, slower). New latency-critical message types need an explicit rule + a `test/rtc.test.ts` case.
+- Never send on a raw `RTCDataChannel` outside `bus.send`/hub — the routing and the stats counters depend on it.
+
+## Message contract (src/shared/protocol.ts)
+
+- Every note-carrying message has: `id` (string), `on`, `t` (Date.now()), `seq` (monotonic per page load, incremented on every on/move/off). `x`/`y` only with `on: true`.
+- `seq` exists because `t` lies: fast taps can share the same millisecond and an NTP jump can move the clock backwards. Order by `seq` when both messages carry it, otherwise by `t`.
+- `hello` carries the phone's `instrument`; the hub echoes it (validated, unknown → default) in `welcome`.
+- `ping` (every 150 ms) carries `held` — ids of notes the phone still holds.
+
+## Host-side safety nets (src/host/host.ts)
+
+- **lastOff tombstone**: an off on ctrl can arrive before its on from events (independent SCTP streams). The host records the last off per `${playerId}/${noteId}` and ignores a stale on (seq/t comparison, tie favors the off: a hole in the sound beats a stuck tone).
+- **held heartbeat**: a voice unconfirmed in `held` for longer than `HELD_TIMEOUT_MS` (2 s) is released by the host itself — the safety net for every lost off (transport loss, mid-reconnect drop, reorder).
+- **bye cleanup**: peer death → `releaseAll(playerId)` on the player's engine + cleanup of `lastOff`/`heldSince`.
+
+## Connection lifecycle
+
+- The phone does NOT revive a dead PeerConnection: it tears it down and goes through signaling again (new socket → `join` → new offer; ~1–2 s of ICE/DTLS).
+- **sid dedup**: the phone keeps one `sessionId()` per page load. After a silent signaling reconnect (socket dropped, P2P alive) it re-joins with the same sid and the host (`hub.onPeer`) must NOT create a duplicate peer — only re-route. Without this, every WiFi blip doubles the players.
+- **Watchdog, both ends independently**: phones ping every 150 ms; 3 s of silence = dead peer (covers suspended tabs that never fire `close`). Host: `hub.watchdog()`; phone: `lastPong` check in `PhoneBus`.
+- ctrl channel close = the jam is over (the unreliable events channel is not trusted for that).
+- Room code lives in the host tab's `sessionStorage` — a reload keeps the room; a second host in the room is rejected by the server.
+
+## Signaling (src/server/signaling.ts, src/shared/sig.ts)
+
+- Stateless server: knows rooms only per-socket, relays offer/answer/ice, tells the other side about joins/leaves. First message on a socket must be `join`.
+- No STUN/TURN: mDNS `*.local` host candidates are expected to suffice on LAN; public STUN is only a fallback for hostile networks.
+- ICE candidates arriving before the remote description are buffered (`IceQueue`) — never `addIceCandidate` before `setRemoteDescription` resolves.
+
+## When you change any of this
+
+- Bump `REV` in `src/host/host.ts` (the first `#log` line identifies the running bundle).
+- Full check: `nix-shell shell.nix --run 'pnpm check'` + unit tests + `node test/e2e-rtc.mjs` (chromium from the nix store on the PATH; ports 3001/5173/9222/9223 must be free — check `ss -tlnp`, kill leftovers by pid, never `pkill -f`).
+- E2E asserts the RENDERED DOM (`#players`, `#audioState`, `#log`, `#held`), not internal objects. The CDP pattern is mandatory: spawn chromium with `about:blank` → find THAT target → `Page.navigate` → wait for `window.__elato`.
+- Instrument-specific rules (what a new instrument must keep) are in the `add-instrument` skill.

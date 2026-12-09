@@ -16,6 +16,7 @@
 // exposed through stats(playerId) for the dashboard.
 
 import type { AnyMsg, ToHostMsg } from '../shared/protocol'
+import { DEFAULT_INSTRUMENT, isInstrumentId } from '../shared/instruments'
 import { SigClient, type SigMsg } from '../shared/sig'
 import {
   CH_CTRL,
@@ -265,8 +266,10 @@ export class HostBus {
       }
       if (typeof msg.type !== 'string') return
       if (msg.type === 'hello') {
-        // tell the phone its playerId (welcome)
-        trySend(peer.ctrl, { type: 'welcome', playerId })
+        // tell the phone its playerId (welcome) and echo its instrument
+        // back (validated — an unknown id degrades to the default)
+        const instrument = isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT
+        trySend(peer.ctrl, { type: 'welcome', playerId, instrument })
       }
       this.io.onMessage({ ...msg, playerId } as ToHostMsg)
     }

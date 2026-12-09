@@ -1,6 +1,9 @@
-// Audio engine. One AudioContext in the host tab, a polyphonic
-// subtractive synth: saw → lowpass → ADSR, one voice per note id per
-// player. x → pitch over two octaves, y → filter cutoff.
+// Audio engine for the `pad` instrument. A polyphonic subtractive synth:
+// saw → lowpass → ADSR, one voice per note id per player. x → pitch over
+// two octaves, y → filter cutoff. Connects into the shared AudioHost
+// output (src/host/audio.ts).
+
+import { AudioHost } from './audio.ts'
 
 // --- pure mappings (testable from node) ---
 
@@ -32,46 +35,14 @@ interface Voice {
 }
 
 export class Engine {
-  private ctx: AudioContext | null = null
-  private master: GainNode | null = null
-  private compressor: DynamicsCompressorNode | null = null
   /** playerId:noteId → voice; the Map keeps insertion order (oldest is sacrificed). */
   private readonly voices = new Map<string, Voice>()
 
-  /** Creates the AudioContext only when needed (first note / gesture). */
-  ensure(): AudioContext | null {
-    if (this.ctx) return this.ctx
-    try {
-      this.ctx = new AudioContext({ latencyHint: 'interactive' })
-    } catch {
-      return null // no Web Audio — the host cannot work without it
-    }
-    const ctx = this.ctx
-    this.compressor = ctx.createDynamicsCompressor()
-    this.compressor.threshold.value = -12
-    this.compressor.ratio.value = 8
-    this.master = ctx.createGain()
-    this.master.gain.value = 0.8
-    this.compressor.connect(this.master).connect(ctx.destination)
-    return ctx
-  }
+  /** Shared per-tab audio — several instrument engines feed one chain. */
+  private readonly audio: AudioHost
 
-  async resume(): Promise<void> {
-    const ctx = this.ensure()
-    if (ctx?.state === 'suspended') await ctx.resume()
-  }
-
-  get ctxState(): string {
-    return this.ctx ? this.ctx.state : 'nema context-a'
-  }
-
-  get sampleRate(): number {
-    return this.ctx?.sampleRate ?? 0
-  }
-
-  get outputLatencyMs(): number {
-    const ctx = this.ctx as (AudioContext & { outputLatency?: number }) | null
-    return ctx?.outputLatency ? ctx.outputLatency * 1000 : NaN
+  constructor(audio: AudioHost) {
+    this.audio = audio
   }
 
   activeVoiceCount(): number {
@@ -94,8 +65,9 @@ export class Engine {
   }
 
   noteOn(playerId: string, id: string, x: number, y: number): void {
-    const ctx = this.ensure()
-    if (!ctx || !this.compressor) return
+    const ctx = this.audio.ensure()
+    const out = this.audio.output
+    if (!ctx || !out) return
     const key = `${playerId}:${id}`
     this.killVoice(key) // duplicate on: quick-release the old voice, start a new one
     if (this.voices.size >= MAX_VOICES) {
@@ -114,7 +86,7 @@ export class Engine {
     gain.gain.setValueAtTime(0, now)
     gain.gain.linearRampToValueAtTime(VOICE_GAIN, now + ATTACK)
     gain.gain.setTargetAtTime(VOICE_GAIN * SUSTAIN, now + ATTACK, DECAY / 3)
-    osc.connect(filter).connect(gain).connect(this.compressor)
+    osc.connect(filter).connect(gain).connect(out)
     osc.start(now)
     this.voices.set(key, { osc, filter, gain })
   }
@@ -122,8 +94,9 @@ export class Engine {
   /** Finger dragging: pitch glide + new cutoff, without resetting the ADSR. */
   noteMove(playerId: string, id: string, x: number, y: number): void {
     const v = this.voices.get(`${playerId}:${id}`)
-    if (!v || !this.ctx) return
-    const now = this.ctx.currentTime
+    const ctx = this.audio.ensure()
+    if (!v || !ctx) return
+    const now = ctx.currentTime
     v.osc.frequency.setTargetAtTime(xToFreq(x), now, 0.03)
     v.filter.frequency.setTargetAtTime(yToCutoff(y), now, 0.03)
   }
@@ -141,9 +114,10 @@ export class Engine {
 
   private killVoice(key: string): void {
     const v = this.voices.get(key)
-    if (!v || !this.ctx) return
+    const ctx = this.audio.ensure()
+    if (!v || !ctx) return
     this.voices.delete(key)
-    const now = this.ctx.currentTime
+    const now = ctx.currentTime
     try {
       v.gain.gain.cancelScheduledValues(now)
       v.gain.gain.setTargetAtTime(0, now, RELEASE / 3)

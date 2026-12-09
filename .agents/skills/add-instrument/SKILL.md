@@ -1,0 +1,46 @@
+---
+name: add-instrument
+description: Load when adding or changing an "instrument" in Jam Elato — a phone-side controller plus a host-side sound engine (the XY pad is the reference implementation). Gives the exact recipe: shared id, protocol, phone registry, host engine registry, tests, and the WebRTC rules an instrument must not break.
+---
+
+# Add a new instrument
+
+An instrument = one `InstrumentId` shared by both ends:
+
+- **phone**: pure logic class (no DOM — testable from plain node) + a `mount()` that wires pointer events, registered in `src/phone/instruments.ts`
+- **host**: an `InstrumentEngine` (sound, one voice per note id), registered in `src/host/instruments.ts`
+- **glue**: the phone declares the id in `hello`; the hub echoes it in `welcome`; `src/host/host.ts` routes every note/bye/held action of that player to the matching engine
+
+The transport (channels, heartbeat, watchdog, reconnect) is instrument-agnostic and lives in `src/shared/` + `src/host/hub.ts` — an instrument never touches it. Read the **WebRTC rules** section below before designing message flow; breaking them brings back stuck tones.
+
+Reference implementation: `pad` (`src/phone/pad.ts` + the `padInstrument` entry in `src/phone/instruments.ts`, `src/host/engine.ts` + its registration in `src/host/instruments.ts`).
+
+## Recipe
+
+1. **Shared id** — `src/shared/instruments.ts`: add the id to the `InstrumentId` union and `INSTRUMENT_IDS`. Both ends must change in the same commit; an unknown id falls back to `DEFAULT_INSTRUMENT`, never drops the player.
+2. **Phone logic** — `src/phone/<name>.ts`: a class in the `Pad` style — no DOM, takes an `InstrumentIO`-shaped object (`send`, optional `vibrate`, `now`), emits `NoteMsg`s, exposes `activeIds()`. Unit-test it from plain node (`test/<name>.test.ts`, copy the harness style from `test/pad.test.ts`).
+3. **Phone mount** — `src/phone/instruments.ts`: add a `PhoneInstrument` entry (id + `mount(root, io)`, returns the live instance whose `activeIds()` feeds the heartbeat) and register it in `phoneInstruments`. `Record<InstrumentId, PhoneInstrument>` makes the compiler demand the entry once the union grows.
+4. **Host engine** — implement `InstrumentEngine` (`src/host/instruments.ts`): `noteOn/noteMove/noteOff`, `releaseAll(playerId?)`, `hasVoice`, `activeIds`, `activeVoiceCount`. Connect audio nodes to `audio.output` from the shared `AudioHost` (`src/host/audio.ts`) — never straight to the destination. Register it in `createInstruments`.
+5. **Protocol** — `NoteMsg` (`src/shared/protocol.ts`) carries `id`, `on`, `x?`, `y?`, `t`, `seq`. Reuse these fields for XY-like instruments; add new optional fields only if the sound genuinely needs them. Keep `seq` on every note-carrying message.
+6. **Tests & checks** — everything goes through nix-shell (see AGENTS.md, commands are NOT on the global PATH):
+   - `nix-shell shell.nix --run 'pnpm check'`
+   - unit: `node --experimental-strip-types test/<name>.test.ts` — note: node strip-only mode forbids TypeScript parameter properties (`constructor(private x)`) in any node-imported file; declare fields explicitly
+   - e2e if the transport path changed: `e2e-rtc.mjs` (needs chromium from the nix store on the PATH, ports 3001/5173/9222/9223 free — check `ss -tlnp` first, kill leftovers by pid)
+7. **Bump `REV`** in `src/host/host.ts` (first line of the host `#log` says which code a tab runs).
+8. Update the layout list in AGENTS.md if you added files.
+
+Optional polish: show the instrument next to the player in the dashboard (`dashboard.ts` `upsert`/render), or let the host hand out per-instrument join URLs (the phone picks its instrument from `?instrument=` in the URL — `instrumentFromUrl()` in `phone.ts`).
+
+## WebRTC rules an instrument must not break
+
+These come from real, reproduced bugs — the e2e suite (`test/e2e-rtc.mjs`) asserts every one of them:
+
+- **Two channels, routed by `channelFor` (`src/shared/rtc.ts`)**: note on/move → `events` (unordered, `maxRetransmits: 0` — latency over completeness); note off → `ctrl` (ordered/reliable — a lost off is a tone stuck forever); everything else → `ctrl`. Always send via `bus.send` — never touch a channel directly. New message types land on `ctrl` by default: safe, but latency-sensitive messages need an explicit `channelFor` rule (and a `test/rtc.test.ts` case).
+- **`seq` is monotonic per page load** (`++seqCounter` in the instrument logic, on every on/move/off). The host uses it to order an off against a late on when the clock lies (fast taps share a ms, NTP can jump back). Never reset it mid-session.
+- **Off/on race across channels is real**: an off on `ctrl` can overtake its on from `events`. The host guards it with the `lastOff` tombstone in `host.ts` (seq comparison, tie favors the off — a hole in the sound beats a stuck tone). Your engine gets only already-guarded calls; do not re-implement ordering.
+- **Held heartbeat contract**: the phone's ping (every 150 ms) carries `activeIds()` of fingers still down. Whatever `noteOn` started must appear in `activeIds()` until its `off` — otherwise the host releases it after `HELD_TIMEOUT_MS` (2 s). `activeIds()` lying in the other direction (id never reported down) also self-heals — but that means an audible 2 s stuck tone first, so keep it exact.
+- **Every voice must be reachable by `activeIds(playerId)` and killable by `releaseAll(playerId)`** — the heartbeat watchdog and `bye` (phone drop) rely on both.
+- **Reconnects are silent**: after a drop the phone re-signals with the same `sid`; the host dedups and does not create a new peer. Your instrument must tolerate duplicate `hello`s and notes that arrive during the ~1–2 s gap.
+- **Unknown instrument id → default, never drop**: `isInstrumentId` guards both the hub's `welcome` echo and the host's routing.
+
+For the full transport invariants (signaling protocol, watchdog, room/sessionStorage rules, CDP test pattern) see AGENTS.md and the `webrtc-invariants` skill.

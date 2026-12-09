@@ -1,4 +1,6 @@
-// Host tab: audio engine + instrumentation.
+// Host tab: audio host + instrument registry + instrumentation.
+// - hello records the player's instrument; note/bye/held-heartbeat
+//   actions route to that instrument's engine
 // - note messages → engine (polyphonic synth, one voice per note id)
 // - ping → pong with t0/t1 (Date.now(), same epoch as the phone) →
 //   Cristian's clock offset per player; every message with t yields a
@@ -8,7 +10,9 @@
 import { Bus } from '../shared/bus'
 import type { HostBus } from './hub'
 import type { AnyMsg, ToHostMsg } from '../shared/protocol'
-import { Engine } from './engine.ts'
+import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments'
+import { AudioHost } from './audio.ts'
+import { createInstruments, type InstrumentEngine } from './instruments.ts'
 import { Dashboard } from './dashboard.ts'
 import qrcode from 'qrcode-generator'
 
@@ -18,15 +22,19 @@ const statusEl = $('#status')
 const logEl = $('#log')
 const audioBtn = $<HTMLButtonElement>('#audioBtn')
 
-const engine = new Engine()
+const audio = new AudioHost()
+const instruments = createInstruments(audio)
+/** PlayerId → instrument declared in hello (routing key for note messages). */
+const playerInstrument = new Map<string, InstrumentId>()
+
 // the hub is attached after `new Bus` (the dashboard must exist before the
 // bus callbacks, but its getStats line needs the hub — the cycle is broken
 // with this slot)
 let hubSlot: HostBus | null = null
 const dashboard = new Dashboard($('#players'), $('#audioState'), () => ({
-  voices: engine.activeVoiceCount(),
-  ctx: engine.ctxState,
-  latencyMs: engine.outputLatencyMs,
+  voices: instruments.totalActiveVoices(),
+  ctx: audio.ctxState,
+  latencyMs: audio.outputLatencyMs,
 }), (id) => {
   const s = hubSlot?.stats(id)
   if (!s) return null
@@ -37,6 +45,12 @@ function log(msg: unknown): void {
   const line = `${new Date().toLocaleTimeString()} ${JSON.stringify(msg)}\n`
   logEl.textContent = line + logEl.textContent
   if (logEl.textContent.length > 20000) logEl.textContent = logEl.textContent.slice(0, 10000)
+}
+
+/** Engine of the player's instrument — notes routed before hello (or with
+ *  an unknown id) land on the default instrument instead of being dropped. */
+function engineFor(playerId: string): InstrumentEngine {
+  return instruments.get(playerInstrument.get(playerId))
 }
 
 /** Event time from the phone (t) mapped onto the host clock, or null without an offset. */
@@ -67,7 +81,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r7: metronom i tap-test uklonjeni'
+const REV = 'r8: instrumenti — hello/welcome nose instrument, host rutira po instrumentu'
 
 const bus = new Bus(
   true,
@@ -76,13 +90,15 @@ const bus = new Bus(
     switch (msg.type) {
       case 'hello': {
         const p = dashboard.upsert(msg.playerId, msg.name)
+        playerInstrument.set(msg.playerId, isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT)
         // hello carries t, giving the first delay sample once an offset exists
         p.delay.push(oneWayDelay(msg.playerId, msg.t))
         break
       }
       case 'bye': {
         dashboard.remove(msg.playerId)
-        engine.releaseAll(msg.playerId)
+        engineFor(msg.playerId).releaseAll(msg.playerId)
+        playerInstrument.delete(msg.playerId)
         for (const k of lastOff.keys()) {
           if (k.startsWith(`${msg.playerId}/`)) lastOff.delete(k)
         }
@@ -103,6 +119,7 @@ const bus = new Bus(
         }
         // held heartbeat: confirm held notes and release stuck voices
         if (Array.isArray(msg.held)) {
+          const engine = engineFor(msg.playerId)
           const now = Date.now()
           for (const id of msg.held) {
             heldSince.set(`${msg.playerId}/${String(id)}`, now)
@@ -123,6 +140,7 @@ const bus = new Bus(
       case 'note': {
         const p = dashboard.get(msg.playerId)
         p?.delay.push(oneWayDelay(msg.playerId, msg.t))
+        const engine = engineFor(msg.playerId)
         if (msg.on) {
           if (msg.x === undefined || msg.y === undefined) break
           // channel race: note on goes over events (unordered), off over
@@ -165,7 +183,7 @@ const bus = new Bus(
 // Audio unlocks on the first click in the host tab (browser autoplay
 // policy); note messages still try to resume afterwards.
 const unlock = () => {
-  engine.resume().then(
+  audio.resume().then(
     () => {
       audioBtn.textContent = 'zvuk: uključen'
       audioBtn.disabled = true
@@ -176,7 +194,7 @@ const unlock = () => {
   )
 }
 audioBtn.addEventListener('click', unlock)
-document.addEventListener('pointerdown', () => engine.resume(), { once: true })
+document.addEventListener('pointerdown', () => void audio.resume(), { once: true })
 
 bus.connect()
 
@@ -200,5 +218,5 @@ dashboard.render()
 log(REV)
 
 // Handle for e2e tests (headless access to engine state and stats).
-export const __elato = { engine, dashboard, bus, hub }
+export const __elato = { audio, instruments, dashboard, bus, hub }
 ;(window as unknown as { __elato?: typeof __elato }).__elato = __elato
