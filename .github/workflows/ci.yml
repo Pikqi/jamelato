@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm check
+
+      - run: pnpm build
+
+      # E2E tests are local-only: they need reserved ports and a real chromium.
+      - run: node --experimental-strip-types test/drums.test.ts
+      - run: node --experimental-strip-types test/engine.test.ts
+      - run: node --experimental-strip-types test/instruments.test.ts
+      - run: node --experimental-strip-types test/mix.test.ts
+      - run: node --experimental-strip-types test/names.test.ts
+      - run: node --experimental-strip-types test/pad.test.ts
+      - run: node --experimental-strip-types test/pedal.test.ts
+      - run: node --experimental-strip-types test/rtc.test.ts
+      - run: node --experimental-strip-types test/stats.test.ts
+      - run: node --experimental-strip-types test/transport.test.ts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 7

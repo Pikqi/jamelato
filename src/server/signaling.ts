@@ -26,7 +26,8 @@ import { extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Socket } from 'node:net'
 
-const PORT = 3001
+// PaaS hosts inject PORT; a missing or garbage value falls back to 3001
+const PORT = Number(process.env.PORT ?? 3001) || 3001
 const DIST = normalize(fileURLToPath(new URL('../../dist', import.meta.url)))
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 

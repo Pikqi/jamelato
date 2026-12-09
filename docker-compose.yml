@@ -1,0 +1,14 @@
+# Self-host: docker compose up --build -d
+# Override the port end to end: PORT=8080 docker compose up --build
+services:
+  jamelato:
+    build:
+      context: .
+      args:
+        PORT: ${PORT:-3001}
+    image: jam-elato
+    restart: unless-stopped
+    environment:
+      PORT: ${PORT:-3001}
+    ports:
+      - "${PORT:-3001}:${PORT:-3001}"
