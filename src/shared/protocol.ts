@@ -75,9 +75,9 @@ export interface PongMsg {
   t1: number // Date.now() when the pong was sent
 }
 
-/** Sent by the hub (src/host/hub.ts) when a hello arrives — the phone
- *  learns its playerId from it (debug log only for now) and gets its
- *  instrument echoed back (confirmed by the hub, not guessed). */
+/** Sent by the hub (src/host/hub.ts) when a hello arrives — carries the
+ *  assigned playerId and the instrument echoed back (confirmed by the
+ *  hub, not guessed); the phone itself has no use for it (yet). */
 export interface WelcomeMsg {
   type: 'welcome'
   playerId: string

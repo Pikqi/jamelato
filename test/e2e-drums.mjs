@@ -180,7 +180,7 @@ try {
   const phone = await openPage(`${BASE}/play?instrument=drums#${room}`, 9223, false)
   check('phone: ?instrument= preselects drums', (await phone.evalJs('window.__elato.instrument')) === 'drums')
 
-  // hello → welcome echo + dashboard row with the label
+  // hello → dashboard row with the label; phone-side link state
   let hostDom = ''
   for (let i = 0; i < 60; i++) {
     await sleep(300)
@@ -188,8 +188,8 @@ try {
     if (hostDom.includes('Mika')) break
   }
   check('host: phone on the dashboard as Drums', /p1 — Mika · Drums/.test(hostDom), JSON.stringify(hostDom.slice(0, 80)))
-  const sawWelcome = await phone.evalJs('/"instrument":"drums"/.test(document.querySelector("#log").textContent)')
-  check('phone ← welcome with the echoed instrument (drums)', sawWelcome === true)
+  const statusShown = await phone.evalJs('document.querySelector("#status").textContent')
+  check('phone: P2P connected (both data channels up)', statusShown === 'connected', JSON.stringify(String(statusShown)))
 
   // the drum UI is mounted (pads + looper controls)
   const uiOk = await phone.evalJs(`(() => {

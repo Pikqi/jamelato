@@ -187,9 +187,10 @@ try {
     if (/p1 — Mika/.test(back)) break
   }
 
-  // welcome reached the phone (ctrl channel, both directions)
-  const sawWelcome = await phone.evalJs('/welcome/.test(document.querySelector("#log").textContent)')
-  check('phone ← welcome (playerId over the ctrl channel)', sawWelcome === true)
+  // phone-side link state (the phone debug log is gone): 'connected' =
+  // both data channels up, the ctrl link the welcome rides on
+  const statusShown = await phone.evalJs('document.querySelector("#status").textContent')
+  check('phone: P2P connected (both data channels up)', statusShown === 'connected', JSON.stringify(String(statusShown)))
 
   // ping/pong → Cristian offset + one-way delay in the dashboard
   let delayLine = ''

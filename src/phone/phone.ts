@@ -17,7 +17,7 @@ import {
 } from "../shared/instruments";
 import { DEFAULT_BPM } from "../shared/tempo";
 import type { TransportInfo } from "./drums";
-import type { AnyMsg, NoteMsg, ParamMsg, DrumLoopMsg } from "../shared/protocol";
+import type { AnyMsg } from "../shared/protocol";
 
 const $ = <T extends HTMLElement>(sel: string) =>
   document.querySelector<T>(sel)!;
@@ -25,7 +25,6 @@ const $ = <T extends HTMLElement>(sel: string) =>
 const statusEl = $("#status");
 const heldEl = $("#held");
 const bpmEl = $("#bpm");
-const logEl = $("#log");
 const nameEl = $<HTMLInputElement>("#name");
 const instrumentSel = $<HTMLSelectElement>("#instrument");
 const padEl = $("#pad");
@@ -60,13 +59,6 @@ function instrumentAtStart(): InstrumentId {
 let instrumentId = instrumentAtStart();
 rememberInstrument(instrumentId);
 
-function log(dir: string, msg: unknown): void {
-  const line = `${new Date().toLocaleTimeString()} ${dir} ${JSON.stringify(msg)}\n`;
-  logEl.textContent = line + logEl.textContent;
-  if (logEl.textContent.length > 4000)
-    logEl.textContent = logEl.textContent.slice(0, 2000);
-}
-
 // Host−phone clock offset (Cristian) from our own pings/pongs: the drums
 // looper maps the host's grid sample onto this clock with it, so the
 // local grid is ms-accurate. Pings and pongs both ride the ordered ctrl
@@ -78,8 +70,7 @@ const bus = new Bus(
   false,
   (msg: AnyMsg) => {
     if (msg.type === "pong") {
-      // not into the log (it would flood it); debug counter + the
-      // Cristian offset sample
+      // debug counter + the Cristian offset sample
       const t2 = Date.now()
       const pingT = pendingPings.shift()
       if (pingT !== undefined) {
@@ -102,7 +93,8 @@ const bus = new Bus(
       bpmEl.textContent = `tempo: ${msg.bpm}`;
       return;
     }
-    log("←", msg);
+    // welcome: hub bookkeeping (playerId + the echoed instrument) — the
+    // phone has nothing to act on
   },
   (up) => {
     statusEl.textContent = up
@@ -123,10 +115,7 @@ const transportInfo: TransportInfo = { bpm: DEFAULT_BPM, t: 0, step: 0, outMs: 0
 bpmEl.textContent = `tempo: ${transportInfo.bpm}`;
 
 const io: InstrumentIO = {
-  send: (msg: NoteMsg | ParamMsg | DrumLoopMsg) => {
-    bus.send(msg);
-    log("→", msg);
-  },
+  send: (msg) => bus.send(msg),
   vibrate: () => {
     navigator.vibrate?.(10);
   },

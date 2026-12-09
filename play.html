@@ -30,12 +30,6 @@
     #status { margin-left: auto; font-size: 12px; color: #8f8; }
     #held { font-size: 12px; color: #ff8; white-space: nowrap; }
     #bpm { font-size: 12px; color: #8cf; white-space: nowrap; }
-    #log {
-      position: fixed; bottom: 0; left: 0; right: 0; max-height: 18vh; overflow: auto;
-      margin: 0; padding: 6px 12px; white-space: pre-wrap;
-      font: 10px/1.4 monospace; color: #9a9; background: rgba(10,10,10,.75);
-      z-index: 2; pointer-events: none;
-    }
   </style>
 </head>
 <body>
@@ -47,7 +41,6 @@
     <span id="bpm"></span>
     <span id="held"></span>
   </header>
-  <pre id="log"></pre>
   <script type="module" src="/src/phone/phone.ts"></script>
 </body>
 </html>
