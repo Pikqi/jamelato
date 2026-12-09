@@ -151,7 +151,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r27: big-screen host page — visualizer capped at 80% width, amp-style pedal knobs on the host panel'
+const REV = 'r28: shaker — analog motion instrument (accel energy rides NoteMsg, shakeloop envelope looper)'
 
 const bus = new Bus(
   true,
@@ -295,6 +295,13 @@ const bus = new Bus(
         break
       }
       case 'bassloop': {
+        const p = dashboard.get(msg.playerId)
+        p?.delay.push(oneWayDelay(msg.playerId, msg.t))
+        // rides the ordered ctrl channel — last message wins by arrival
+        engineFor(msg.playerId).setLoop?.(msg.playerId, msg)
+        break
+      }
+      case 'shakeloop': {
         const p = dashboard.get(msg.playerId)
         p?.delay.push(oneWayDelay(msg.playerId, msg.t))
         // rides the ordered ctrl channel — last message wins by arrival

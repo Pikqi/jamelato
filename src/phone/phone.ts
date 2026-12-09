@@ -250,6 +250,7 @@ const PICKER_HINTS: Record<InstrumentId, string> = {
   drums: "tap the pads, loop the beat",
   pedal: "knobs for the shared FX",
   bass: "play the low line, loop it",
+  shaker: "shake the phone, tap to fake it",
 };
 
 // One inline icon per card, drawn in the card's accent color — each
@@ -259,6 +260,7 @@ const PICKER_ICONS: Record<InstrumentId, string> = {
   drums: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="4" width="15" height="10" rx="3"/><rect x="26" y="4" width="15" height="10" rx="3"/><rect x="7" y="18" width="15" height="10" rx="3"/><rect x="26" y="18" width="15" height="10" rx="3"/></svg>',
   pedal: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><circle cx="15" cy="16" r="10"/><path d="M15 16l6-7"/><circle cx="34" cy="16" r="10"/><path d="M34 16l-6 7"/></svg>',
   bass: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 9h32M8 16h32M8 23h32"/><path d="M17 4v24M31 4v24"/></svg>',
+  shaker: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 12l4-4 4 4 4-4 4 4"/><rect x="10" y="16" width="28" height="12" rx="4"/><path d="M16 22h3M23 22h3M30 22h3"/></svg>',
 };
 
 /** Opens the picker overlay — the card of the instrument currently

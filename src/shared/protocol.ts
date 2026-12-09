@@ -58,7 +58,7 @@ export interface ParamMsg {
   commit?: boolean
 }
 
-export type ClientMsg = HelloMsg | NoteMsg | PingMsg | ParamMsg | DrumLoopMsg | BassLoopMsg
+export type ClientMsg = HelloMsg | NoteMsg | PingMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg
 
 /** What the host receives: everything from a phone, with playerId attached. */
 export type ToHostMsg = (ClientMsg & { playerId: string }) | ByeMsg
@@ -139,6 +139,32 @@ export interface BassLoopMsg {
   startStep: number
   /** [loopStep, pitchIndex, lengthSteps] triples. */
   hits: [number, number, number][]
+  on: boolean
+  t: number
+}
+
+/** The phone-recorded shaker envelope, phone → host (ctrl, ordered — the
+ *  final pattern must not get lost). Same contract as `drumloop`, but the
+ *  take is ANALOG: instead of discrete hits, one energy value 0–1 per 16th
+ *  step of the loop — the peak of the phone's live motion energy sampled
+ *  in that step. The host validates it, stores it and schedules playback
+ *  on the AudioContext clock (each step drives the loop voice's gain and
+ *  filter opening for the step's duration). `on: false` keeps the pattern
+ *  but stops playback; an empty envelope drops the loop. Sent when a
+ *  recording finishes, on LOOP/CLEAR, and in the instrument's snapshot (a
+ *  reconnect or a host reload restores the loop, phase included). */
+export interface ShakeLoopMsg {
+  type: 'shakeloop'
+  /** Loop length in bars. */
+  bars: number
+  /** Grid step (bar boundary) where the pattern's step 0 plays first —
+   *  the loop's phase on the shared grid, so players' loops stay
+   *  aligned. The scheduler skips steps already in the past. */
+  startStep: number
+  /** Per-step energy envelope, one value 0–1 per 16th step of the loop
+   *  (bars * 16 values): the peak of the live energy each step was
+   *  sampled at on the phone. The dynamics ARE the take. */
+  env: number[]
   on: boolean
   t: number
 }
