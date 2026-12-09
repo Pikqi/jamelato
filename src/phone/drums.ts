@@ -181,6 +181,15 @@ export class DrumPads {
     return -1
   }
 
+  /** Seconds until the recording window opens (the armed countdown),
+   *  clamped at 0; null outside the wait phase or without a grid. */
+  countdownSec(): number | null {
+    if (this.phase !== 'wait') return null
+    const g = this.gridStep()
+    if (g === null) return null
+    return Math.max(0, (this.recStartStep - g) * this.stepMs()) / 1000
+  }
+
   /** The pattern for rendering (live: recPattern during recording). */
   patternHits(): [number, number][] {
     const source = this.recPattern ?? this.pattern

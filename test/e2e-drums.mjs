@@ -199,6 +199,7 @@ try {
       && document.querySelector('.drum-loop') !== null
       && document.querySelector('.drum-clear') !== null
       && document.querySelector('.drum-bars') !== null
+      && document.querySelector('.drum-countdown') !== null
   })()`)
   check('phone: 8 drum pads + looper controls mounted', uiOk === true)
 
@@ -315,6 +316,37 @@ try {
   await phone.evalJs('document.querySelector(".drum-rec").click()')
   const recStopped = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === false', 3000)
   check('REC again stops the host loop from this phone', recStopped === true)
+
+  // countdown to the recording start: while armed the phone shows big
+  // 2-decimal seconds ticking down until the window opens, hidden in
+  // every other phase. A press right before the bar boundary opens the
+  // window before two reads fit, so retry the arm (cancel + REC)
+  // until a lead-in long enough to observe is caught.
+  const cdRead = `(() => {
+    const el = document.querySelector('.drum-countdown')
+    if (el.style.display !== 'block') return null
+    return /^\\d+\\.\\d{2}$/.test(el.textContent) ? el.textContent : null
+  })()`
+  let cdOk = false
+  let cdDetail = ''
+  for (let attempt = 0; attempt < 5 && !cdOk; attempt++) {
+    const first = await pollJs(phone, cdRead, 1000)
+    if (first !== null && Number(first) >= 0.5) {
+      await sleep(300)
+      const second = await phone.evalJs(cdRead)
+      cdOk = second !== null && Number(second) < Number(first)
+      cdDetail = `${first} → ${second}`
+    }
+    if (!cdOk) {
+      const ph = await phone.evalJs('document.querySelector(".drum-phase").textContent')
+      if (ph === 'waiting for the bar…' || ph === 'RECORDING — play!') {
+        await phone.evalJs('document.querySelector(".drum-rec").click()') // cancel this take
+        await sleep(150) // the 50 ms UI timer renders the settled phase
+      }
+      await phone.evalJs('document.querySelector(".drum-rec").click()') // REC (fresh arm)
+    }
+  }
+  check('phone: countdown to the recording start (2 decimals, decreasing)', cdOk === true, cdDetail)
   await phone.evalJs('document.querySelector(".drum-rec").click()') // cancel
   const holdBack = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "recorded — press LOOP"', 3000)
   check('cancel returns to hold with the old pattern', holdBack === true)

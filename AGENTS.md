@@ -71,7 +71,7 @@ nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
 # e2e (standalone — they start signaling + vite themselves):
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 15 checks
 nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 33 checks (2 chromiums)
-nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 28 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
+nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 29 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
 ```
 
 - E2E requires ports **3001/5173/9222/9223 to be free** — the tests check

@@ -62,6 +62,7 @@ pads.lift(1)
 pads.lift(3)
 eq('all lifted', pads.activeIds(), [])
 eq('free play records no pattern', pads.patternHits(), [])
+eq('no countdown while idle', pads.countdownSec(), null)
 
 // --- DrumPads: the local grid ---
 
@@ -88,9 +89,15 @@ eq('REC arms instantly (no message)', sent.length, notesBefore)
 eq('armed phase', pads.phase, 'wait')
 eq('window starts at the next bar boundary', [pads.pos()], [0])
 // gridStep = 8 → next boundary 16; window = 16 steps at 120 bpm = 2 s
-t = 1000 + 8 * 125 // g = 16 — the window opens
+eq('countdown: seconds until the window opens', pads.countdownSec(), 0.96)
+t = 1000 + 4 * 125 // halfway through the lead-in, g = 12.32
+eq('countdown ticks down on the local grid', Math.round(pads.countdownSec()! * 1000) / 1000, 0.46)
+t = 1000 + 8 * 125 + 10 // just past the boundary, advance() has not run yet
+eq('countdown clamps at 0', pads.countdownSec(), 0)
 pads.advance()
 eq('window opens on the local clock', pads.phase, 'rec')
+eq('countdown is over once the window opens', pads.countdownSec(), null)
+t = 1000 + 8 * 125 // g = 16
 
 pads.hit(10, 0) // g = 16 → loop step 0
 t = 1000 + 8.5 * 125 // g = 16.82 → quantizes up to loop step 1

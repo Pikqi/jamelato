@@ -165,6 +165,10 @@ const drumsInstrument: PhoneInstrument = {
       .drum-line { position: absolute; top: 0; bottom: 0; width: 2px;
         background: #fff; z-index: 2; display: none; }
       .drum-phase { font-size: 12px; color: #8cf; padding: 4px 2px; min-height: 20px; }
+      .drum-countdown { position: absolute; top: 50%; left: 50%;
+        transform: translate(-50%, -50%); font-size: 96px; font-weight: bold;
+        color: #fff; z-index: 3; display: none; pointer-events: none;
+        font-variant-numeric: tabular-nums; text-shadow: 0 2px 16px rgba(0,0,0,0.8); }
       .drum-grid { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr);
         grid-auto-rows: 1fr; gap: 6px; padding: 0 12px 12px; }
       .drum-pad { background: #1e1e1e; border: 1px solid #333; border-radius: 10px;
@@ -223,7 +227,11 @@ const drumsInstrument: PhoneInstrument = {
       grid.append(pad)
       padEls.push(pad)
     })
-    ui.append(controls, timeline, grid)
+    // big seconds until the recording window opens — wait phase only;
+    // pointer-events: none so free play keeps working under it
+    const countdownEl = document.createElement('div')
+    countdownEl.className = 'drum-countdown'
+    ui.append(controls, timeline, grid, countdownEl)
     root.append(ui)
 
     const PHASE_TEXT: Record<DrumPhase, string> = {
@@ -300,6 +308,13 @@ const drumsInstrument: PhoneInstrument = {
         line.style.left = `${pos * 100}%`
       } else {
         line.style.display = 'none'
+      }
+      const cd = pads.countdownSec()
+      if (cd === null) {
+        countdownEl.style.display = 'none'
+      } else {
+        countdownEl.style.display = 'block'
+        countdownEl.textContent = cd.toFixed(2)
       }
     }, 50)
 
