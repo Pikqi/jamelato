@@ -6,9 +6,11 @@
 // an engine only owns the sound.
 
 import { DEFAULT_INSTRUMENT, type InstrumentId } from '../shared/instruments.ts'
-import type { ParamMsg } from '../shared/protocol.ts'
+import type { DrumLoopMsg, ParamMsg } from '../shared/protocol.ts'
 import { AudioHost } from './audio.ts'
+import { Drums } from './drums.ts'
 import { Engine } from './engine.ts'
+import { Transport } from './transport.ts'
 
 export interface InstrumentEngine {
   noteOn(playerId: string, id: string, x: number, y: number): void
@@ -24,6 +26,10 @@ export interface InstrumentEngine {
   /** Optional: absolute parameter updates (stateful instruments — pedals,
    *  mixers). Only messages that pass newerParam() arrive here, in order. */
   setParam?(playerId: string, msg: ParamMsg): void
+  /** Optional: a phone-recorded loop pattern (drums) — the phone records
+   *  against the shared grid locally and sends the finished pattern over
+   *  ctrl; the engine stores it and schedules playback itself. */
+  setLoop?(playerId: string, msg: DrumLoopMsg): void
 }
 
 /** Latest-wins ordering for param updates across the two channels: seq
@@ -63,7 +69,12 @@ export class Instruments {
   }
 }
 
-/** All instrument engines of this build, wired into the shared audio chain. */
-export function createInstruments(audio: AudioHost): Instruments {
-  return new Instruments(DEFAULT_INSTRUMENT, [['pad', new Engine(audio)]])
+/** All instrument engines of this build, wired into the shared audio chain.
+ *  The transport is shared session state (one BPM grid) — the drums looper
+ *  schedules on it. */
+export function createInstruments(audio: AudioHost, transport: Transport): Instruments {
+  return new Instruments(DEFAULT_INSTRUMENT, [
+    ['pad', new Engine(audio)],
+    ['drums', new Drums(audio, transport)],
+  ])
 }

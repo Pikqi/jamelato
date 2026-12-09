@@ -13,6 +13,7 @@ import type { AnyMsg, ToHostMsg } from '../shared/protocol'
 import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments'
 import { AudioHost } from './audio.ts'
 import { createInstruments, newerParam, type InstrumentEngine } from './instruments.ts'
+import { clampBpm, Transport } from './transport.ts'
 import { Dashboard } from './dashboard.ts'
 import { Visualizer } from './visualizer.ts'
 import qrcode from 'qrcode-generator'
@@ -22,9 +23,11 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)
 const statusEl = $('#status')
 const logEl = $('#log')
 const audioBtn = $<HTMLButtonElement>('#audioBtn')
+const bpmInput = $<HTMLInputElement>('#bpm')
 
 const audio = new AudioHost()
-const instruments = createInstruments(audio)
+const transport = new Transport()
+const instruments = createInstruments(audio, transport)
 new Visualizer(document.querySelector<HTMLCanvasElement>('#visualizer')!, () => audio.analyserNode())
 /** PlayerId → instrument declared in hello (routing key for note messages). */
 const playerInstrument = new Map<string, InstrumentId>()
@@ -88,7 +91,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r12: vizualizator preko celog ekrana (linija niz sredinu)'
+const REV = 'r16: bubnjevi — snimanje stopira stari loop; grid sync (ofset bez skeja, outMs kompenzacija)'
 
 const bus = new Bus(
   true,
@@ -99,6 +102,19 @@ const bus = new Bus(
         const instrument = isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT
         playerInstrument.set(msg.playerId, instrument)
         const p = dashboard.upsert(msg.playerId, msg.name, instrument)
+        // the phone reconstructs the tempo grid locally from this sample
+        // (+ its own Cristian offset) and never asks again — recording
+        // and loop UI run entirely on the phone. outMs aligns its
+        // playhead with the audible output.
+        const t = Date.now()
+        bus.send({
+          type: 'transport',
+          bpm: transport.bpmValue,
+          t,
+          step: transport.stepAt(t),
+          outMs: outMs(),
+          playerId: msg.playerId,
+        })
         // hello carries t, giving the first delay sample once an offset exists
         p.delay.push(oneWayDelay(msg.playerId, msg.t))
         break
@@ -193,6 +209,13 @@ const bus = new Bus(
         engine.setParam(msg.playerId, msg)
         break
       }
+      case 'drumloop': {
+        const p = dashboard.get(msg.playerId)
+        p?.delay.push(oneWayDelay(msg.playerId, msg.t))
+        // rides the ordered ctrl channel — last message wins by arrival
+        engineFor(msg.playerId).setLoop?.(msg.playerId, msg)
+        break
+      }
       default:
         log(msg)
     }
@@ -217,6 +240,26 @@ const unlock = () => {
 }
 audioBtn.addEventListener('click', unlock)
 document.addEventListener('pointerdown', () => void audio.resume(), { once: true })
+
+/** Host audio output latency (ms, 0 when the browser does not report it)
+ *  — broadcast with the grid so the phone playhead shows what is
+ *  audible, not what is scheduled. */
+const outMs = () => {
+  const v = audio.outputLatencyMs
+  return Number.isFinite(v) ? v : 0
+}
+
+// Shared tempo: one BPM for the whole jam. The broadcast carries the
+// whole grid (bpm + a [t, step] sample) — the phones re-anchor locally
+// and the running loops keep their musical positions on the host.
+const setBpm = () => {
+  const v = clampBpm(Number(bpmInput.value))
+  bpmInput.value = String(v)
+  const t = Date.now()
+  transport.setBpm(v)
+  bus.send({ type: 'transport', bpm: v, t, step: transport.stepAt(t), outMs: outMs() })
+}
+bpmInput.addEventListener('input', setBpm)
 
 bus.connect()
 

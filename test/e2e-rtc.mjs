@@ -310,10 +310,11 @@ try {
   // --- instrument dropdown: present, and switching remounts cleanly ---
   const selOk = await phone.evalJs(`(() => {
     const sel = document.querySelector('#instrument')
-    return !!sel && sel.options.length === 1 && sel.value === 'pad'
+    return !!sel && sel.options.length === 2 && sel.value === 'pad'
       && sel.options[0].textContent === 'XY pad'
+      && sel.options[1].textContent === 'Bubnjevi'
   })()`)
-  check('phone: instrument dropdown with XY pad selected', selOk === true)
+  check('phone: instrument dropdown with XY pad selected, Bubnjevi listed', selOk === true)
 
   // a finger is down while the change event fires (only one instrument
   // exists, so the handler still remounts) — the switch must release the

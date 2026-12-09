@@ -1,0 +1,363 @@
+// E2E test of the drums instrument: one headless Chromium as the host,
+// one as the phone (?instrument=drums). Checks the full path: hello with
+// the instrument id → welcome echo → dashboard label, the shared tempo
+// broadcast (host BPM input → phone header), free play over the events
+// channel, and the looper — which runs ENTIRELY on the phone: it
+// reconstructs the grid from the transport broadcast + its Cristian
+// offset, answers SNIMI instantly, quantizes hits locally and shows the
+// live preview and the playhead without a single host round trip. The
+// host learns only the finished pattern (drumloop, ctrl) and plays it
+// back on the AudioContext clock — the host-side checks below prove the
+// pattern arrived and the scheduler replays it.
+//
+// The looper runs on the AudioContext clock, so the host chromium runs
+// with --autoplay-policy=no-user-gesture-required (currentTime must
+// advance without a user gesture). Assertions read the rendered DOM and
+// the documented debug handles (window.__elato), not internals.
+//
+// Standalone: starts signaling (:3001) + vite (:5173). Ports 3001/5173/
+// 9222/9223 must be free. Run: node test/e2e-drums.mjs (CHROME=… for a
+// different binary).
+
+import { spawn } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const BASE = 'http://localhost:5173'
+const CHROME = process.env.CHROME ?? 'chromium'
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+let pass = 0
+const fail = []
+function check(name, ok, detail = '') {
+  if (ok) pass++
+  else fail.push(`${name}${detail ? ' — ' + detail : ''}`)
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`)
+}
+
+async function portFree(port) {
+  try {
+    await fetch(`http://localhost:${port}/`)
+    return false
+  } catch {
+    return true
+  }
+}
+
+for (const [port, name] of [
+  [3001, 'signaling'],
+  [5173, 'vite'],
+  [9222, 'host CDP'],
+  [9223, 'phone CDP'],
+]) {
+  if (!(await portFree(port))) {
+    console.log(
+      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running`,
+    )
+    process.exit(1)
+  }
+}
+
+// --- servers ---
+const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
+  stdio: ['ignore', 'ignore', 'inherit'],
+})
+const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', '5173', '--strictPort'], {
+  stdio: ['ignore', 'ignore', 'inherit'],
+})
+async function waitHttp(url, ms = 20000) {
+  const t0 = Date.now()
+  while (Date.now() - t0 < ms) {
+    try {
+      if ((await fetch(url)).ok) return true
+    } catch {}
+    await sleep(300)
+  }
+  return false
+}
+if (!(await waitHttp(`${BASE}/play`))) {
+  console.log('FAIL  vite did not come up on :5173')
+  sig.kill('SIGKILL')
+  vite.kill('SIGKILL')
+  process.exit(1)
+}
+
+// --- CDP helper (the mandatory pattern: about:blank → find THAT target →
+// navigate → wait for window.__elato) ---
+async function openPage(url, debugPort, autoplay) {
+  const profile = mkdtempSync(join(tmpdir(), 'elato-'))
+  const args = [
+    '--headless=new',
+    '--no-sandbox',
+    '--disable-gpu',
+    `--remote-debugging-port=${debugPort}`,
+    '--window-size=400,800',
+    `--user-data-dir=${profile}`,
+  ]
+  if (autoplay) args.push('--autoplay-policy=no-user-gesture-required')
+  args.push('about:blank')
+  const chrome = spawn(CHROME, args, { stdio: 'ignore' })
+  let target = null
+  for (let i = 0; i < 60 && !target; i++) {
+    await sleep(300)
+    try {
+      const list = await (await fetch(`http://localhost:${debugPort}/json/list`)).json()
+      target = list.find((t) => t.type === 'page' && t.url === 'about:blank')
+    } catch {}
+  }
+  if (!target) throw new Error(`chromium (${debugPort}) did not open its debug port`)
+  const cdp = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => {
+    cdp.onopen = resolve
+    cdp.onerror = reject
+  })
+  let id = 0
+  const pending = new Map()
+  cdp.onmessage = (e) => {
+    const m = JSON.parse(String(e.data))
+    if (m.id !== undefined && pending.has(m.id)) {
+      pending.get(m.id)(m.result ?? m)
+      pending.delete(m.id)
+    }
+  }
+  const send = (method, params = {}) =>
+    new Promise((resolve) => {
+      const my = ++id
+      pending.set(my, resolve)
+      cdp.send(JSON.stringify({ id: my, method, params }))
+    })
+  const evalJs = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, returnByValue: true })
+    return r.result?.value
+  }
+  await send('Runtime.enable')
+  await send('Page.enable')
+  await send('Page.navigate', { url })
+  for (let i = 0; i < 100; i++) {
+    await sleep(200)
+    if ((await evalJs('location.href')) === url) break
+  }
+  for (let i = 0; i < 100; i++) {
+    if ((await evalJs('typeof window.__elato')) === 'object') break
+    await sleep(200)
+  }
+  return { chrome, evalJs, send }
+}
+
+/** Poll a host-side debug probe until it returns true (or fail). */
+async function hostDrums(host, expr, timeoutMs) {
+  const t0 = Date.now()
+  let v = false
+  while (Date.now() - t0 < timeoutMs) {
+    v = (await host.evalJs(expr)) === true
+    if (v) return true
+    await sleep(200)
+  }
+  return v
+}
+
+/** Poll any page until the expression returns truthy (or give up). */
+async function pollJs(page, expr, timeoutMs) {
+  const t0 = Date.now()
+  let v = null
+  while (Date.now() - t0 < timeoutMs) {
+    v = await page.evalJs(expr)
+    if (v) return v
+    await sleep(200)
+  }
+  return v
+}
+
+try {
+  // --- host tab (autoplay policy: the looper needs a live ctx clock) ---
+  const host = await openPage(`${BASE}/host`, 9222, true)
+  const room = await host.evalJs('document.querySelector("#roomCode").textContent')
+  check('host: room code shown', /^[A-Z0-9]{4}$/.test(String(room)), String(room))
+
+  // --- phone with the drums instrument preselected from the URL ---
+  const phone = await openPage(`${BASE}/play?instrument=drums#${room}`, 9223, false)
+  check('phone: ?instrument= preselects drums', (await phone.evalJs('window.__elato.instrument')) === 'drums')
+
+  // hello → welcome echo + dashboard row with the label
+  let hostDom = ''
+  for (let i = 0; i < 60; i++) {
+    await sleep(300)
+    hostDom = await host.evalJs('document.querySelector("#players").textContent')
+    if (hostDom.includes('Mika')) break
+  }
+  check('host: phone on the dashboard as Bubnjevi', /p1 — Mika · Bubnjevi/.test(hostDom), JSON.stringify(hostDom.slice(0, 80)))
+  const sawWelcome = await phone.evalJs('/"instrument":"drums"/.test(document.querySelector("#log").textContent)')
+  check('phone ← welcome with the echoed instrument (drums)', sawWelcome === true)
+
+  // the drum UI is mounted (pads + looper controls)
+  const uiOk = await phone.evalJs(`(() => {
+    const pads = document.querySelectorAll('.drum-pad')
+    return pads.length === 8
+      && document.querySelector('.drum-rec') !== null
+      && document.querySelector('.drum-loop') !== null
+      && document.querySelector('.drum-clear') !== null
+      && document.querySelector('.drum-bars') !== null
+  })()`)
+  check('phone: 8 drum pads + looper controls mounted', uiOk === true)
+
+  // shared tempo: the phone learns the BPM from the hello reply
+  await sleep(1000)
+  const bpmShown = await phone.evalJs('document.querySelector("#bpm").textContent')
+  check('phone ← transport on hello: default tempo shown', bpmShown === 'tempo: 100', JSON.stringify(String(bpmShown)))
+
+  // The Cristian offset feeds the phone's local grid — a skewed
+  // ping/pong pair would shift the whole looper by ~150 ms (a full ping
+  // interval), visibly out of sync with the host playback
+  let offset = null
+  for (let i = 0; i < 30; i++) {
+    if ((await phone.evalJs('window.__pongs ?? 0')) >= 5) {
+      offset = await phone.evalJs('window.__elato.offsetMs')
+      break
+    }
+    await sleep(300)
+  }
+  check(
+    'Cristian offset is tight (grid sync: |offset| < 100 ms)',
+    typeof offset === 'number' && Math.abs(offset) < 100,
+    `${offset} ms`,
+  )
+
+  // host BPM input change → broadcast → the phone header follows
+  await host.evalJs(`(function () {
+    const el = document.querySelector('#bpm')
+    el.value = '120'
+    el.dispatchEvent(new Event('input'))
+  })()`)
+  let bpmAfter = ''
+  for (let i = 0; i < 20; i++) {
+    await sleep(300)
+    bpmAfter = await phone.evalJs('document.querySelector("#bpm").textContent')
+    if (bpmAfter === 'tempo: 120') break
+  }
+  check('host BPM input → transport broadcast → phone header', bpmAfter === 'tempo: 120', JSON.stringify(String(bpmAfter)))
+
+  // --- free play: a hit rides the events channel and plays host-side ---
+  await phone.evalJs('window.__elato.mounted.hit(101, 0)')
+  await sleep(400)
+  const played1 = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
+  check('free play: a hit plays on the host (one-shot fired)', played1 >= 1, `played=${played1}`)
+  const heldShown = await phone.evalJs('document.querySelector("#held").textContent')
+  check('free play: held indicator sees the finger down', /držane note: 1/.test(heldShown), JSON.stringify(heldShown))
+  await phone.evalJs('window.__elato.mounted.lift(101)')
+  await sleep(400)
+  const heldAfter = await phone.evalJs('document.querySelector("#held").textContent')
+  check('free play: lift → held indicator empty', /držane note: 0/.test(heldAfter), JSON.stringify(heldAfter))
+
+  // --- looper: 1 takt via the UI select, SNIMI via the real button ---
+  await phone.evalJs(`(function () {
+    const sel = document.querySelector('.drum-bars')
+    sel.value = '1'
+    sel.dispatchEvent(new Event('change'))
+  })()`)
+  const recLabel0 = await phone.evalJs('document.querySelector(".drum-rec").textContent')
+  await phone.evalJs('document.querySelector(".drum-rec").click()')
+  // the whole recording UI is local: the label answers the press in the
+  // same tick, no host round trip (wait is the bar-boundary lead-in)
+  const instant = await phone.evalJs(`(() => ({
+    label: document.querySelector('.drum-rec').textContent,
+    phase: document.querySelector('.drum-phase').textContent,
+  }))()`)
+  check(
+    'SNIMI is instant and local (no host round trip)',
+    recLabel0 === 'SNIMI' &&
+      instant.label === 'SNIMAM…' &&
+      /^(čeka početak takta…|SNIMANJE — sviraj!)$/.test(instant.phase),
+    JSON.stringify(instant),
+  )
+
+  // play over the recording window (lead-in ≤ 1 bar at 120 bpm + 1 bar
+  // recorded = ~4 s from the press): a hit every ~300 ms, distinct
+  // pointers; the loop breaks when the HOST sees the drumloop message
+  const hitUntil = Date.now() + 6000
+  let pid = 200
+  let liveHits = 0
+  let sawLiveBlock = false
+  while (Date.now() < hitUntil) {
+    await phone.evalJs(`window.__elato.mounted.hit(${pid}, ${pid % 8})`)
+    await phone.evalJs(`window.__elato.mounted.lift(${pid})`)
+    liveHits++
+    pid++
+    if (!sawLiveBlock) {
+      sawLiveBlock = (await phone.evalJs('document.querySelectorAll(".drum-hit").length')) > 0
+    }
+    const s = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
+    if (s && s.loopOn === true && s.recorded >= 3) break
+    await sleep(280)
+  }
+  check(`host: drumloop arrived with the pattern (hits sent: ${liveHits})`, liveHits >= 3, `liveHits=${liveHits}`)
+  check('phone: preview blocks appear live while recording (local)', sawLiveBlock === true)
+
+  // the host now has the loop and plays it back
+  const recState = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
+  check('host: pattern stored, loop on', recState.loopOn === true && recState.recorded >= 3, JSON.stringify(recState))
+  const loopLabel = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "LOOP"', 3000)
+  check('phone: phase label shows LOOP (local clock)', loopLabel === true)
+  const pos1 = await pollJs(phone, 'document.querySelector(".drum-line").style.display === "block" ? document.querySelector(".drum-line").style.left : null', 3000)
+  await sleep(500)
+  const pos2 = await phone.evalJs('document.querySelector(".drum-line").style.left')
+  const moved = typeof pos1 === 'string' && typeof pos2 === 'string'
+    && Math.abs(parseFloat(pos2) - parseFloat(pos1)) > 1
+  check('phone: playhead line moves through the loop (local)', moved === true, `${pos1} → ${pos2}`)
+
+  // the loop actually replays: played grows by ≥ recorded within ~1.5 loops
+  const playedBefore = recState.played
+  const replayed = await hostDrums(host, `window.__elato.instruments.get("drums").debugState("p1").played >= ${playedBefore + recState.recorded}`, 6000)
+  check(`host: the loop replays the recorded hits (played ${playedBefore} → grows by ${recState.recorded})`, replayed === true)
+
+  // --- re-record: SNIMI over a playing loop stops it on the host ---
+  await phone.evalJs('document.querySelector(".drum-rec").click()')
+  const recStopped = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === false', 3000)
+  check('SNIMI again stops the host loop from this phone', recStopped === true)
+  await phone.evalJs('document.querySelector(".drum-rec").click()') // cancel
+  const holdBack = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "snimljeno — pritisni LOOP"', 3000)
+  check('cancel returns to hold with the old pattern', holdBack === true)
+  await phone.evalJs('document.querySelector(".drum-loop").click()') // LOOP back on
+  const loopRestored = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === true', 3000)
+  check('LOOP brings the old pattern back', loopRestored === true)
+
+  // --- LOOP off/on via the real button (absolute state over ctrl) ---
+  await phone.evalJs('document.querySelector(".drum-loop").click()')
+  const loopOff = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === false', 3000)
+  check('LOOP button stops the loop on the host', loopOff === true)
+  const holdLabel = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "snimljeno — pritisni LOOP"', 3000)
+  check('phone: stopped loop shows hold (blocks stay, no line)', holdLabel === true)
+  const playedStop = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
+  await sleep(1200)
+  const playedStill = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
+  check('loop stopped → the scheduler is silent', playedStill === playedStop, `${playedStop} → ${playedStill}`)
+  await phone.evalJs('document.querySelector(".drum-loop").click()')
+  const loopBack = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === true', 3000)
+  check('LOOP button starts the loop again (next bar boundary)', loopBack === true)
+
+  // --- OBRIŠI: the loop is dropped ---
+  await phone.evalJs('document.querySelector(".drum-clear").click()')
+  const cleared = await hostDrums(host, '(() => { const s = window.__elato.instruments.get("drums").debugState("p1"); return s.loopOn === false && s.recorded === 0 })()', 3000)
+  check('OBRIŠI clears the recorded loop on the host', cleared === true)
+  const uiCleared = await pollJs(phone, 'document.querySelectorAll(".drum-hit").length === 0 && document.querySelector(".drum-phase").textContent === "ništa nije snimljeno"', 3000)
+  check('OBRIŠI empties the phone timeline too', uiCleared === true)
+
+  // --- phone drop → bye → the player's loop state is released ---
+  phone.chrome.kill('SIGKILL')
+  let gone = ''
+  for (let i = 0; i < 40; i++) {
+    await sleep(300)
+    gone = await host.evalJs('document.querySelector("#players").textContent')
+    if (gone.includes('(još niko)')) break
+  }
+  check('phone drop: bye → player removed from the dashboard', gone.includes('(još niko)'), JSON.stringify(gone.slice(0, 60)))
+
+  host.chrome.kill('SIGKILL')
+} finally {
+  sig.kill('SIGKILL')
+  vite.kill('SIGKILL')
+}
+
+console.log(fail.length === 0 ? `\nPASS ${pass}/${pass}` : `\nFAIL: ${fail.join('; ')} (${pass} passed)`)
+process.exit(fail.length === 0 ? 0 : 1)

@@ -44,6 +44,8 @@ Two shapes of instrument exist:
   - `InstrumentEngine.setParam(playerId, msg)` is optional — implement it to receive already-ordered updates; return `[]` from `activeIds()` (no voices → nothing for the held watchdog to release) and make `releaseAll` a no-op.
   - **State survives reconnects via `snapshot()`**: `MountedInstrument.snapshot()` returns the full current state as commit messages; `phone.ts` re-sends it on every link-up (hello + first ping + snapshot), so a silent reconnect or a host reload restores the settings instead of leaving stale values.
 
+- **tempo-bound loopers (drums)**: if the instrument records bars and loops them, keep ALL timing on the phone — no per-event host feedback. The phone reconstructs the shared tempo grid from the `transport` broadcast (`bpm` + a `[t, step]` wall-clock sample) plus its own Cristian offset (from its pings/pongs), drives the whole UI locally (instant feedback, true-touch-time quantization) and sends only the finished pattern in a dedicated `ctrl` message (`DrumLoopMsg`) that the host validates and schedules on the AudioContext clock (`InstrumentEngine.setLoop`). Reference: `src/phone/drums.ts` + `src/host/drums.ts` + `src/host/transport.ts`. Never stream state back per event — the round trips bring the latency back.
+
 An FX engine that processes other players' audio (reverb over everything) does not own voices — it inserts itself into the shared chain with `AudioHost.insertFx(input, output)` (`src/host/audio.ts`):
 
 - `input` receives everything instrument engines play, your chain's `output` node feeds the master chain.

@@ -1,0 +1,214 @@
+// Unit tests for the drums instrument: the phone-side local looper
+// (DrumPads — grid reconstruction, phase machine, pattern, drumloop
+// messages) and the host's pure helpers.
+// Run: node --experimental-strip-types test/drums.test.ts
+import { DrumPads, DRUM_COUNT, nextBarStep } from '../src/phone/drums.ts'
+import { xToDrum } from '../src/host/drums.ts'
+import type { DrumLoopMsg, NoteMsg } from '../src/shared/protocol.ts'
+import type { DrumsIO } from '../src/phone/drums.ts'
+
+let pass = 0
+const fail: string[] = []
+
+function eq(name: string, actual: unknown, expected: unknown): void {
+  const a = JSON.stringify(actual)
+  const e = JSON.stringify(expected)
+  if (a === e) pass++
+  else fail.push(`${name}\n  expected: ${e}\n  actual:   ${a}`)
+}
+
+// --- shared grid helpers ---
+
+eq('nextBarStep rounds up to bar boundaries', [nextBarStep(0), nextBarStep(0.5), nextBarStep(16), nextBarStep(16.1)], [0, 16, 16, 32])
+eq('xToDrum round-trips the phone mapping', [xToDrum(0), xToDrum(0.5), xToDrum(1)], [0, 4, 7])
+eq('xToDrum clamps', [xToDrum(-1), xToDrum(2)], [0, 7])
+
+// --- DrumPads: notes (free play) ---
+
+const sent: (NoteMsg | DrumLoopMsg)[] = []
+let vibes = 0
+let t = 1000
+// the grid sample: at wall time 1000 the grid is at step 8 — 120 bpm
+// (stepMs = 125), the phone clock is 40 ms behind the host (offset +40)
+const io: DrumsIO = {
+  send: (m) => sent.push(m),
+  vibrate: () => vibes++,
+  now: () => t,
+  transport: { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true },
+  offset: () => 40,
+}
+const pads = new DrumPads(io)
+
+pads.hit(1, 0)
+eq('hit sends note on (drum 0)', sent.at(-1), {
+  type: 'note', id: '1', on: true, x: 0, y: 0.5, t: 1000, seq: 1,
+})
+eq('hit vibrates', vibes, 1)
+pads.hit(2, 99)
+eq('drum index clamped from above', (sent.at(-1) as NoteMsg).x, 1)
+pads.hit(3, -5)
+eq('drum index clamped from below', (sent.at(-1) as NoteMsg).x, 0)
+pads.hit(1, 4)
+eq('duplicate pointer does not send', sent.length, 3)
+eq('activeIds lists held pointers', pads.activeIds(), ['1', '2', '3'])
+eq('drumOf maps pointer to drum', [pads.drumOf(2), pads.drumOf(3)], [7, 0])
+t = 1050
+pads.lift(2)
+eq('lift sends note off', sent.at(-1), { type: 'note', id: '2', on: false, t: 1050, seq: 4 })
+pads.lift(2)
+eq('duplicate lift does not send', sent.length, 4)
+eq('activeIds after lift', pads.activeIds(), ['1', '3'])
+pads.lift(1)
+pads.lift(3)
+eq('all lifted', pads.activeIds(), [])
+eq('free play records no pattern', pads.patternHits(), [])
+
+// --- DrumPads: the local grid ---
+
+t = 1000
+eq('grid step at the sample time (+ Cristian offset)', pads.gridStep(), 8 + 40 / 125)
+t = 1000 + 125 // one 16th later
+eq('grid step advances with the clock', pads.gridStep(), 9 + 40 / 125)
+t = 1000 + 62.5 // half a step — the 40 ms offset shifts it, not just the clock
+eq('grid step maps through the Cristian offset', pads.gridStep(), 8.5 + 40 / 125)
+io.transport!.outMs = 125 // host output latency: the display tracks the audible grid
+eq('grid step compensates the host output latency', pads.gridStep(), 8.5 + (40 - 125) / 125)
+io.transport!.outMs = 0
+t = 1000
+
+// --- the phase machine: SNIMI → wait → rec → loop, all local ---
+
+const notesBefore = sent.length
+pads.setBars(1)
+pads.setBars(3) // invalid — ignored
+eq('bars setting is local and validated', pads.bars, 1)
+
+pads.startRec()
+eq('SNIMI arms instantly (no message)', sent.length, notesBefore)
+eq('armed phase', pads.phase, 'wait')
+eq('window starts at the next bar boundary', [pads.pos()], [0])
+// gridStep = 8 → next boundary 16; window = 16 steps at 120 bpm = 2 s
+t = 1000 + 8 * 125 // g = 16 — the window opens
+pads.advance()
+eq('window opens on the local clock', pads.phase, 'rec')
+
+pads.hit(10, 0) // g = 16 → loop step 0
+t = 1000 + 8.5 * 125 // g = 16.82 → quantizes up to loop step 1
+pads.hit(11, 2)
+t = 1000 + 8.1 * 125 // g = 16.42 → quantizes down to loop step 0
+pads.hit(12, 4)
+t = 1000 + 16 * 125 + 50 // g = 24.72 — still inside the window [16, 32)
+eq('live preview grows locally', pads.patternHits().length, 3)
+
+pads.advance()
+eq('still recording mid-window', pads.phase, 'rec')
+eq('rec position sweeps the window', Math.round(pads.pos() * 100), 54)
+t = 1000 + 24 * 125 // g = 32 — the window closes
+pads.hit(13, 1) // exactly at the end → outside, not recorded
+pads.advance()
+eq('window closes on the local clock', pads.phase, 'loop')
+const loopMsg = sent.at(-1) as DrumLoopMsg
+eq('drumloop sent when the window closes', loopMsg.type, 'drumloop')
+eq('loop starts at the window end (seamless phase)', loopMsg.startStep, 32)
+eq('loop carries the quantized pattern', loopMsg.hits, [[0, 0], [0, 4], [1, 2]])
+eq('loop is on', loopMsg.on, true)
+eq('loop bars follow the recording length', loopMsg.bars, 1)
+eq('loop playhead wraps the cycle', Math.round(pads.pos() * 1000) / 1000, 0.02)
+
+// --- LOOP button: hold ↔ loop ---
+
+t = 1000 + 26 * 125
+pads.setLoop(false)
+eq('LOOP off → hold, pattern kept', [pads.phase, (sent.at(-1) as DrumLoopMsg).on], ['hold', false])
+eq('hold shows no line', pads.pos(), -1)
+pads.setLoop(true)
+const onMsg = sent.at(-1) as DrumLoopMsg
+eq('LOOP on restarts at the next bar boundary', [pads.phase, onMsg.on, onMsg.startStep >= 33], ['loop', true, true])
+pads.setLoop(true) // already on — idempotent absolute command
+eq('loop idempotent', (sent.at(-1) as DrumLoopMsg).on, true)
+
+// --- cancel: SNIMI while recording keeps the old pattern ---
+
+pads.setLoop(false) // hold
+const holdPattern = pads.patternHits().length
+pads.startRec()
+eq('re-recording armed over a held pattern', pads.phase, 'wait')
+pads.advance()
+pads.hit(20, 3)
+pads.cancelRec()
+eq('cancel returns to hold, the old pattern survives', [pads.phase, pads.patternHits().length], ['hold', holdPattern])
+
+// --- SNIMI over a PLAYING loop stops it on the host (re-record) ---
+
+{
+  const m2: (NoteMsg | DrumLoopMsg)[] = []
+  const p = new DrumPads(
+    { send: (m) => m2.push(m), now: () => 1000, transport: { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true } },
+    { bars: 1, pattern: [[0, 0]], on: true, startStep: 32 },
+  )
+  eq('hydrated loop is playing', [p.phase, p.loopOn], ['loop', true])
+  p.startRec()
+  eq('SNIMI over a playing loop stops it on the host', [(m2.at(-1) as DrumLoopMsg).on, p.loopOn, p.phase], [false, false, 'wait'])
+  p.cancelRec()
+  eq('cancel after a stopped re-record → hold, pattern intact', [p.phase, p.loopOn, p.patternHits()], ['hold', false, [[0, 0]]])
+}
+
+// --- clear ---
+
+pads.clear()
+const clearMsg = sent.at(-1) as DrumLoopMsg
+eq('clear drops the pattern and tells the host', [pads.phase, clearMsg.on, clearMsg.hits], ['idle', false, []])
+
+// --- cache: the pattern survives an instrument switch ---
+
+pads.startRec() // g = 34 → window [48, 64)
+eq('re-arming after clear', pads.phase, 'wait')
+t = 1000 + 42 * 125 // g = 50 — the window opens
+pads.advance()
+eq('window opens on the local clock', pads.phase, 'rec')
+pads.hit(30, 5) // loop step 2
+t = 1000 + 60 * 125 // g = 68 ≥ 64 — closes
+pads.advance()
+const cached = pads.cache()
+eq('cache carries pattern + phase anchor', [cached.bars, cached.on, cached.pattern], [1, true, [[2, 5]]])
+const pads2 = new DrumPads(io, cached)
+eq('a fresh instance hydrates into loop', [pads2.phase, pads2.loopOn], ['loop', true])
+pads2.setLoop(false)
+eq('hydrated instance can stop the host loop', (sent.at(-1) as DrumLoopMsg).on, false)
+
+// --- snapshot: restores pattern + phase after a reconnect/host reload ---
+
+t = 1000 + 300 * 125 // deep into a loop whose cycle is 16 steps
+const g = pads2.gridStep()!
+const snap = pads2.snapshot()
+const snapMsg = snap[0]
+const span = 16
+eq('snapshot keeps the loop phase (start ≡ original, at/just before now)', ((snapMsg.startStep - 64) % span + span) % span, 0)
+eq('snapshot start is not in the future', snapMsg.startStep <= g, true)
+eq('snapshot carries pattern and state', [snapMsg.on, snapMsg.hits], [false, [[2, 5]]])
+pads2.clear()
+eq('empty pattern → empty snapshot', pads2.snapshot(), [])
+
+// --- seq via io.nextSeq: page-level, shared with notes ---
+
+{
+  const sw: (NoteMsg | DrumLoopMsg)[] = []
+  let sharedSeq = 0
+  const mk = () =>
+    new DrumPads({
+      send: (m) => sw.push(m),
+      now: () => 5000,
+      nextSeq: () => ++sharedSeq,
+      transport: { bpm: 120, t: 5000, step: 8, outMs: 0, ready: true },
+    })
+  const a = mk()
+  a.hit(1, 0)
+  a.lift(1)
+  const b = mk() // the switch: fresh instance, same page
+  b.hit(1, 1)
+  eq('switched instance keeps the page-level seq', sw.map((m) => (m as NoteMsg).seq), [1, 2, 3])
+  eq('drum count shared by both ends', DRUM_COUNT, 8)
+}
+
+console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)
+process.exit(fail.length === 0 ? 0 : 1)

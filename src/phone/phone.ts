@@ -14,13 +14,16 @@ import {
   isInstrumentId,
   type InstrumentId,
 } from "../shared/instruments";
-import type { AnyMsg, NoteMsg } from "../shared/protocol";
+import { DEFAULT_BPM } from "../shared/tempo";
+import type { TransportInfo } from "./drums";
+import type { AnyMsg, NoteMsg, ParamMsg, DrumLoopMsg } from "../shared/protocol";
 
 const $ = <T extends HTMLElement>(sel: string) =>
   document.querySelector<T>(sel)!;
 
 const statusEl = $("#status");
 const heldEl = $("#held");
+const bpmEl = $("#bpm");
 const logEl = $("#log");
 const nameEl = $<HTMLInputElement>("#name");
 const instrumentSel = $<HTMLSelectElement>("#instrument");
@@ -41,13 +44,39 @@ function log(dir: string, msg: unknown): void {
     logEl.textContent = logEl.textContent.slice(0, 2000);
 }
 
+// Host−phone clock offset (Cristian) from our own pings/pongs: the drums
+// looper maps the host's grid sample onto this clock with it, so the
+// local grid is ms-accurate. Pings and pongs both ride the ordered ctrl
+// channel, so the FIFO of pending pings matches exactly.
+let clockOffsetMs = 0
+const pendingPings: number[] = []
+
 const bus = new Bus(
   false,
   (msg: AnyMsg) => {
     if (msg.type === "pong") {
-      // not into the log (it would flood it); debug counter
+      // not into the log (it would flood it); debug counter + the
+      // Cristian offset sample
+      const t2 = Date.now()
+      const pingT = pendingPings.shift()
+      if (pingT !== undefined) {
+        clockOffsetMs = (msg.t0 + msg.t1) / 2 - (pingT + t2) / 2
+      }
       (window as unknown as { __pongs?: number }).__pongs =
         ((window as unknown as { __pongs?: number }).__pongs ?? 0) + 1;
+      return;
+    }
+    if (msg.type === "transport") {
+      // the shared tempo grid: bpm + a [t, step] sample of the host
+      // clock — with the Cristian offset this is everything the drums
+      // looper needs to run locally (no further host feedback). outMs
+      // aligns the playhead with the host's audible output.
+      transportInfo.bpm = msg.bpm;
+      transportInfo.t = msg.t;
+      transportInfo.step = msg.step;
+      transportInfo.outMs = msg.outMs;
+      transportInfo.ready = true;
+      bpmEl.textContent = `tempo: ${msg.bpm}`;
       return;
     }
     log("←", msg);
@@ -64,15 +93,23 @@ const bus = new Bus(
 let seqCounter = 0;
 const nextSeq = () => ++seqCounter;
 
+// The shared tempo grid, reconstructed locally: the transport broadcast
+// keeps it fresh (hello + every bpm change); the drums looper reads it
+// live and never asks the host again.
+const transportInfo: TransportInfo = { bpm: DEFAULT_BPM, t: 0, step: 0, outMs: 0, ready: false };
+bpmEl.textContent = `tempo: ${transportInfo.bpm}`;
+
 const io: InstrumentIO = {
-  send: (note: NoteMsg) => {
-    bus.send(note);
-    log("→", note);
+  send: (msg: NoteMsg | ParamMsg | DrumLoopMsg) => {
+    bus.send(msg);
+    log("→", msg);
   },
   vibrate: () => {
     navigator.vibrate?.(10);
   },
   nextSeq,
+  transport: transportInfo,
+  offset: () => clockOffsetMs,
 };
 
 let mount = phoneInstruments[instrumentId].mount(padEl, io);
@@ -88,6 +125,18 @@ for (const id of INSTRUMENT_IDS) {
 }
 instrumentSel.value = instrumentId;
 
+// One ping for everything: the queue pairs every ping with its pong
+// (both ride the ordered ctrl channel, so FIFO matches exactly) — the
+// Cristian offset from these pairs aligns the phone's local grid with
+// the host, ms-accurate. Missing one ping here would skew EVERY later
+// pair by a full ping interval (~150 ms) and shift the whole looper.
+const sendPing = (held: string[]) => {
+  const t = Date.now();
+  pendingPings.push(t);
+  if (pendingPings.length > 20) pendingPings.shift();
+  bus.send({ type: "ping", t, held });
+};
+
 // hello + first ping on every link-up; stateful instruments (pedals,
 // mixers) re-declare their state too — a silent reconnect or a host
 // reload resets the transport, the settings must survive it
@@ -95,8 +144,9 @@ const sendHello = () => {
   bus.send({ type: "hello", name: nameEl.value, instrument: instrumentId, t: Date.now() });
 };
 bus.onOpen = () => {
+  pendingPings.length = 0; // stale entries from the dead link would skew the pairs
   sendHello();
-  bus.send({ type: "ping", t: Date.now() });
+  sendPing(mounted.activeIds());
   for (const m of mounted.snapshot?.() ?? []) bus.send(m);
 };
 bus.connect();
@@ -131,10 +181,11 @@ instrumentSel.addEventListener("change", () => {
 // Heartbeat ping every ~150 ms: keeps the WiFi radio awake and carries the
 // list of held notes — the host releases a voice whose off got lost. The
 // held count is also shown on screen (debug): a number stuck above zero
-// after lifting a finger means the phone missed the release event.
+// after lifting a finger means the phone missed the release event. Each
+// ping also feeds the pong Cristian offset (drums grid alignment).
 setInterval(() => {
   const ids = mounted.activeIds();
-  bus.send({ type: "ping", t: Date.now(), held: ids });
+  sendPing(ids);
   heldEl.textContent = `držane note: ${ids.length}${ids.length > 0 ? ` (${ids.join(", ")})` : ""}`;
 }, 150);
 
@@ -145,6 +196,11 @@ export const __elato = {
   },
   get mounted() {
     return mounted;
+  },
+  /** Cristian offset (host − phone, ms) — e2e asserts it stays tight;
+   *  a ~150 ms value means a ping/pong pair got skewed. */
+  get offsetMs() {
+    return clockOffsetMs;
   },
   bus,
 };

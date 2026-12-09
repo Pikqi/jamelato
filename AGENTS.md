@@ -23,14 +23,17 @@ hub logic lives in the host tab, NOT on the server.
   `dist/` in production
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
   `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade),
-  `instruments.ts` (instrument ids)
+  `instruments.ts` (instrument ids), `tempo.ts` (DEFAULT_BPM)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
   `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext,
   instrument bus + FX insert), `instruments.ts` (InstrumentEngine +
   registry + newerParam), `engine.ts` (pad synth),
+  `transport.ts` (shared tempo grid — one BPM, bar-aligned loops),
+  `drums.ts` (drum machine: synth one-shots + the host-side looper),
   `dashboard.ts`, `stats.ts`, `visualizer.ts` (master-output
   oscilloscope on an AnalyserNode)
 - `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
+  `drums.ts` (drum pads logic + looper commands),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
 - `test/` — unit tests (`*.test.ts`) and standalone e2e tests (`e2e-*.mjs`)
@@ -63,11 +66,12 @@ put it first on the PATH in front of `nix-shell --run`.
 ```sh
 # unit (pure logic, run from plain node):
 nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
-# likewise: stats, pad, rtc tests
+# likewise: stats, pad, rtc, transport, drums tests
 
 # e2e (standalone — they start signaling + vite themselves):
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 15 checks
-nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 26 checks (2 chromiums)
+nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 33 checks (2 chromiums)
+nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 28 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
 ```
 
 - E2E requires ports **3001/5173/9222/9223 to be free** — the tests check
@@ -130,6 +134,29 @@ stays in the POC repo as a reference.
   messages and re-declare their whole state in `MountedInstrument.snapshot()`
   on every link-up — a silent reconnect or a host reload must restore the
   settings.
+- Drums (`drums`): the whole looper is PHONE-LOCAL on the shared tempo
+  grid (`src/host/transport.ts`, wall-clock, one BPM for the session).
+  The `transport` message (host → phone on hello and on every BPM
+  change) carries the whole grid: `bpm` + a `[t, step]` sample + the
+  host's audio output latency (`outMs`); the phone adds its own Cristian
+  offset (computed from its pings/pongs in phone.ts — EVERY ping,
+  including the link-up one, must go through the same `pendingPings`
+  queue, or every pong pairs with the wrong ping and the grid shifts by
+  a full ping interval) and evaluates the grid at (now − offset − outMs),
+  so the playhead tracks the host's AUDIBLE output, not the raw schedule.
+  The phone decides everything itself — recording start at the next bar
+  boundary, window length, 16th quantization at the true touch time,
+  live preview, playhead. The host learns only the finished pattern:
+  `drumloop` (ctrl, reliable — losing it loses the recording) with bars,
+  start step (loop phase on the grid) and hits; it validates, stores and
+  schedules playback on the AudioContext clock (per-tick grid→ctx
+  conversion, late-grace for the transport delay). SNIMI over a playing
+  loop stops it on the host first (the new take replaces it; cancel
+  leaves the old pattern in hold). A `bye` drops the player's loop; the
+  pattern survives an instrument switch through a page-level phone
+  cache; the snapshot re-declares pattern + phase, so a reconnect or
+  even a host reload restores the loop. Never add per-event host→phone
+  looper feedback — the phone owns the timing.
 - The ping heartbeat (150 ms) carries `held` (ids of fingers down). The
   host releases a voice unconfirmed for longer than 2 s
   (`HELD_TIMEOUT_MS`) — that is the safety net for every lost off. Pings

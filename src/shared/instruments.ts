@@ -4,11 +4,11 @@
 // means extending this union on BOTH ends in the same change — an unknown
 // id falls back to DEFAULT_INSTRUMENT (never drops the player).
 
-export type InstrumentId = 'pad'
+export type InstrumentId = 'pad' | 'drums'
 
 export const DEFAULT_INSTRUMENT: InstrumentId = 'pad'
 
-export const INSTRUMENT_IDS: readonly InstrumentId[] = ['pad']
+export const INSTRUMENT_IDS: readonly InstrumentId[] = ['pad', 'drums']
 
 export function isInstrumentId(v: unknown): v is InstrumentId {
   return typeof v === 'string' && (INSTRUMENT_IDS as readonly string[]).includes(v)
@@ -19,4 +19,5 @@ export function isInstrumentId(v: unknown): v is InstrumentId {
  *  demands a label when the union grows. */
 export const INSTRUMENT_LABELS: Record<InstrumentId, string> = {
   pad: 'XY pad',
+  drums: 'Bubnjevi',
 }

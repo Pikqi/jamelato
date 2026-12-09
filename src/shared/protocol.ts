@@ -58,7 +58,7 @@ export interface ParamMsg {
   commit?: boolean
 }
 
-export type ClientMsg = HelloMsg | NoteMsg | PingMsg | ParamMsg
+export type ClientMsg = HelloMsg | NoteMsg | PingMsg | ParamMsg | DrumLoopMsg
 
 /** What the host receives: everything from a phone, with playerId attached. */
 export type ToHostMsg = (ClientMsg & { playerId: string }) | ByeMsg
@@ -84,9 +84,48 @@ export interface WelcomeMsg {
   instrument: InstrumentId
 }
 
-export type HostMsg = PongMsg | WelcomeMsg
+/** Shared tempo grid of the jam, host → phones: one BPM plus a [t, step]
+ *  sample of the grid — at host wall-clock time `t` the grid is at
+ *  fractional step `step`. That sample plus the phone's Cristian offset
+ *  (from its own pings/pongs) is the WHOLE grid: the phone reconstructs
+ *  it locally and drives its recording/loop UI without further host
+ *  feedback. `outMs` is the host's audio output latency: the phone
+ *  evaluates its playhead at (now − outMs) so the display tracks what
+ *  is AUDIBLE, not what is scheduled. Sent to a phone on its hello and
+ *  broadcast on every BPM change. */
+export interface TransportMsg {
+  type: 'transport'
+  bpm: number
+  t: number
+  step: number
+  outMs: number
+}
 
-/** What the phone receives: pong + welcome from the hub over ctrl. */
+/** The phone-recorded drum loop, phone → host (ctrl, ordered — the final
+ *  pattern must not get lost). The phone records against the shared grid
+ *  locally and sends the finished pattern; the host validates it, stores
+ *  it and schedules playback on the AudioContext clock. `on: false`
+ *  keeps the pattern but stops playback; empty hits drop the loop.
+ *  Sent when a recording finishes, on LOOP/OBRIŠI, and in the
+ *  instrument's snapshot (a reconnect or a host reload restores the
+ *  loop, phase included). */
+export interface DrumLoopMsg {
+  type: 'drumloop'
+  /** Loop length in bars. */
+  bars: number
+  /** Grid step (bar boundary) where the pattern's step 0 plays first —
+   *  the loop's phase on the shared grid, so players' loops stay
+   *  aligned. The scheduler skips steps already in the past. */
+  startStep: number
+  /** [loopStep, drumIndex] pairs. */
+  hits: [number, number][]
+  on: boolean
+  t: number
+}
+
+export type HostMsg = PongMsg | WelcomeMsg | TransportMsg
+
+/** What the phone receives: pong, welcome, transport over ctrl. */
 export type ToClientMsg = HostMsg
 
 export type AnyMsg = ToHostMsg | HostMsg

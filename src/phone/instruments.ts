@@ -5,12 +5,13 @@
 // one and feeds it the bus — adding an instrument means: new module + one
 // entry in `phoneInstruments`.
 
-import type { ClientMsg, NoteMsg } from '../shared/protocol'
+import type { ClientMsg, DrumLoopMsg, NoteMsg, ParamMsg } from '../shared/protocol'
 import type { InstrumentId } from '../shared/instruments'
 import { Pad } from './pad'
+import { DrumPads, DRUM_LABELS, type DrumCache, type DrumPhase, type TransportInfo } from './drums'
 
 export interface InstrumentIO {
-  send: (note: NoteMsg) => void
+  send: (msg: NoteMsg | ParamMsg | DrumLoopMsg) => void
   /** Local acknowledge — vibration, does not wait for the host. */
   vibrate?: () => void
   now?: () => number
@@ -18,6 +19,11 @@ export interface InstrumentIO {
    *  page load — never resets, even across instrument switches (the host's
    *  lastOff tombstone would drop a new note as stale after a reset). */
   nextSeq?: () => number
+  /** Latest transport broadcast (host → phone: bpm + grid sample) — live
+   *  object; the drums looper reconstructs the grid locally from it. */
+  transport?: TransportInfo
+  /** Host−phone clock offset in ms (Cristian, from ping/pong). */
+  offset?: () => number
 }
 
 /** What mount returns: the live instrument plus the wiring teardown for an
@@ -94,8 +100,232 @@ const padInstrument: PhoneInstrument = {
   },
 }
 
+/** Drum machine: a grid of one-shot pads (free play) + the looper
+ *  controls (bars / SNIMI / LOOP / OBRIŠI) + a live timeline of the
+ *  recording. Everything looper-related is computed locally against the
+ *  shared grid (reconstructed from the transport broadcast + the
+ *  Cristian offset): SNIMI answers instantly, the preview blocks and
+ *  the playhead never wait for the host — the host only receives the
+ *  finished pattern (drumloop) and plays it back. The pattern survives
+ *  an instrument switch through a page-level cache (the host keeps
+ *  playing the loop meanwhile). */
+const drumsCache: { state: DrumCache | null } = { state: null }
+
+const drumsInstrument: PhoneInstrument = {
+  id: 'drums',
+  mount(root, io) {
+    const pads = new DrumPads(io, drumsCache.state ?? undefined)
+
+    const style = document.createElement('style')
+    style.textContent = `
+      .drums { position: absolute; inset: 0; display: flex; flex-direction: column;
+        padding-top: 56px; z-index: 1; }
+      .drum-controls { display: flex; gap: 8px; padding: 8px 12px; }
+      .drum-controls button, .drum-controls select {
+        background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
+        padding: 10px 14px; font-size: 14px; }
+      .drum-controls button.rec-on { background: #c33; color: #fff; }
+      .drum-controls button.loop-on { background: #2a5; color: #111; }
+      .drum-timeline { padding: 0 12px; }
+      .drum-track { position: relative; height: 104px; background: #161616;
+        border: 1px solid #333; border-radius: 8px; overflow: hidden; }
+      .drum-hit { position: absolute; border-radius: 2px; }
+      .drum-beat { position: absolute; top: 0; bottom: 0; width: 1px;
+        background: #262626; }
+      .drum-barline { position: absolute; top: 0; bottom: 0; width: 2px;
+        background: #3a3a3a; }
+      .drum-line { position: absolute; top: 0; bottom: 0; width: 2px;
+        background: #fff; z-index: 2; display: none; }
+      .drum-phase { font-size: 12px; color: #8cf; padding: 4px 2px; min-height: 20px; }
+      .drum-grid { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr);
+        grid-auto-rows: 1fr; gap: 6px; padding: 0 12px 12px; }
+      .drum-pad { background: #1e1e1e; border: 1px solid #333; border-radius: 10px;
+        display: flex; align-items: center; justify-content: center; text-align: center;
+        font-size: 13px; color: #bbb; touch-action: none; user-select: none;
+        -webkit-user-select: none; }
+      .drum-pad.hit { background: #3a5; color: #111; }
+    `
+    document.head.append(style)
+
+    const ui = document.createElement('div')
+    ui.className = 'drums'
+
+    const controls = document.createElement('div')
+    controls.className = 'drum-controls'
+    const barsSel = document.createElement('select')
+    barsSel.className = 'drum-bars'
+    for (const b of [1, 2, 4]) {
+      const opt = document.createElement('option')
+      opt.value = String(b)
+      opt.textContent = b === 1 ? '1 takt' : `${b} takta`
+      barsSel.append(opt)
+    }
+    barsSel.value = String(pads.bars)
+    const recBtn = document.createElement('button')
+    recBtn.className = 'drum-rec'
+    const loopBtn = document.createElement('button')
+    loopBtn.className = 'drum-loop'
+    const clearBtn = document.createElement('button')
+    clearBtn.className = 'drum-clear'
+    clearBtn.textContent = 'OBRIŠI'
+    controls.append(barsSel, recBtn, loopBtn, clearBtn)
+
+    // live timeline: 8 lanes (one per drum), hit blocks as they are
+    // recorded, playhead sweeping the window — host truth via drumsstate
+    const timeline = document.createElement('div')
+    timeline.className = 'drum-timeline'
+    const track = document.createElement('div')
+    track.className = 'drum-track'
+    const line = document.createElement('div')
+    line.className = 'drum-line'
+    track.append(line)
+    const phaseEl = document.createElement('div')
+    phaseEl.className = 'drum-phase'
+    phaseEl.textContent = 'ništa nije snimljeno'
+    timeline.append(track, phaseEl)
+
+    const grid = document.createElement('div')
+    grid.className = 'drum-grid'
+    const padEls: HTMLElement[] = []
+    DRUM_LABELS.forEach((label, i) => {
+      const pad = document.createElement('div')
+      pad.className = 'drum-pad'
+      pad.textContent = label
+      pad.dataset.drum = String(i)
+      grid.append(pad)
+      padEls.push(pad)
+    })
+    ui.append(controls, timeline, grid)
+    root.append(ui)
+
+    const PHASE_TEXT: Record<DrumPhase, string> = {
+      idle: 'ništa nije snimljeno',
+      wait: 'čeka početak takta…',
+      rec: 'SNIMANJE — sviraj!',
+      loop: 'LOOP',
+      hold: 'snimljeno — pritisni LOOP',
+    }
+    let blocksSig = '' // rebuild the hit blocks only when they change
+
+    const render = () => {
+      recBtn.textContent = pads.phase === 'wait' || pads.phase === 'rec' ? 'SNIMAM…' : 'SNIMI'
+      recBtn.classList.toggle('rec-on', pads.phase === 'wait' || pads.phase === 'rec')
+      loopBtn.textContent = pads.loopOn ? 'LOOP ●' : 'LOOP'
+      loopBtn.classList.toggle('loop-on', pads.loopOn)
+      phaseEl.textContent = PHASE_TEXT[pads.phase]
+    }
+
+    const rebuildBlocks = (sig: string) => {
+      blocksSig = sig
+      for (const el of [...track.querySelectorAll('.drum-hit, .drum-beat, .drum-barline')]) {
+        el.remove()
+      }
+      const bars = pads.patternBars
+      const steps = bars * 16
+      for (let b = 1; b < bars; b++) {
+        const el = document.createElement('div')
+        el.className = 'drum-barline'
+        el.style.left = `${(b / bars) * 100}%`
+        track.append(el)
+      }
+      for (let b = 1; b < steps; b++) {
+        if (b % 16 === 0) continue // bar lines are stronger
+        const el = document.createElement('div')
+        el.className = 'drum-beat'
+        el.style.left = `${(b / steps) * 100}%`
+        track.append(el)
+      }
+      for (const [step, drum] of pads.patternHits()) {
+        const el = document.createElement('div')
+        el.className = 'drum-hit'
+        el.style.left = `calc(${(step / steps) * 100}% + 1px)`
+        el.style.width = `calc(${100 / steps}% - 2px)`
+        el.style.top = `${(drum / DRUM_LABELS.length) * 100 + 4}%`
+        el.style.height = `${100 / DRUM_LABELS.length - 8}%`
+        el.style.background = `hsl(${drum * 45}, 60%, 55%)`
+        track.append(el)
+      }
+    }
+
+    // The local clock: phase transitions, the playhead, the blocks and
+    // the pattern cache all run on this timer — nothing asks the host.
+    const lineTimer = setInterval(() => {
+      pads.advance()
+      drumsCache.state = pads.cache()
+      render()
+      const hits = pads.patternHits()
+      const sig = `${pads.phase}:${pads.patternBars}:${hits.length}`
+      if (sig !== blocksSig) rebuildBlocks(sig)
+      const pos = pads.pos()
+      if (pos >= 0) {
+        line.style.display = 'block'
+        line.style.left = `${pos * 100}%`
+      } else {
+        line.style.display = 'none'
+      }
+    }, 50)
+
+    const down = (e: PointerEvent) => {
+      const el = (e.target as HTMLElement | null)?.closest('.drum-pad')
+      if (!el) return
+      e.preventDefault()
+      const drum = Number((el as HTMLElement).dataset.drum)
+      pads.hit(e.pointerId, drum)
+      el.classList.add('hit')
+    }
+    const up = (e: PointerEvent) => {
+      const d = pads.drumOf(e.pointerId)
+      pads.lift(e.pointerId)
+      if (d !== null) padEls[d].classList.remove('hit')
+    }
+    const onRec = () => {
+      if (pads.phase === 'wait' || pads.phase === 'rec') pads.cancelRec()
+      else pads.startRec()
+      render()
+    }
+    const onLoop = () => {
+      pads.setLoop(!pads.loopOn)
+      render()
+    }
+    const onClear = () => {
+      pads.clear()
+      render()
+    }
+    const onBars = () => {
+      pads.setBars(Number(barsSel.value))
+    }
+
+    grid.addEventListener('pointerdown', down)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    recBtn.addEventListener('click', onRec)
+    loopBtn.addEventListener('click', onLoop)
+    clearBtn.addEventListener('click', onClear)
+    barsSel.addEventListener('change', onBars)
+    render()
+
+    return {
+      instance: pads,
+      destroy() {
+        clearInterval(lineTimer)
+        drumsCache.state = pads.cache()
+        grid.removeEventListener('pointerdown', down)
+        window.removeEventListener('pointerup', up)
+        window.removeEventListener('pointercancel', up)
+        recBtn.removeEventListener('click', onRec)
+        loopBtn.removeEventListener('click', onLoop)
+        clearBtn.removeEventListener('click', onClear)
+        barsSel.removeEventListener('change', onBars)
+        style.remove()
+        ui.remove()
+      },
+    }
+  },
+}
+
 /** Every phone instrument of this build — Record over InstrumentId makes
  *  the compiler demand an entry when the union grows. */
 export const phoneInstruments: Record<InstrumentId, PhoneInstrument> = {
   pad: padInstrument,
+  drums: drumsInstrument,
 }

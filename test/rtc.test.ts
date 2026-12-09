@@ -31,6 +31,9 @@ eq('param commit → ctrl (must be reliable)', channelFor({ type: 'param', id: '
 // everything else goes to ctrl as before
 eq('hello → ctrl', channelFor({ type: 'hello', name: 'Mika', t: 0 }), CH_CTRL)
 eq('ping → ctrl', channelFor({ type: 'ping', t: 0 }), CH_CTRL)
+// drumloop (the recorded pattern) must be reliable — losing it loses the
+// recording; it is rare, so latency is irrelevant
+eq('drumloop → ctrl (must be reliable)', channelFor({ type: 'drumloop', bars: 1, startStep: 16, hits: [], on: true, t: 0 }), CH_CTRL)
 eq('unknown type → ctrl (reliable)', channelFor({ type: 'future-drum' }), CH_CTRL)
 
 if (fail.length > 0) {

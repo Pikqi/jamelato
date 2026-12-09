@@ -1,0 +1,340 @@
+// Drum pads logic — no DOM (Pad style, testable from plain node). One
+// pointer (finger) = one note id; x carries the drum index normalized as
+// drum / (DRUM_COUNT - 1), y is unused (0.5).
+//
+// The whole looper is LOCAL: the phone reconstructs the shared tempo
+// grid from the transport broadcast ({t, step} + bpm) and its Cristian
+// clock offset (from its own pings/pongs — the offset callback), and
+// then decides everything itself: when the recording starts (next bar
+// boundary), how long it lasts, which hits land in the window
+// (quantized to 16ths at the true touch time — more accurate than
+// arrival-time quantization on the host), the live preview and the
+// playhead. The host only learns the RESULT: a drumloop message when
+// the recording finishes, on LOOP/OBRIŠI, and in the snapshot.
+//
+// The phase state machine (advance() is called by the UI timer, ~50 ms):
+//   idle → wait (SNIMI: armed, waiting for the bar boundary)
+//        → rec (window open, hits recorded)
+//        → loop (window closed: pattern sent, host plays it back from
+//                the very grid step the window ended on — seamless)
+//   loop ↔ hold (LOOP button: stop/start; the pattern stays)
+//   hold/idle ← clear (OBRIŠI: empty pattern + off)
+
+import type { DrumLoopMsg, NoteMsg } from '../shared/protocol.ts'
+import { BAR_STEPS, DEFAULT_BPM, STEPS_PER_BEAT } from '../shared/tempo.ts'
+
+export interface TransportInfo {
+  bpm: number
+  /** Host wall clock of the grid sample below; 0 before the first
+   *  transport message (ready: false). */
+  t: number
+  /** Fractional grid step at time t. */
+  step: number
+  /** Host audio output latency (ms) — the display lags the schedule by
+   *  it, so the playhead is evaluated at (now − outMs). */
+  outMs: number
+  ready: boolean
+}
+
+export interface DrumsIO {
+  send: (msg: NoteMsg | DrumLoopMsg) => void
+  /** Local acknowledge — vibration, does not wait for the host. */
+  vibrate?: () => void
+  now?: () => number
+  /** Page-level monotonic seq, shared across instrument switches. */
+  nextSeq?: () => number
+  /** Latest transport broadcast — live object, read on use. */
+  transport?: TransportInfo
+  /** Host−phone clock offset in ms (Cristian, from ping/pong) — 0 until
+   *  the first pong; without it the local grid is only as good as the
+   *  two clocks' agreement. */
+  offset?: () => number
+}
+
+export type DrumPhase = 'idle' | 'wait' | 'rec' | 'loop' | 'hold'
+
+/** Page-level cache so the pattern survives an instrument switch: the
+ *  host keeps playing the loop while the player is on another
+ *  instrument, and a fresh DrumPads must not clobber it with an empty
+ *  pattern on the first LOOP press. */
+export interface DrumCache {
+  bars: number
+  pattern: [number, number][]
+  on: boolean
+  /** Phase anchor of the playing loop (grid step of the pattern start). */
+  startStep: number
+}
+
+export const DRUM_COUNT = 8
+
+/** Must match the host drum order (src/host/drums.ts playAt cases). */
+export const DRUM_LABELS = [
+  'bum',
+  'snara',
+  'hihat',
+  'hihat otvoren',
+  'pljesak',
+  'tom visok',
+  'tom nizak',
+  'činela',
+] as const
+
+/** First bar-boundary grid step at or after the fractional step g. */
+export function nextBarStep(g: number): number {
+  return Math.max(0, Math.ceil(g / BAR_STEPS)) * BAR_STEPS
+}
+
+export class DrumPads {
+  /** Length of the NEXT recording, in bars (1 | 2 | 4) — local only. */
+  bars = 2
+  /** Length of the recorded loop, in bars (fixed at recording start). */
+  patternBars = 2
+  phase: DrumPhase = 'idle'
+  loopOn = false
+
+  private readonly io: DrumsIO
+  /** pointerId → drum index. */
+  private readonly active = new Map<number, number>()
+  private seqCounter = 0
+  private readonly now: () => number
+  /** The committed loop pattern: loop step → drum indices. */
+  private pattern = new Map<number, number[]>()
+  /** The pattern being recorded (committed to `pattern` when the
+   *  window closes; a cancel throws it away and keeps the old loop). */
+  private recPattern: Map<number, number[]> | null = null
+  private recStartStep = 0
+  private recEndStep = 0
+  /** Grid step where the pattern's step 0 plays first (phase anchor). */
+  private startStep = 0
+
+  constructor(io: DrumsIO, cache?: DrumCache) {
+    this.io = io
+    this.now = io.now ?? (() => Date.now())
+    if (cache && cache.pattern.length > 0) {
+      this.patternBars = cache.bars
+      for (const [step, drum] of cache.pattern) {
+        const bucket = this.pattern.get(step)
+        if (bucket) bucket.push(drum)
+        else this.pattern.set(step, [drum])
+      }
+      this.loopOn = cache.on
+      this.startStep = cache.startStep
+      this.phase = cache.on ? 'loop' : 'hold'
+    }
+  }
+
+  private nextSeq(): number {
+    return this.io.nextSeq?.() ?? ++this.seqCounter
+  }
+
+  /** Ids of the currently held notes — the ping heartbeat (held). */
+  activeIds(): string[] {
+    return [...this.active.keys()].map(String)
+  }
+
+  isDown(pointerId: number): boolean {
+    return this.active.has(pointerId)
+  }
+
+  /** Drum index of a held pointer — for the UI flash cleanup on lift. */
+  drumOf(pointerId: number): number | null {
+    return this.active.get(pointerId) ?? null
+  }
+
+  // --- the shared grid, reconstructed locally ---
+
+  private stepMs(): number {
+    return 60000 / ((this.io.transport?.bpm ?? DEFAULT_BPM) * STEPS_PER_BEAT)
+  }
+
+  /** Fractional grid step at local now: the transport sample mapped
+   *  through the Cristian offset, evaluated at (now − outMs) so the
+   *  playhead and the quantization track the host's AUDIBLE output
+   *  (what is audible now was scheduled outMs ago), not the raw
+   *  schedule. Null before the first broadcast. */
+  gridStep(): number | null {
+    const tr = this.io.transport
+    if (!tr || !tr.ready) return null
+    const offset = this.io.offset?.() ?? 0
+    return tr.step + (this.now() + offset - tr.t - tr.outMs) / this.stepMs()
+  }
+
+  private loopSteps(): number {
+    return this.patternBars * BAR_STEPS
+  }
+
+  /** 0..1 position of the line in the current window (lead-in sits at 0,
+   *  the recording window and the loop cycle sweep), -1 when no line
+   *  moves. Fully local — no host round trip. */
+  pos(): number {
+    const g = this.gridStep()
+    if (g === null) return -1
+    if (this.phase === 'wait') return 0
+    if (this.phase === 'rec') {
+      const span = this.recEndStep - this.recStartStep
+      return Math.min(1, Math.max(0, (g - this.recStartStep) / span))
+    }
+    if (this.phase === 'loop') {
+      const span = this.loopSteps()
+      return (((g - this.startStep) % span) + span) % span / span
+    }
+    return -1
+  }
+
+  /** The pattern for rendering (live: recPattern during recording). */
+  patternHits(): [number, number][] {
+    const source = this.recPattern ?? this.pattern
+    const out: [number, number][] = []
+    for (const [step, bucket] of source) {
+      for (const drum of bucket) out.push([step, drum])
+    }
+    return out
+  }
+
+  /** Snapshot of the state for the page-level cache (instrument switch). */
+  cache(): DrumCache {
+    return { bars: this.patternBars, pattern: this.patternHits(), on: this.loopOn, startStep: this.startStep }
+  }
+
+  // --- phase machine (drive from the UI timer) ---
+
+  /** SNIMI: arm at the next bar boundary — instant, local. A playing
+   *  loop from THIS phone is stopped on the host right away: the new
+   *  take replaces it (cancel afterwards leaves it in hold — press LOOP
+   *  to bring it back). */
+  startRec(): void {
+    const g = this.gridStep()
+    if (g === null || this.phase === 'wait' || this.phase === 'rec') return
+    if (this.loopOn) {
+      this.loopOn = false
+      this.sendLoop()
+    }
+    this.patternBars = this.bars
+    this.recStartStep = nextBarStep(g)
+    this.recEndStep = this.recStartStep + this.bars * BAR_STEPS
+    this.recPattern = new Map()
+    this.phase = 'wait'
+  }
+
+  /** SNIMI while recording: cancel — the old pattern is untouched. */
+  cancelRec(): void {
+    if (this.phase !== 'wait' && this.phase !== 'rec') return
+    this.recPattern = null
+    this.phase = this.pattern.size > 0 ? (this.loopOn ? 'loop' : 'hold') : 'idle'
+  }
+
+  /** Phase transitions on the local clock; called by the UI timer. */
+  advance(): void {
+    const g = this.gridStep()
+    if (g === null) return
+    if (this.phase === 'wait' && g >= this.recStartStep) this.phase = 'rec'
+    if (this.phase === 'rec' && g >= this.recEndStep) this.finishRec()
+  }
+
+  /** Window closed: the pattern is committed and the host is told to
+   *  start it at the exact grid step the window ended on — the loop
+   *  takes over seamlessly, in the same phase it was played in. */
+  private finishRec(): void {
+    this.pattern = this.recPattern ?? new Map()
+    this.recPattern = null
+    this.loopOn = true
+    this.phase = 'loop'
+    this.startStep = this.recEndStep
+    this.sendLoop()
+  }
+
+  /** LOOP button: stop (pattern kept, `hold`) / start (at the next bar
+   *  boundary). No pattern — nothing to send. */
+  setLoop(on: boolean): void {
+    if (this.pattern.size === 0 || this.phase === 'wait' || this.phase === 'rec') return
+    const g = this.gridStep()
+    if (g === null) return
+    this.loopOn = on
+    this.phase = on ? 'loop' : 'hold'
+    if (on) this.startStep = nextBarStep(g)
+    this.sendLoop()
+  }
+
+  /** OBRIŠI: cancel any recording, drop the pattern and tell the host. */
+  clear(): void {
+    this.recPattern = null
+    this.pattern = new Map()
+    this.loopOn = false
+    this.phase = 'idle'
+    this.sendLoop()
+  }
+
+  /** Length of the NEXT recording (1 | 2 | 4 bars) — local only. */
+  setBars(bars: number): void {
+    if (bars !== 1 && bars !== 2 && bars !== 4) return
+    this.bars = bars
+  }
+
+  // --- notes & the loop message ---
+
+  hit(pointerId: number, drum: number): void {
+    if (this.active.has(pointerId)) return
+    const d = Math.min(DRUM_COUNT - 1, Math.max(0, Math.round(drum)))
+    this.active.set(pointerId, d)
+    this.io.vibrate?.()
+    this.io.send({
+      type: 'note',
+      id: String(pointerId),
+      on: true,
+      x: d / (DRUM_COUNT - 1),
+      y: 0.5,
+      t: this.now(),
+      seq: this.nextSeq(),
+    })
+    // quantize at the true touch time, into the open window
+    if (this.phase !== 'rec') return
+    const g = this.gridStep()
+    if (g === null) return
+    const step = Math.round(g - this.recStartStep)
+    if (step < 0 || step >= this.loopSteps()) return
+    const bucket = this.recPattern?.get(step)
+    if (bucket) bucket.push(d)
+    else this.recPattern?.set(step, [d])
+  }
+
+  lift(pointerId: number): void {
+    if (!this.active.delete(pointerId)) return
+    this.io.send({ type: 'note', id: String(pointerId), on: false, t: this.now(), seq: this.nextSeq() })
+  }
+
+  private sendLoop(): void {
+    this.io.send({
+      type: 'drumloop',
+      bars: this.patternBars,
+      startStep: this.startStep,
+      hits: this.patternHits(),
+      on: this.loopOn,
+      t: this.now(),
+    })
+  }
+
+  /** The full looper state for a link-up — one drumloop message
+   *  re-declares pattern + phase + on/off, so a silent reconnect or a
+   *  host reload restores the loop. The start step keeps the loop's
+   *  PHASE: the first cycle start at or before now that is congruent
+   *  with the original one (the host scheduler skips past steps). */
+  snapshot(): DrumLoopMsg[] {
+    if (this.pattern.size === 0) return []
+    const g = this.gridStep()
+    const span = this.loopSteps()
+    const startStep =
+      g === null
+        ? this.startStep
+        : g - ((((g - this.startStep) % span) + span) % span)
+    return [
+      {
+        type: 'drumloop',
+        bars: this.patternBars,
+        startStep,
+        hits: this.patternHits(),
+        on: this.loopOn,
+        t: this.now(),
+      },
+    ]
+  }
+}
