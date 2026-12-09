@@ -68,10 +68,15 @@ export class Pedal implements InstrumentEngine {
     return this.values
   }
 
+  /** Fired after every state change (phone param or host turn) — the host
+   *  mirror must refresh immediately, not on the next poll tick. */
+  onChange: (() => void) | null = null
+
   setParam(playerId: string, msg: ParamMsg): void {
     void playerId // an FX unit is shared — the source player is irrelevant here
     applyPedalValues(this.values, msg.values)
     this.apply()
+    this.onChange?.()
   }
 
   /** Lazily builds and inserts the chain on the first state change — never

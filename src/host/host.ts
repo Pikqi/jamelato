@@ -151,7 +151,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r22: pedal — shared FX instrument (drive/tone/delay/reverb, exclusive owner)'
+const REV = 'r23: pedal mirror refreshes on every state change (host turns included)'
 
 const bus = new Bus(
   true,
@@ -182,6 +182,7 @@ const bus = new Bus(
         // the pedal phone's snapshot is empty by design — the host owns
         // the state, so the host re-declares it on every link-up
         if (instrument === 'pedal') pushPedalState(msg.playerId)
+        pedalPanel.render() // ownership may have changed — never wait for the poll tick
         // hello carries t, giving the first delay sample once an offset exists
         p.delay.push(oneWayDelay(msg.playerId, msg.t))
         break
@@ -190,7 +191,10 @@ const bus = new Bus(
         dashboard.remove(msg.playerId)
         engineFor(msg.playerId).releaseAll(msg.playerId)
         playerInstrument.delete(msg.playerId)
-        if (pedalOwner === msg.playerId) pedalOwner = null
+        if (pedalOwner === msg.playerId) {
+          pedalOwner = null
+          pedalPanel.render()
+        }
         muted.delete(msg.playerId)
         soloed.delete(msg.playerId)
         audio.dropChannel(msg.playerId)
@@ -300,9 +304,9 @@ const bus = new Bus(
 // waiting in the room from before a host reload)
 bus.hub!.confirmInstrument = decideInstrument
 
-// Host-side pedal mirror + controls: rendered from the polled engine state
-// (live for the owner's turns too); a host turn is applied as a virtual
-// player's param and pushed to the owner phone.
+// Host-side pedal mirror + controls: rendered on every state change and
+// ownership change (the 250 ms poll below is only the safety net); a host
+// turn is applied as a virtual player's param and pushed to the owner phone.
 const pedalPanel = new PedalPanel(
   $('#pedal'),
   () => {
@@ -316,6 +320,7 @@ const pedalPanel = new PedalPanel(
     if (pedalOwner !== null) pushPedalState(pedalOwner)
   },
 )
+pedal.onChange = () => pedalPanel.render()
 
 // Audio unlocks on the first user gesture anywhere in the page (browser
 // autoplay policy — any tap, touch or keypress counts); #audioState shows

@@ -1,8 +1,9 @@
 // Host-side pedal mirror: live values of the shared FX chain (whoever
 // turned a knob — the owner phone or the host UI) plus host controls. The
-// panel renders from the polled engine state (the 250 ms host loop) and
-// skips a control the host user is currently dragging — a phone update
-// must not yank the slider from under the host's finger.
+// panel re-renders on every state change (the host wiring calls render()
+// on each pedal setParam and ownership change; the 250 ms poll is only the
+// safety net) and skips a control the host user is currently dragging — a
+// phone update must not yank the slider from under the host's finger.
 
 import { PEDAL_KNOBS, formatPedalValue } from '../shared/pedal.ts'
 
