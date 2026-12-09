@@ -98,7 +98,7 @@ nix-shell shell.nix --run 'node test/e2e-prod.mjs'   # 8 checks (4 chromiums: ho
   `window.__elato`. Do not bind to existing targets, do not match URLs by
   substring.
 - Assertions read the RENDERED DOM (`#players`, `#audioState`, `#log`,
-  `#held`), not internal objects.
+  `#status`, `#note`), not internal objects.
 
 ## TS conventions
 
@@ -202,5 +202,5 @@ stays in the POC repo as a reference.
   the first line of `#log` is the host code revision (`REV` in host.ts)
 - phone: `window.__elato` = `{instrument, mounted, bus}` (the mounted
   instrument instance — for pad that is the `Pad`), `window.__pongs`
-  counter, `#held` shows held notes
+  counter; held notes are read via `mounted.activeIds()`
 - when changing host behavior, bump `REV` in `src/host/host.ts`

@@ -48,9 +48,22 @@
     .picker-hint { font-size: 12px; color: #999; margin-top: 6px; }
     .picker-card.picker-current { border-color: var(--accent); background: #232323; }
     .picker-now { font-size: 11px; color: var(--accent); margin-top: 6px; }
-    #status { margin-left: auto; font-size: 12px; color: #8f8; }
+    #status {
+      display: inline-flex; align-items: center; gap: 7px;
+      margin-left: auto; padding: 5px 12px; border-radius: 999px;
+      font-size: 12px; white-space: nowrap;
+      background: rgba(255, 214, 102, .12); color: #ffd666;
+    }
+    #status::before {
+      content: ""; width: 7px; height: 7px; border-radius: 50%;
+      background: currentColor; animation: pulse 1.4s ease-in-out infinite;
+    }
+    #status.up { background: rgba(110, 219, 130, .14); color: #82e89c; }
+    #status.up::before { animation: none; }
+    #status.lost { background: rgba(255, 107, 107, .14); color: #ff9a9a; }
+    #status.lost::before { animation: pulse .7s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .25; } }
     #bpm { font-size: 12px; color: #8cf; white-space: nowrap; }
-    #held { font-size: 12px; color: #ff8; white-space: nowrap; }
     #note { font-size: 12px; color: #fb8; white-space: nowrap; }
   </style>
 </head>
@@ -61,7 +74,6 @@
     <button id="back">← instruments</button>
     <span id="status">connecting…</span>
     <span id="bpm"></span>
-    <span id="held"></span>
     <span id="note"></span>
   </header>
   <script type="module" src="/src/phone/phone.ts"></script>

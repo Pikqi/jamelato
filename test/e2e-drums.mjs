@@ -252,12 +252,12 @@ try {
   await sleep(400)
   const played1 = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
   check('free play: a hit plays on the host (one-shot fired)', played1 >= 1, `played=${played1}`)
-  const heldShown = await phone.evalJs('document.querySelector("#held").textContent')
-  check('free play: held indicator sees the finger down', /held notes: 1/.test(heldShown), JSON.stringify(heldShown))
+  const heldShown = await phone.evalJs('window.__elato.mounted.activeIds().length')
+  check('free play: held list sees the finger down', heldShown === 1, JSON.stringify(heldShown))
   await phone.evalJs('window.__elato.mounted.lift(101)')
   await sleep(400)
-  const heldAfter = await phone.evalJs('document.querySelector("#held").textContent')
-  check('free play: lift → held indicator empty', /held notes: 0/.test(heldAfter), JSON.stringify(heldAfter))
+  const heldAfter = await phone.evalJs('window.__elato.mounted.activeIds().length')
+  check('free play: lift → held list empty', heldAfter === 0, JSON.stringify(heldAfter))
 
   // --- looper: 1 bar via the UI select, REC via the real button ---
   await phone.evalJs(`(function () {
