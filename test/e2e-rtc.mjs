@@ -160,6 +160,32 @@ try {
   }
   check('host ← hello: phone on the dashboard with the name Mika', hostDom.includes('Mika'), JSON.stringify(hostDom.slice(0, 80)))
   check('playerId assigned in the hub (p1 — Mika)', /p1 — Mika/.test(hostDom), JSON.stringify(hostDom.slice(0, 80)))
+  check('instrument shown next to the name (p1 — Mika · XY pad)', /p1 — Mika · XY pad/.test(hostDom), JSON.stringify(hostDom.slice(0, 80)))
+
+  // name edited after connecting → hello re-sent → the dashboard follows
+  await phone.evalJs(`(function () {
+    const el = document.querySelector('#name')
+    el.value = 'Pera'
+    el.dispatchEvent(new Event('change'))
+  })()`)
+  let renamed = ''
+  for (let i = 0; i < 20; i++) {
+    await sleep(300)
+    renamed = await host.evalJs('document.querySelector("#players").textContent')
+    if (/p1 — Pera/.test(renamed)) break
+  }
+  check('name change on the phone re-announces (p1 — Pera · XY pad)', /p1 — Pera · XY pad/.test(renamed), JSON.stringify(renamed.slice(0, 80)))
+  // back to Mika — the rest of the suite asserts on that name
+  await phone.evalJs(`(function () {
+    const el = document.querySelector('#name')
+    el.value = 'Mika'
+    el.dispatchEvent(new Event('change'))
+  })()`)
+  for (let i = 0; i < 20; i++) {
+    await sleep(300)
+    const back = await host.evalJs('document.querySelector("#players").textContent')
+    if (/p1 — Mika/.test(back)) break
+  }
 
   // welcome reached the phone (ctrl channel, both directions)
   const sawWelcome = await phone.evalJs('/welcome/.test(document.querySelector("#log").textContent)')
@@ -273,6 +299,39 @@ try {
   check('phone: held-notes indicator empty after touchEnd', /držane note: 0/.test(heldOff), JSON.stringify(heldOff))
   const droneOff = await host.evalJs('document.querySelector("#audioState").textContent')
   check('drone: touchEnd → voice released', /aktivni glasovi: 0/.test(droneOff), JSON.stringify(droneOff))
+
+  // --- instrument dropdown: present, and switching remounts cleanly ---
+  const selOk = await phone.evalJs(`(() => {
+    const sel = document.querySelector('#instrument')
+    return !!sel && sel.options.length === 1 && sel.value === 'pad'
+      && sel.options[0].textContent === 'XY pad'
+  })()`)
+  check('phone: instrument dropdown with XY pad selected', selOk === true)
+
+  // a finger is down while the change event fires (only one instrument
+  // exists, so the handler still remounts) — the switch must release the
+  // held note itself and the remounted pad must keep playing
+  await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] })
+  await sleep(400)
+  await phone.evalJs(`document.querySelector('#instrument').dispatchEvent(new Event('change'))`)
+  await sleep(400)
+  const switchState = await host.evalJs('document.querySelector("#audioState").textContent')
+  const switchHeld = await phone.evalJs('document.querySelector("#held").textContent')
+  check(
+    'instrument switch: held notes released, none stuck (0 active)',
+    /aktivni glasovi: 0/.test(switchState) && /držane note: 0/.test(switchHeld),
+    JSON.stringify([switchState, switchHeld]),
+  )
+  await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await sleep(300)
+  await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 120, y: 320 }] })
+  await sleep(400)
+  const afterSwitch = await host.evalJs('document.querySelector("#audioState").textContent')
+  check('instrument switch: the remounted pad still plays (voice up)', /aktivni glasovi: [1-9]/.test(afterSwitch), JSON.stringify(afterSwitch))
+  await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await sleep(400)
+  const afterSwitchOff = await host.evalJs('document.querySelector("#audioState").textContent')
+  check('instrument switch: the remounted pad releases on touchEnd (0 active)', /aktivni glasovi: 0/.test(afterSwitchOff), JSON.stringify(afterSwitchOff))
 
   // --- reconnect probe: ONLY signaling drops while P2P is alive ---
   // The phone's signaling WS is killed; the P2P channels stay. The host

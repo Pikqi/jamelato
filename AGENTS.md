@@ -101,7 +101,8 @@ Modules copied unchanged from the POC repo (`../jam-elato`):
 them only for a serious reason (so far: `pad.activeIds()`,
 `engine.activeIds()`, heartbeat/held in `phone.ts`, instrument
 abstraction — `engine.ts` now takes the shared `AudioHost`, `phone.ts`
-mounts instruments through `src/phone/instruments.ts`) — every change must
+mounts instruments through `src/phone/instruments.ts`, page-level `seq`
+via `io.nextSeq` for mid-jam instrument switching) — every change must
 come with a test.
 
 New (WebRTC branch): `src/server/signaling.ts`,
@@ -119,8 +120,10 @@ stays in the POC repo as a reference.
 - on/off ordering across the two channels is NOT guaranteed (an off on
   ctrl can overtake an on from events): the host keeps a `lastOff`
   tombstone (compared by `seq` when present, otherwise by `t`; a tie
-  favors the off). `seq` is a monotonic counter in the pad — do not touch
-  it without cause. `param` messages have the same problem and the mirror
+  favors the off). `seq` is a page-level monotonic counter (shared by
+  every instrument instance — the phone can switch instruments mid-jam
+  without resetting it); do not touch it without cause. `param` messages
+  have the same problem and the mirror
   guard: `newerParam()` (instruments.ts), latest-wins, equal seq = stale.
 - Stateful instruments (pedals, mixers) send absolute values via `param`
   messages and re-declare their whole state in `MountedInstrument.snapshot()`

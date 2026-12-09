@@ -83,5 +83,28 @@ t = 900 // clock jumped back between events
 pad.down(21, 0.5, 0.5)
 eq('seq grows even when the clock runs backwards', sent.at(-1), { type: 'note', id: '21', on: true, x: 0.5, y: 0.5, t: 900, seq: 16 })
 
+// io.nextSeq: page-level counter shared across Pad instances (instrument
+// switch) — seq must NOT reset with the new instance, or the host's lastOff
+// tombstone drops every new note on a reused id as stale
+{
+  const sw: NoteMsg[] = []
+  let sharedSeq = 0
+  const mk = () =>
+    new Pad({ send: (n) => sw.push(n), now: () => 5000, nextSeq: () => ++sharedSeq })
+  const padA = mk()
+  padA.down(1, 0.5, 0.5)
+  padA.up(1) // off recorded on the host with the current seq
+  const padB = mk() // the switch: fresh instance, same page
+  padB.down(1, 0.5, 0.5)
+  const off = sw[1]
+  const on = sw[2]
+  eq('switched pad: on carries the shared counter, not a fresh one', [off.seq, on.seq], [2, 3])
+  eq(
+    'switched pad: new on survives the host lastOff tombstone (seq > off seq)',
+    on.seq! > off.seq!,
+    true,
+  )
+}
+
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)
 process.exit(fail.length === 0 ? 0 : 1)

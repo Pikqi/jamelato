@@ -13,3 +13,10 @@ export const INSTRUMENT_IDS: readonly InstrumentId[] = ['pad']
 export function isInstrumentId(v: unknown): v is InstrumentId {
   return typeof v === 'string' && (INSTRUMENT_IDS as readonly string[]).includes(v)
 }
+
+/** Serbian display names for rendered UI on both ends (host dashboard row,
+ *  phone instrument dropdown) — Record over InstrumentId so the compiler
+ *  demands a label when the union grows. */
+export const INSTRUMENT_LABELS: Record<InstrumentId, string> = {
+  pad: 'XY pad',
+}

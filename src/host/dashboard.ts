@@ -4,10 +4,12 @@
 // not cause 7 reflows per second.
 
 import { DelayStats, OffsetEstimator, sparklinePath } from './stats.ts'
+import { INSTRUMENT_LABELS, type InstrumentId } from '../shared/instruments'
 
 export interface PlayerInfo {
   id: string
   name: string
+  instrument: InstrumentId
   pings: number
   offset: OffsetEstimator
   delay: DelayStats
@@ -24,13 +26,14 @@ export class Dashboard {
     private readonly getRtcLine: ((id: string) => string | null) | null = null,
   ) {}
 
-  upsert(id: string, name: string): PlayerInfo {
+  upsert(id: string, name: string, instrument: InstrumentId): PlayerInfo {
     let p = this.players.get(id)
     if (!p) {
-      p = { id, name, pings: 0, offset: new OffsetEstimator(), delay: new DelayStats() }
+      p = { id, name, instrument, pings: 0, offset: new OffsetEstimator(), delay: new DelayStats() }
       this.players.set(id, p)
     }
     p.name = name
+    p.instrument = instrument
     return p
   }
 
@@ -65,11 +68,21 @@ export class Dashboard {
       const s = p.delay.summary
       const head = document.createElement('div')
       head.className = 'phead'
-      head.textContent = `${p.id} — ${p.name}  (ping: ${p.pings}${
+      const who = document.createElement('span')
+      who.textContent = `${p.id} — ${p.name}`
+      head.append(who)
+      const ins = document.createElement('span')
+      ins.className = 'pins'
+      ins.textContent = ` · ${INSTRUMENT_LABELS[p.instrument]}`
+      head.append(ins)
+      const stats = document.createElement('span')
+      stats.className = 'pstats'
+      stats.textContent = `  (ping: ${p.pings}${
         p.offset.ready
           ? `, rtt: ${p.offset.rttMs.toFixed(0)} ms, ofset: ${p.offset.offset.toFixed(1)} ms`
           : ''
       })`
+      head.append(stats)
       row.append(head)
       const nums = document.createElement('div')
       nums.className = 'pnums'

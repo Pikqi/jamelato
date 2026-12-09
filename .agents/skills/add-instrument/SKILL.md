@@ -7,7 +7,7 @@ description: Load when adding or changing an "instrument" in Jam Elato — a pho
 
 An instrument = one `InstrumentId` shared by both ends:
 
-- **phone**: pure logic class (no DOM — testable from plain node) + a `mount()` that wires pointer events, registered in `src/phone/instruments.ts`
+- **phone**: pure logic class (no DOM — testable from plain node) + a `mount()` that wires pointer events and returns the instance plus a `destroy()` teardown, registered in `src/phone/instruments.ts`
 - **host**: an `InstrumentEngine` (sound, one voice per note id), registered in `src/host/instruments.ts`
 - **glue**: the phone declares the id in `hello`; the hub echoes it in `welcome`; `src/host/host.ts` routes every note/bye/held action of that player to the matching engine
 
@@ -18,8 +18,8 @@ Reference implementation: `pad` (`src/phone/pad.ts` + the `padInstrument` entry 
 ## Recipe
 
 1. **Shared id** — `src/shared/instruments.ts`: add the id to the `InstrumentId` union and `INSTRUMENT_IDS`. Both ends must change in the same commit; an unknown id falls back to `DEFAULT_INSTRUMENT`, never drops the player.
-2. **Phone logic** — `src/phone/<name>.ts`: a class in the `Pad` style — no DOM, takes an `InstrumentIO`-shaped object (`send`, optional `vibrate`, `now`), emits `NoteMsg`s, exposes `activeIds()`. Unit-test it from plain node (`test/<name>.test.ts`, copy the harness style from `test/pad.test.ts`).
-3. **Phone mount** — `src/phone/instruments.ts`: add a `PhoneInstrument` entry (id + `mount(root, io)`, returns the live instance whose `activeIds()` feeds the heartbeat) and register it in `phoneInstruments`. `Record<InstrumentId, PhoneInstrument>` makes the compiler demand the entry once the union grows.
+2. **Phone logic** — `src/phone/<name>.ts`: a class in the `Pad` style — no DOM, takes an `InstrumentIO`-shaped object (`send`, optional `vibrate`, `now`, `nextSeq`), emits `NoteMsg`s, exposes `activeIds()`. Take `seq` from `io.nextSeq?.()` (fall back to an internal counter) — the counter is page-level and shared across instrument switches, never per instance. Unit-test it from plain node (`test/<name>.test.ts`, copy the harness style from `test/pad.test.ts`).
+3. **Phone mount** — `src/phone/instruments.ts`: add a `PhoneInstrument` entry (id + `mount(root, io)`, returns a `MountedHandle` — the live instance whose `activeIds()` feeds the heartbeat, plus `destroy()` that removes every DOM listener `mount` added) and register it in `phoneInstruments`. `Record<InstrumentId, PhoneInstrument>` makes the compiler demand the entry once the union grows. Also add the Serbian display name to `INSTRUMENT_LABELS` (`src/shared/instruments.ts`) — the phone dropdown and the host dashboard render it.
 4. **Host engine** — implement `InstrumentEngine` (`src/host/instruments.ts`): `noteOn/noteMove/noteOff`, `releaseAll(playerId?)`, `hasVoice`, `activeIds`, `activeVoiceCount`. Connect audio nodes to `audio.output` from the shared `AudioHost` (`src/host/audio.ts`) — never straight to the destination. Register it in `createInstruments`.
 5. **Protocol** — `NoteMsg` (`src/shared/protocol.ts`) carries `id`, `on`, `x?`, `y?`, `t`, `seq`. Reuse these fields for XY-like instruments; add new optional fields only if the sound genuinely needs them. Keep `seq` on every note-carrying message. Stateful instruments use `ParamMsg` instead — see the next section.
 6. **Tests & checks** — everything goes through nix-shell (see AGENTS.md, commands are NOT on the global PATH):
@@ -29,7 +29,7 @@ Reference implementation: `pad` (`src/phone/pad.ts` + the `padInstrument` entry 
 7. **Bump `REV`** in `src/host/host.ts` (first line of the host `#log` says which code a tab runs).
 8. Update the layout list in AGENTS.md if you added files.
 
-Optional polish: show the instrument next to the player in the dashboard (`dashboard.ts` `upsert`/render), or let the host hand out per-instrument join URLs (the phone picks its instrument from `?instrument=` in the URL — `instrumentFromUrl()` in `phone.ts`).
+Optional polish: let the host hand out per-instrument join URLs — `?instrument=` in the URL preselects the phone's dropdown (`instrumentFromUrl()` in `phone.ts`). The dashboard already shows each player's instrument next to their name, and the phone dropdown lists everything in `phoneInstruments` automatically.
 
 ## Stateful instruments (pedals, mixers, effects)
 
@@ -62,5 +62,6 @@ These come from real, reproduced bugs — the e2e suite (`test/e2e-rtc.mjs`) ass
 - **Every voice must be reachable by `activeIds(playerId)` and killable by `releaseAll(playerId)`** — the heartbeat watchdog and `bye` (phone drop) rely on both.
 - **Reconnects are silent**: after a drop the phone re-signals with the same `sid`; the host dedups and does not create a new peer. Your instrument must tolerate duplicate `hello`s and notes that arrive during the ~1–2 s gap.
 - **Unknown instrument id → default, never drop**: `isInstrumentId` guards both the hub's `welcome` echo and the host's routing.
+- **The player can switch instruments mid-jam** (the dropdown in `phone.ts`): the phone releases every held note (`offs` still routed to the OLD engine), then re-sends `hello` (the host re-routes the player), then sends the new instrument's `snapshot()`. All three ride the ordered `ctrl` channel, so the ordering holds. A `destroy()` that misses a listener means double note-ons and ghost offs from the discarded instance; a per-instance `seq` reset means the host's `lastOff` tombstone drops the new instrument's notes as stale — hence the page-level `io.nextSeq`.
 
 For the full transport invariants (signaling protocol, watchdog, room/sessionStorage rules, CDP test pattern) see AGENTS.md and the `webrtc-invariants` skill.

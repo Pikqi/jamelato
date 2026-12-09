@@ -86,7 +86,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r9: param poruke (latest-wins, commit na ctrl) + FX insert u audio grafi'
+const REV = 'r10: instrument uz ime igrača na dashboardu + hello ponovo na promenu imena'
 
 const bus = new Bus(
   true,
@@ -94,8 +94,9 @@ const bus = new Bus(
     const msg = raw as ToHostMsg
     switch (msg.type) {
       case 'hello': {
-        const p = dashboard.upsert(msg.playerId, msg.name)
-        playerInstrument.set(msg.playerId, isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT)
+        const instrument = isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT
+        playerInstrument.set(msg.playerId, instrument)
+        const p = dashboard.upsert(msg.playerId, msg.name, instrument)
         // hello carries t, giving the first delay sample once an offset exists
         p.delay.push(oneWayDelay(msg.playerId, msg.t))
         break

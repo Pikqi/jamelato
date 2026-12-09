@@ -22,6 +22,11 @@
       background: rgba(20,20,20,.8); color: #eee; border: 1px solid #444;
       border-radius: 6px; padding: 6px 8px; font-size: 16px; width: 10em;
     }
+    #instrument {
+      pointer-events: auto;
+      background: rgba(20,20,20,.8); color: #eee; border: 1px solid #444;
+      border-radius: 6px; padding: 6px 8px; font-size: 16px;
+    }
     #status { margin-left: auto; font-size: 12px; color: #8f8; }
     #held { font-size: 12px; color: #ff8; white-space: nowrap; }
     #log {
@@ -36,6 +41,7 @@
   <div id="pad"></div>
   <header>
     <input id="name" value="Mika" autocomplete="off">
+    <select id="instrument"></select>
     <span id="status">povezujem se…</span>
     <span id="held"></span>
   </header>
