@@ -336,9 +336,23 @@ try {
   const loopBack = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === true', 3000)
   check('LOOP button starts the loop again (next bar boundary)', loopBack === true)
 
+  // --- phone reload: the pattern cache + snapshot restore the loop ---
+  // The reloaded phone is a NEW peer (fresh sid → p2); its drums cache
+  // survives in sessionStorage and the snapshot re-declares the loop on
+  // link-up, so the host resumes the pattern on the new playerId.
+  await phone.send('Page.reload')
+  for (let i = 0; i < 100; i++) {
+    await sleep(300)
+    if ((await phone.evalJs('typeof window.__elato')) === 'object') break
+  }
+  const reloadedLoop = await hostDrums(host, '(() => { const s = window.__elato.instruments.get("drums").debugState("p2"); return s.loopOn === true && s.recorded >= 3 })()', 10000)
+  check('phone reload: snapshot restores the loop on the new peer (p2)', reloadedLoop === true)
+  const uiKept = await pollJs(phone, 'document.querySelectorAll(".drum-hit").length > 0 && document.querySelector(".drum-phase").textContent === "LOOP"', 5000)
+  check('phone reload: the cached pattern redraws the phone timeline', uiKept === true)
+
   // --- OBRIŠI: the loop is dropped ---
   await phone.evalJs('document.querySelector(".drum-clear").click()')
-  const cleared = await hostDrums(host, '(() => { const s = window.__elato.instruments.get("drums").debugState("p1"); return s.loopOn === false && s.recorded === 0 })()', 3000)
+  const cleared = await hostDrums(host, '(() => { const s = window.__elato.instruments.get("drums").debugState("p2"); return s.loopOn === false && s.recorded === 0 })()', 3000)
   check('OBRIŠI clears the recorded loop on the host', cleared === true)
   const uiCleared = await pollJs(phone, 'document.querySelectorAll(".drum-hit").length === 0 && document.querySelector(".drum-phase").textContent === "ništa nije snimljeno"', 3000)
   check('OBRIŠI empties the phone timeline too', uiCleared === true)

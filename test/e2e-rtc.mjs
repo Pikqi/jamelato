@@ -431,6 +431,39 @@ try {
     JSON.stringify(rejoined.slice(0, 80)),
   )
 
+  // --- phone reload: the remembered name survives, reconnect as a new peer ---
+  // The reload drops the P2P connection (new sid on the fresh page) — the
+  // host must clean up the old peer and accept the new one; the name
+  // comes back from localStorage.
+  await phone.evalJs(`(function () {
+    const el = document.querySelector('#name')
+    el.value = 'Pera'
+    el.dispatchEvent(new Event('change'))
+  })()`)
+  let renamed2 = ''
+  for (let i = 0; i < 20; i++) {
+    await sleep(300)
+    renamed2 = await host.evalJs('document.querySelector("#players").textContent')
+    if (/p1 — Pera/.test(renamed2)) break
+  }
+  check('phone reload setup: rename reached the dashboard (p1 — Pera)', /p1 — Pera/.test(renamed2), JSON.stringify(renamed2.slice(0, 80)))
+  await phone.send('Page.reload')
+  for (let i = 0; i < 100; i++) {
+    await sleep(300)
+    if ((await phone.evalJs('typeof window.__elato')) === 'object') break
+  }
+  let reloaded = ''
+  for (let i = 0; i < 60; i++) {
+    await sleep(500)
+    reloaded = await host.evalJs('document.querySelector("#players").textContent')
+    if (/p2 — Pera/.test(reloaded)) break
+  }
+  check(
+    'phone reload: back as a new peer with the remembered name (p2 — Pera)',
+    /p2 — Pera/.test(reloaded) && !/p1 —/.test(reloaded),
+    JSON.stringify(reloaded.slice(0, 80)),
+  )
+
   // --- bye: the phone disappears → the host removes the player and releases voices ---
   phone.chrome.kill('SIGKILL')
   let gone = ''

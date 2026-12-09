@@ -109,7 +109,35 @@ const padInstrument: PhoneInstrument = {
  *  finished pattern (drumloop) and plays it back. The pattern survives
  *  an instrument switch through a page-level cache (the host keeps
  *  playing the loop meanwhile). */
-const drumsCache: { state: DrumCache | null } = { state: null }
+const DRUMS_CACHE_KEY = 'elato-drums-cache'
+
+const drumsCache: { state: DrumCache | null } = { state: loadDrumsCache() }
+
+/** The pattern cache also survives a page RELOAD: the reloaded phone
+ *  reconnects as a new peer and its snapshot re-declares the loop —
+ *  the host resumes it without the player losing the take. localStorage
+ *  (not sessionStorage — it proved unreliable across reloads in
+ *  headless chromium). startStep is a grid step of the host's session,
+ *  so this only lines up while the host tab stays alive. */
+
+function loadDrumsCache(): DrumCache | null {
+  try {
+    const raw = localStorage.getItem(DRUMS_CACHE_KEY)
+    if (raw === null) return null
+    const c = JSON.parse(raw) as DrumCache
+    return Array.isArray(c.pattern) ? c : null
+  } catch {
+    return null
+  }
+}
+
+function saveDrumsCache(cache: DrumCache): void {
+  try {
+    localStorage.setItem(DRUMS_CACHE_KEY, JSON.stringify(cache))
+  } catch {
+    // storage unavailable — the pattern just won't survive a reload
+  }
+}
 
 const drumsInstrument: PhoneInstrument = {
   id: 'drums',
@@ -249,9 +277,19 @@ const drumsInstrument: PhoneInstrument = {
 
     // The local clock: phase transitions, the playhead, the blocks and
     // the pattern cache all run on this timer — nothing asks the host.
+    // The cache write goes through syncCache (reload persistence).
+    let cacheSig = '' // touch sessionStorage only when the cache changes
+    const syncCache = () => {
+      drumsCache.state = pads.cache()
+      const raw = JSON.stringify(drumsCache.state)
+      if (raw !== cacheSig) {
+        cacheSig = raw
+        saveDrumsCache(drumsCache.state as DrumCache)
+      }
+    }
     const lineTimer = setInterval(() => {
       pads.advance()
-      drumsCache.state = pads.cache()
+      syncCache()
       render()
       const hits = pads.patternHits()
       const sig = `${pads.phase}:${pads.patternBars}:${hits.length}`
@@ -278,17 +316,23 @@ const drumsInstrument: PhoneInstrument = {
       pads.lift(e.pointerId)
       if (d !== null) padEls[d].classList.remove('hit')
     }
+    // Every state change also writes the cache synchronously — the 50 ms
+    // timer sync can be throttled by the browser, and the cache must not
+    // miss the last user action before a reload.
     const onRec = () => {
       if (pads.phase === 'wait' || pads.phase === 'rec') pads.cancelRec()
       else pads.startRec()
+      syncCache()
       render()
     }
     const onLoop = () => {
       pads.setLoop(!pads.loopOn)
+      syncCache()
       render()
     }
     const onClear = () => {
       pads.clear()
+      syncCache()
       render()
     }
     const onBars = () => {
@@ -308,7 +352,7 @@ const drumsInstrument: PhoneInstrument = {
       instance: pads,
       destroy() {
         clearInterval(lineTimer)
-        drumsCache.state = pads.cache()
+        syncCache()
         grid.removeEventListener('pointerdown', down)
         window.removeEventListener('pointerup', up)
         window.removeEventListener('pointercancel', up)

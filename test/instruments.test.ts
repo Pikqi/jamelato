@@ -16,7 +16,7 @@ function eq(name: string, actual: unknown, expected: unknown): void {
 
 // --- isInstrumentId ---
 eq('pad is a known instrument', isInstrumentId('pad'), true)
-eq('unknown id is rejected', isInstrumentId('drums'), false)
+eq('unknown id is rejected', isInstrumentId('bass'), false)
 eq('non-string rejected', isInstrumentId(42), false)
 eq('undefined rejected', isInstrumentId(undefined), false)
 eq('default instrument is the pad', DEFAULT_INSTRUMENT, 'pad')

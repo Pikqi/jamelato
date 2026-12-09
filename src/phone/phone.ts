@@ -153,8 +153,23 @@ bus.connect();
 
 // A hello is idempotent on the host (upsert) — re-announce when the
 // player edits their name so the dashboard shows the current one.
-// ('change' fires on blur/Enter — not on every keystroke.)
-nameEl.addEventListener("change", sendHello);
+// ('change' fires on blur/Enter — not on every keystroke.) The name is
+// kept in localStorage so it survives a page reload.
+const NAME_KEY = "elato-name";
+try {
+  const saved = localStorage.getItem(NAME_KEY);
+  if (saved !== null) nameEl.value = saved;
+} catch {
+  // localStorage unavailable — the name just won't survive a reload
+}
+nameEl.addEventListener("change", () => {
+  try {
+    localStorage.setItem(NAME_KEY, nameEl.value);
+  } catch {
+    // see above
+  }
+  sendHello();
+});
 
 // Switching instruments mid-jam. Order matters — all three ride the
 // ordered ctrl channel:
