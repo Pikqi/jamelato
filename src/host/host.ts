@@ -67,6 +67,11 @@ const lastOff = new Map<string, { seq?: number; t: number }>()
 const heldSince = new Map<string, number>()
 const HELD_TIMEOUT_MS = 2000
 
+/** Revizije ponašanja hosta — prikazuje se u #log pri startu da se tačno
+ *  zna koji kod radi na tabu (stari tabovi u dev-u nastavljaju da vrte
+ *  stari bundle posle izmena koda dok se ne reloaduju). */
+const REV = 'r6: note off→ctrl · tombstone (t/seq) · held sweep · soba u sessionStorage'
+
 // Metronom (faza 4): klikovi se šeduluju kroz lookahead prozor motora;
 // beat0WallMs/intervalMs služe za grešku tapa na zidnom satu.
 const metronome = new Metronome({
@@ -121,6 +126,7 @@ const bus = new Bus(
               // nota nije dole, pa glas puštamo sami
               heldSince.delete(`${msg.playerId}/${id}`)
               engine.noteOff(msg.playerId, id)
+              log(`${msg.playerId}/${id}: off nije stigao — sam puštam glas (held > ${HELD_TIMEOUT_MS} ms)`)
             }
           }
         }
@@ -221,6 +227,9 @@ $('#qr svg')?.setAttribute('style', 'width:120px;height:120px;background:#fff;pa
 // Dashboard osvežavanje: 4×/s je dovoljno za ljudsko oko na ovim brojevima.
 setInterval(() => dashboard.render(), 250)
 dashboard.render()
+
+// Koja revizija hosta radi na ovom tabu (debug — vidi REV gore).
+log(REV)
 
 // Ručka za e2e testove (headless pristup stanju motora i statistike).
 export const __elato = { engine, dashboard, bus, hub, metronome }
