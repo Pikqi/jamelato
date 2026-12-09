@@ -34,6 +34,9 @@ eq('ping → ctrl', channelFor({ type: 'ping', t: 0 }), CH_CTRL)
 // drumloop (the recorded pattern) must be reliable — losing it loses the
 // recording; it is rare, so latency is irrelevant
 eq('drumloop → ctrl (must be reliable)', channelFor({ type: 'drumloop', bars: 1, startStep: 16, hits: [], on: true, t: 0 }), CH_CTRL)
+// pedal state push (host → phone): reliable by design — the phone's knobs
+// follow it; a lost push is corrected by the next host turn
+eq('pedal state push → ctrl', channelFor({ type: 'pedal', values: { drive: 0.5 }, t: 0 }), CH_CTRL)
 eq('unknown type → ctrl (reliable)', channelFor({ type: 'future-drum' }), CH_CTRL)
 
 if (fail.length > 0) {

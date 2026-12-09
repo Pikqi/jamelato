@@ -123,7 +123,20 @@ export interface DrumLoopMsg {
   t: number
 }
 
-export type HostMsg = PongMsg | WelcomeMsg | TransportMsg
+/** Authoritative pedal state, host → the owner phone (ctrl). The HOST owns
+ *  the pedal state: pushed on the owner's every link-up (with hello, like
+ *  the transport broadcast) and after every HOST-side knob turn so the
+ *  phone's knobs follow. The phone applies every knob except the one under
+ *  the user's finger. The phone's own changes arrive as ParamMsg and are
+ *  NOT echoed back per event — the state push is the only feedback. */
+export interface PedalMsg {
+  type: 'pedal'
+  /** All knobs keyed by knob id (src/shared/pedal.ts). */
+  values: Record<string, number>
+  t: number
+}
+
+export type HostMsg = PongMsg | WelcomeMsg | TransportMsg | PedalMsg
 
 /** What the phone receives: pong, welcome, transport over ctrl. */
 export type ToClientMsg = HostMsg

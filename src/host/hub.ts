@@ -16,7 +16,7 @@
 // exposed through stats(playerId) for the dashboard.
 
 import type { AnyMsg, ToHostMsg } from '../shared/protocol'
-import { DEFAULT_INSTRUMENT, isInstrumentId } from '../shared/instruments'
+import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments'
 import { SigClient, type SigMsg } from '../shared/sig'
 import {
   CH_CTRL,
@@ -97,6 +97,11 @@ export class HostBus {
   /** Room code — generated here, shown as a QR code. */
   readonly roomCode: string
   onOpen: (() => void) | null = null // nothing to do on "open" — reserved for API symmetry
+  /** Host-level veto over the instrument declared in hello (set by host.ts
+   *  before connect; e.g. the pedal is exclusive — one owner). The returned
+   *  id is what the phone must actually play: it is echoed in welcome and
+   *  must also drive the host's routing. */
+  confirmInstrument: ((playerId: string, instrument: InstrumentId) => InstrumentId) | null = null
 
   private readonly sig: SigClient
   private readonly peers = new Map<string, Peer>() // playerId → peer
@@ -267,9 +272,11 @@ export class HostBus {
       if (typeof msg.type !== 'string') return
       if (msg.type === 'hello') {
         // tell the phone its playerId (welcome) and echo its instrument
-        // back (validated — an unknown id degrades to the default)
+        // back (validated — an unknown id degrades to the default, a host
+        // veto e.g. the taken pedal downgrades to the confirmed id)
         const instrument = isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT
-        trySend(peer.ctrl, { type: 'welcome', playerId, instrument })
+        const confirmed = this.confirmInstrument?.(playerId, instrument) ?? instrument
+        trySend(peer.ctrl, { type: 'welcome', playerId, instrument: confirmed })
       }
       this.io.onMessage({ ...msg, playerId } as ToHostMsg)
     }

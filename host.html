@@ -50,6 +50,13 @@
     .pbtn:hover { border-color: #666; }
     .pbtn.mute.on { color: #111; background: #e05d5d; border-color: #e05d5d; }
     .pbtn.solo.on { color: #111; background: #ffd24a; border-color: #ffd24a; }
+    .pbtn.pedal-bypass.on { color: #111; background: #e05d5d; border-color: #e05d5d; }
+    #pedal { font: 13px/1.8 monospace; }
+    #pedal .pedal-owner { color: #ff8; }
+    #pedal .pedal-row { display: flex; gap: 10px; align-items: center; }
+    #pedal .pedal-row label { width: 64px; color: #aaa; }
+    #pedal .pedal-row input[type="range"] { width: 220px; }
+    #pedal .pedal-v { color: #8f8; min-width: 7em; }
     #log {
       margin: 0 14px 14px; padding: 8px; background: #1a1a1a; border-radius: 8px;
       height: 45vh; overflow: auto; white-space: pre-wrap; font: 11px/1.5 monospace;
@@ -81,6 +88,10 @@
     <label for="bpm" style="font-size: 14px;">BPM:</label>
     <input id="bpm" type="number" min="60" max="180" step="1" value="100"
       style="background: #1a1a1a; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 6px 8px; font: 14px monospace;">
+  </section>
+  <section>
+    <h2>Pedal (shared FX — one phone owns it, the host can turn it too)</h2>
+    <div id="pedal"></div>
   </section>
   <section>
     <h2>Phones (instrumentation)</h2>

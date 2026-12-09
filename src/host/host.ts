@@ -13,6 +13,8 @@ import type { AnyMsg, ToHostMsg } from '../shared/protocol'
 import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments'
 import { AudioHost } from './audio.ts'
 import { createInstruments, newerParam, type InstrumentEngine } from './instruments.ts'
+import { Pedal, confirmPedalOwner } from './pedal.ts'
+import { PedalPanel } from './pedalPanel.ts'
 import { channelGain } from './mix.ts'
 import { clampBpm, Transport } from './transport.ts'
 import { Dashboard } from './dashboard.ts'
@@ -28,9 +30,32 @@ const bpmInput = $<HTMLInputElement>('#bpm')
 const audio = new AudioHost()
 const transport = new Transport()
 const instruments = createInstruments(audio, transport)
+// the pedal engine is registered under 'pedal' in createInstruments — the
+// concrete type is needed here for the state (the mirror + the owner push)
+const pedal = instruments.get('pedal') as Pedal
 new Visualizer(document.querySelector<HTMLCanvasElement>('#visualizer')!, () => audio.analyserNode())
 /** PlayerId → instrument declared in hello (routing key for note messages). */
 const playerInstrument = new Map<string, InstrumentId>()
+
+/** The pedal is exclusive: the first player whose hello declares it owns
+ *  it; the hub consults this BEFORE echoing the instrument in welcome (the
+ *  phone honors the answer), and the hello case below runs the same
+ *  idempotent decision for routing. Freed by the owner's bye or by the
+ *  owner switching to another instrument. */
+let pedalOwner: string | null = null
+
+const decideInstrument = (playerId: string, incoming: InstrumentId): InstrumentId => {
+  const d = confirmPedalOwner(pedalOwner, playerId, incoming)
+  pedalOwner = d.owner
+  return d.instrument
+}
+
+/** The HOST owns the pedal state: push it to the owner phone — on every
+ *  link-up (with hello) and after every HOST-side knob turn, so the phone's
+ *  knobs follow (the phone's own turns are not echoed back per event). */
+const pushPedalState = (playerId: string): void => {
+  bus.send({ type: 'pedal', values: { ...pedal.state }, t: Date.now(), playerId })
+}
 
 // Host-side mute/solo (no protocol change — the phones are not told): a
 // muted player keeps playing into a 0-gain channel, so the voice lifecycle
@@ -126,7 +151,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r21: per-card oscilloscope on the dashboard player cards'
+const REV = 'r22: pedal — shared FX instrument (drive/tone/delay/reverb, exclusive owner)'
 
 const bus = new Bus(
   true,
@@ -134,7 +159,8 @@ const bus = new Bus(
     const msg = raw as ToHostMsg
     switch (msg.type) {
       case 'hello': {
-        const instrument = isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT
+        const declared = isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT
+        const instrument = decideInstrument(msg.playerId, declared)
         playerInstrument.set(msg.playerId, instrument)
         const p = dashboard.upsert(msg.playerId, msg.name, instrument)
         // a player joining while someone is soloed starts silent — the
@@ -153,6 +179,9 @@ const bus = new Bus(
           outMs: outMs(),
           playerId: msg.playerId,
         })
+        // the pedal phone's snapshot is empty by design — the host owns
+        // the state, so the host re-declares it on every link-up
+        if (instrument === 'pedal') pushPedalState(msg.playerId)
         // hello carries t, giving the first delay sample once an offset exists
         p.delay.push(oneWayDelay(msg.playerId, msg.t))
         break
@@ -161,6 +190,7 @@ const bus = new Bus(
         dashboard.remove(msg.playerId)
         engineFor(msg.playerId).releaseAll(msg.playerId)
         playerInstrument.delete(msg.playerId)
+        if (pedalOwner === msg.playerId) pedalOwner = null
         muted.delete(msg.playerId)
         soloed.delete(msg.playerId)
         audio.dropChannel(msg.playerId)
@@ -265,6 +295,27 @@ const bus = new Bus(
     statusEl.textContent = up ? 'connected (host)' : 'connection lost — reconnecting…'
   },
 )
+// the hub consults the veto on every hello — BEFORE echoing welcome (the
+// answer must match the routing below; set before connect, a phone may be
+// waiting in the room from before a host reload)
+bus.hub!.confirmInstrument = decideInstrument
+
+// Host-side pedal mirror + controls: rendered from the polled engine state
+// (live for the owner's turns too); a host turn is applied as a virtual
+// player's param and pushed to the owner phone.
+const pedalPanel = new PedalPanel(
+  $('#pedal'),
+  () => {
+    if (pedalOwner === null) return null
+    const p = dashboard.get(pedalOwner)
+    return p ? { id: p.id, name: p.name } : null
+  },
+  () => pedal.state,
+  (id, v) => {
+    pedal.setParam('host', { type: 'param', id: 'pedal', values: { [id]: v }, t: Date.now() })
+    if (pedalOwner !== null) pushPedalState(pedalOwner)
+  },
+)
 
 // Audio unlocks on the first user gesture anywhere in the page (browser
 // autoplay policy — any tap, touch or keypress counts); #audioState shows
@@ -308,8 +359,12 @@ $('#qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 1, scalable: true })
 $('#qr svg')?.setAttribute('style', 'width:120px;height:120px;background:#fff;padding:4px;border-radius:6px')
 
 // Dashboard refresh: 4x per second is enough for the human eye here.
-setInterval(() => dashboard.render(), 250)
+setInterval(() => {
+  dashboard.render()
+  pedalPanel.render()
+}, 250)
 dashboard.render()
+pedalPanel.render()
 
 // Which host revision this tab runs (debug — see REV above).
 log(REV)

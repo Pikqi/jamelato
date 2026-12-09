@@ -10,6 +10,7 @@ import type { DrumLoopMsg, ParamMsg } from '../shared/protocol.ts'
 import { AudioHost } from './audio.ts'
 import { Drums, type LoopView } from './drums.ts'
 import { Engine } from './engine.ts'
+import { Pedal } from './pedal.ts'
 import { Transport } from './transport.ts'
 
 export interface InstrumentEngine {
@@ -79,5 +80,6 @@ export function createInstruments(audio: AudioHost, transport: Transport): Instr
   return new Instruments(DEFAULT_INSTRUMENT, [
     ['pad', new Engine(audio)],
     ['drums', new Drums(audio, transport)],
+    ['pedal', new Pedal(audio)],
   ])
 }

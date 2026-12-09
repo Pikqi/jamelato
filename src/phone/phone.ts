@@ -26,6 +26,7 @@ const $ = <T extends HTMLElement>(sel: string) =>
 const statusEl = $("#status");
 const heldEl = $("#held");
 const bpmEl = $("#bpm");
+const noteEl = $("#note");
 const nameEl = $<HTMLInputElement>("#name");
 const instrumentSel = $<HTMLSelectElement>("#instrument");
 const padEl = $("#pad");
@@ -94,8 +95,25 @@ const bus = new Bus(
       bpmEl.textContent = `tempo: ${msg.bpm}`;
       return;
     }
-    // welcome: hub bookkeeping (playerId + the echoed instrument) — the
-    // phone has nothing to act on
+    if (msg.type === "pedal") {
+      // the host owns the pedal state — the knobs follow its push (the
+      // mounted instance ignores it unless it is the pedal)
+      mounted.applyRemote?.(msg.values);
+      return;
+    }
+    if (msg.type === "welcome") {
+      // the hub CONFIRMS the instrument: a hello may be answered with a
+      // different one (the pedal is exclusive — the first declarer owns
+      // it). The phone must honor it and mount what it will actually play.
+      if (isInstrumentId(msg.instrument) && msg.instrument !== instrumentId) {
+        switchInstrument(
+          msg.instrument,
+          `pedal taken — playing ${INSTRUMENT_LABELS[msg.instrument]}`,
+        );
+        for (const m of mounted.snapshot?.() ?? []) bus.send(m);
+      }
+      return;
+    }
   },
   (up) => {
     statusEl.textContent = up
@@ -187,6 +205,23 @@ nameEl.addEventListener("change", () => {
   sendHello();
 });
 
+/** Remounts the instrument in place — used by the dropdown switch and by a
+ *  welcome that confirms a different instrument (the pedal is exclusive).
+ *  Held notes are released FIRST: their offs must still route to the OLD
+ *  engine (all three steps ride the ordered ctrl channel). */
+const switchInstrument = (next: InstrumentId, note?: string): void => {
+  for (const id of mounted.activeIds()) {
+    io.send({ type: "note", id, on: false, t: Date.now(), seq: nextSeq() });
+  }
+  mount.destroy();
+  instrumentId = next;
+  rememberInstrument(instrumentId);
+  instrumentSel.value = instrumentId;
+  mount = phoneInstruments[instrumentId].mount(padEl, io);
+  mounted = mount.instance;
+  noteEl.textContent = note ?? "";
+};
+
 // Switching instruments mid-jam. Order matters — all three ride the
 // ordered ctrl channel:
 //  1. offs for the held notes FIRST: they must still route to the OLD
@@ -198,14 +233,7 @@ nameEl.addEventListener("change", () => {
 //     engine, so only after the hello.
 instrumentSel.addEventListener("change", () => {
   const next = isInstrumentId(instrumentSel.value) ? instrumentSel.value : DEFAULT_INSTRUMENT;
-  for (const id of mounted.activeIds()) {
-    io.send({ type: "note", id, on: false, t: Date.now(), seq: nextSeq() });
-  }
-  mount.destroy();
-  instrumentId = next;
-  rememberInstrument(instrumentId);
-  mount = phoneInstruments[instrumentId].mount(padEl, io);
-  mounted = mount.instance;
+  switchInstrument(next);
   sendHello();
   for (const m of mounted.snapshot?.() ?? []) bus.send(m);
 });

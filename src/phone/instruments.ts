@@ -9,6 +9,7 @@ import type { ClientMsg, DrumLoopMsg, NoteMsg, ParamMsg } from '../shared/protoc
 import type { InstrumentId } from '../shared/instruments'
 import { Pad } from './pad'
 import { DrumPads, DRUM_LABELS, type DrumCache, type DrumPhase, type TransportInfo } from './drums'
+import { mountPedal } from './pedal.ts'
 
 export interface InstrumentIO {
   send: (msg: NoteMsg | ParamMsg | DrumLoopMsg) => void
@@ -48,6 +49,10 @@ export interface MountedInstrument {
    *  be dropped as stale by the host. Commit messages (reliable channel)
    *  are the right shape here. */
   snapshot?(): ClientMsg[]
+  /** Host-owned state push (the pedal): apply the host's authoritative
+   *  values — a stateful instrument whose state the HOST owns must not
+   *  re-declare it in snapshot(); the host pushes instead. */
+  applyRemote?(values: Record<string, number>): void
 }
 
 export interface PhoneInstrument {
@@ -387,4 +392,5 @@ const drumsInstrument: PhoneInstrument = {
 export const phoneInstruments: Record<InstrumentId, PhoneInstrument> = {
   pad: padInstrument,
   drums: drumsInstrument,
+  pedal: { id: 'pedal', mount: mountPedal },
 }

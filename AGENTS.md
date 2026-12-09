@@ -23,17 +23,22 @@ hub logic lives in the host tab, NOT on the server.
   `dist/` in production
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
   `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade),
-  `instruments.ts` (instrument ids), `tempo.ts` (DEFAULT_BPM)
+  `instruments.ts` (instrument ids), `pedal.ts` (pedal knob registry —
+  defined once, iterated by the phone UI, the host engine and the host
+  mirror), `tempo.ts` (DEFAULT_BPM)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
   `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext,
   instrument bus + FX insert), `instruments.ts` (InstrumentEngine +
   registry + newerParam), `engine.ts` (pad synth),
   `transport.ts` (shared tempo grid — one BPM, bar-aligned loops),
   `drums.ts` (drum machine: synth one-shots + the host-side looper),
+  `pedal.ts` (shared FX chain engine + the exclusive-owner decision),
+  `pedalPanel.ts` (host-side pedal mirror + controls),
   `dashboard.ts`, `stats.ts`, `visualizer.ts` (master-output
   oscilloscope on an AnalyserNode)
 - `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
   `drums.ts` (drum pads logic + looper commands),
+  `pedal.ts` (pedal knob UI + logic),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
 - `test/` — unit tests (`*.test.ts`) and standalone e2e tests (`e2e-*.mjs`)
@@ -70,11 +75,13 @@ nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
 
 # e2e (standalone — they start signaling + vite themselves):
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 15 checks
-nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 38 checks (2 chromiums)
+nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 40 checks (2 chromiums)
 nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 34 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
+nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 16 checks (3 chromiums: host + two phones, CDP ports 9222-9224)
 ```
 
-- E2E requires ports **3001/5173/9222/9223 to be free** — the tests check
+- E2E requires ports **3001/5173/9222/9223 (plus 9224 for e2e-pedal) to
+  be free** — the tests check
   that themselves and fail loudly. Kill leftover servers by pid from
   `ss -tlnp`, NEVER `pkill -f` (it kills your own session too).
 - Two headless chromiums tend to OOM on a constrained VM — if an e2e run
@@ -133,7 +140,19 @@ stays in the POC repo as a reference.
 - Stateful instruments (pedals, mixers) send absolute values via `param`
   messages and re-declare their whole state in `MountedInstrument.snapshot()`
   on every link-up — a silent reconnect or a host reload must restore the
-  settings.
+  settings. EXCEPTION — the `pedal`: the HOST owns its state (it is a
+  shared FX chain, not one player's setting). Its phone `snapshot()`
+  returns `[]` (a reconnecting phone must not overwrite host values with
+  stale ones); instead the host pushes the authoritative state in the
+  `pedal` message (ctrl, host → owner phone: on the owner's every link-up
+  with the hello, and after every HOST-side knob turn). The phone applies
+  it except for a knob the user is mid-drag on, and its own turns are
+  never echoed back per event. Ownership is exclusive: the first player
+  whose hello declares `pedal` owns it — the hub consults
+  `confirmPedalOwner` (host/pedal.ts) BEFORE echoing `welcome`, a second
+  declarer gets the default instrument and the phone HONORS that welcome
+  (teardown + remount, `switchInstrument` in phone.ts); the owner's bye
+  or instrument switch frees it.
 - Drums (`drums`): the whole looper is PHONE-LOCAL on the shared tempo
   grid (`src/host/transport.ts`, wall-clock, one BPM for the session).
   The `transport` message (host → phone on hello and on every BPM
