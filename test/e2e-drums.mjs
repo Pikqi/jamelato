@@ -407,6 +407,25 @@ try {
   const loopBack = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === true', 3000)
   check('LOOP button starts the loop again (next bar boundary)', loopBack === true)
 
+  // --- mid-jam instrument switch: the loop KEEPS playing while the
+  // player is on another instrument (the phone caches the pattern for
+  // the way back) — the switch rides the same path as the dropdown.
+  const switchTo = async (id) => {
+    await phone.evalJs(`(function () {
+      const sel = document.querySelector('#instrument')
+      sel.value = '${id}'
+      sel.dispatchEvent(new Event('change'))
+    })()`)
+  }
+  await switchTo('pad')
+  const padLabel = await pollJs(host, 'document.querySelector("#players").textContent.includes("p1 — Mika · XY pad")', 5000)
+  check('switch: hello re-routes the player (dashboard shows XY pad)', padLabel === true)
+  const loopKept = await host.evalJs('window.__elato.instruments.get("drums").loopView("p1")?.on === true')
+  check('switch: the drum loop keeps playing on the host (by design)', loopKept === true)
+  await switchTo('drums')
+  const backLoop = await pollJs(phone, 'window.__elato.instrument === "drums" && document.querySelector(".drum-phase").textContent === "LOOP"', 5000)
+  check('switch back: the cached pattern re-mounts into LOOP', backLoop === true)
+
   // --- phone reload: the pattern cache + snapshot restore the loop ---
   // The reloaded phone is a NEW peer (fresh sid → p2); its drums cache
   // survives in sessionStorage and the snapshot re-declares the loop on
@@ -430,7 +449,36 @@ try {
   const gridGone = await pollJs(host, 'document.querySelector("#players .loopgrid") === null', 3000)
   check('CLEAR removes the pattern grid from the host card', gridGone === true)
 
+  // --- re-record: the drop test below needs a loop that is playing ---
+  await phone.evalJs(`(function () {
+    const sel = document.querySelector('.drum-bars')
+    sel.value = '1'
+    sel.dispatchEvent(new Event('change'))
+  })()`)
+  await phone.evalJs('document.querySelector(".drum-rec").click()')
+  {
+    const until = Date.now() + 8000
+    let pid = 300
+    while (Date.now() < until) {
+      await phone.evalJs(`window.__elato.mounted.hit(${pid}, ${pid % 8})`)
+      await phone.evalJs(`window.__elato.mounted.lift(${pid})`)
+      pid++
+      const s = await host.evalJs('window.__elato.instruments.get("drums").debugState("p2")')
+      if (s && s.loopOn === true && s.recorded >= 3) break
+      await sleep(280)
+    }
+    const s = await host.evalJs('window.__elato.instruments.get("drums").debugState("p2")')
+    check('re-record: the loop plays again on the host', s.loopOn === true && s.recorded >= 3, JSON.stringify(s))
+  }
+
   // --- phone drop → bye → the player's loop state is released ---
+  // The player is on ANOTHER instrument at the moment of the drop: the
+  // bye handler must release on EVERY engine — releasing only the
+  // current one used to leave this drum loop playing forever.
+  await switchTo('pad')
+  const padLabel2 = await pollJs(host, 'document.querySelector("#players").textContent.includes("p2 — Mika · XY pad")', 5000)
+  const loopStillOn = await host.evalJs('window.__elato.instruments.get("drums").loopView("p2")?.on === true')
+  check('drop setup: the player is on the pad, the drum loop still playing', padLabel2 === true && loopStillOn === true)
   phone.chrome.kill('SIGKILL')
   let gone = ''
   for (let i = 0; i < 40; i++) {
@@ -439,6 +487,10 @@ try {
     if (gone.includes('(nobody yet)')) break
   }
   check('phone drop: bye → player removed from the dashboard', gone.includes('(nobody yet)'), JSON.stringify(gone.slice(0, 60)))
+  const loopGone = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p2").loopOn === false', 5000)
+  check('phone drop: the drum loop stops (released on every engine, not just the current one)', loopGone === true)
+  const viewGone = await host.evalJs('window.__elato.instruments.get("drums").loopView("p2")')
+  check('phone drop: the pattern grid is gone from the host', viewGone === null, JSON.stringify(viewGone))
 
   host.chrome.kill('SIGKILL')
 } finally {

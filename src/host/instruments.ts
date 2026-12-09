@@ -67,6 +67,15 @@ export class Instruments {
     return this.engines.get(id ?? this.fallback) ?? this.engines.get(this.fallback)!
   }
 
+  /** A disconnect (bye — explicit or hub-synthesized from a channel close,
+   *  ICE failure or the watchdog) must release the player on EVERY engine:
+   *  per-player loops and voices survive an instrument switch by design,
+   *  so releasing only the engine of the current instrument would leave
+   *  them playing forever. */
+  releasePlayer(playerId: string): void {
+    for (const e of this.engines.values()) e.releaseAll(playerId)
+  }
+
   /** Sum over all engines — for the dashboard audio line. */
   totalActiveVoices(): number {
     let n = 0

@@ -151,7 +151,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r25: bass line looper — pentatonic keys, mono engine, phone-local recording (bassloop)'
+const REV = 'r26: any disconnect releases the player on every engine — a loop outlives an instrument switch, not its player'
 
 const bus = new Bus(
   true,
@@ -189,7 +189,10 @@ const bus = new Bus(
       }
       case 'bye': {
         dashboard.remove(msg.playerId)
-        engineFor(msg.playerId).releaseAll(msg.playerId)
+        // every engine, not just the current one: a recorded loop keeps
+        // playing while the player is on another instrument, so a bye
+        // routed through engineFor would leave it running forever
+        instruments.releasePlayer(msg.playerId)
         playerInstrument.delete(msg.playerId)
         if (pedalOwner === msg.playerId) {
           pedalOwner = null

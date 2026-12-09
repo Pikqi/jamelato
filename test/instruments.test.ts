@@ -15,8 +15,13 @@ function eq(name: string, actual: unknown, expected: unknown): void {
 }
 
 // --- isInstrumentId ---
-eq('pad is a known instrument', isInstrumentId('pad'), true)
-eq('unknown id is rejected', isInstrumentId('bass'), false)
+eq('every registry id validates', ['pad', 'drums', 'pedal', 'bass'].map((id) => isInstrumentId(id)), [
+  true,
+  true,
+  true,
+  true,
+])
+eq('unknown id is rejected', isInstrumentId('crush'), false)
 eq('non-string rejected', isInstrumentId(42), false)
 eq('undefined rejected', isInstrumentId(undefined), false)
 eq('default instrument is the pad', DEFAULT_INSTRUMENT, 'pad')
@@ -65,6 +70,16 @@ eq(
   'notes reach the right engines',
   calls,
   ['alt:on p1/n1', 'pad:on p2/n2'],
+)
+
+// a disconnect must reach EVERY engine, not just the one the player's
+// hello last declared — loops/voices survive an instrument switch
+calls.length = 0
+instruments.releasePlayer('p1')
+eq(
+  'releasePlayer reaches every engine (a loop outlives a switch)',
+  calls,
+  ['pad:releaseAll p1', 'alt:releaseAll p1'],
 )
 
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)
