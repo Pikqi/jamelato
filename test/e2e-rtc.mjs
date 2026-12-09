@@ -255,7 +255,10 @@ try {
 
   // --- held heartbeat: prst stvarno drži notu 3 s → glas NE SME da se pusti ---
   await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] })
-  await sleep(3000)
+  await sleep(300)
+  const heldOn = await phone.evalJs('document.querySelector("#held").textContent')
+  check('telefon: indikator držanih nota vidi prst dole', /držane note: 1/.test(heldOn), JSON.stringify(heldOn))
+  await sleep(2700)
   const droneState = await host.evalJs('document.querySelector("#audioState").textContent')
   check(
     'held heartbeat: drone (prst dole 3 s) i dalje svira',
@@ -264,6 +267,8 @@ try {
   )
   await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await sleep(400)
+  const heldOff = await phone.evalJs('document.querySelector("#held").textContent')
+  check('telefon: indikator držanih nota prazan posle touchEnd', /držane note: 0/.test(heldOff), JSON.stringify(heldOff))
   const droneOff = await host.evalJs('document.querySelector("#audioState").textContent')
   check('drone: touchEnd → glas pušten', /aktivni glasovi: 0/.test(droneOff), JSON.stringify(droneOff))
 

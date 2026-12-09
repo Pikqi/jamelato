@@ -10,6 +10,7 @@ import type { AnyMsg, NoteMsg } from '../shared/protocol'
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!
 
 const statusEl = $('#status')
+const heldEl = $('#held')
 const logEl = $('#log')
 const nameEl = $<HTMLInputElement>('#name')
 const padEl = $('#pad')
@@ -45,7 +46,13 @@ bus.connect()
 // Heartbeat ping na ~150 ms: drži WiFi radio budnim (glavna protivmera
 // power-save spike-ovima) i nosi listu držanih nota (held) — host po
 // njoj sam leči glas čiji off se izgubi bilo kojim putanjom.
-setInterval(() => bus.send({ type: 'ping', t: Date.now(), held: pad.activeIds() }), 150)
+// Držane note se prikazuju i na ekranu (debug): ako ovde ostane notov
+// broj > 0 posle podizanja prsta, telefon nije registrovao release event.
+setInterval(() => {
+  const ids = pad.activeIds()
+  bus.send({ type: 'ping', t: Date.now(), held: ids })
+  heldEl.textContent = `držane note: ${ids.length}${ids.length > 0 ? ` (${ids.join(', ')})` : ''}`
+}, 150)
 
 const pad = new Pad({
   send: (note: NoteMsg) => {

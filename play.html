@@ -25,6 +25,7 @@
     #tapBtn { width: auto; }
     #tapBtn.on { background: #2a5; color: #111; border-color: #2a5; }
     #status { margin-left: auto; font-size: 12px; color: #8f8; }
+    #held { font-size: 12px; color: #ff8; white-space: nowrap; }
     #log {
       position: fixed; bottom: 0; left: 0; right: 0; max-height: 18vh; overflow: auto;
       margin: 0; padding: 6px 12px; white-space: pre-wrap;
@@ -39,6 +40,7 @@
     <input id="name" value="Mika" autocomplete="off">
     <button id="tapBtn">tap test: isključen</button>
     <span id="status">povezujem se…</span>
+    <span id="held"></span>
   </header>
   <pre id="log"></pre>
   <script type="module" src="/src/phone/phone.ts"></script>
