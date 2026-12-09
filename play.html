@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="sr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Jam Elato — telefon</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #111; color: #eee; }
+    #pad {
+      position: fixed; inset: 0;
+      touch-action: none; user-select: none; -webkit-user-select: none;
+    }
+    header {
+      position: fixed; top: 0; left: 0; right: 0;
+      display: flex; gap: 8px; padding: 10px 12px; align-items: center;
+      pointer-events: none; z-index: 2;
+    }
+    #name, #tapBtn {
+      pointer-events: auto;
+      background: rgba(20,20,20,.8); color: #eee; border: 1px solid #444;
+      border-radius: 6px; padding: 6px 8px; font-size: 16px; width: 10em;
+    }
+    #tapBtn { width: auto; }
+    #tapBtn.on { background: #2a5; color: #111; border-color: #2a5; }
+    #status { margin-left: auto; font-size: 12px; color: #8f8; }
+    #log {
+      position: fixed; bottom: 0; left: 0; right: 0; max-height: 18vh; overflow: auto;
+      margin: 0; padding: 6px 12px; white-space: pre-wrap;
+      font: 10px/1.4 monospace; color: #9a9; background: rgba(10,10,10,.75);
+      z-index: 2; pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="pad"></div>
+  <header>
+    <input id="name" value="Mika" autocomplete="off">
+    <button id="tapBtn">tap test: isključen</button>
+    <span id="status">povezujem se…</span>
+  </header>
+  <pre id="log"></pre>
+  <script type="module" src="/src/phone/phone.ts"></script>
+</body>
+</html>

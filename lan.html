@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="sr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jam Elato — LAN test (faza 0)</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #111; color: #eee; padding: 12px; }
+    h1 { font-size: 16px; margin: 0 0 10px; }
+    fieldset { border: 1px solid #333; border-radius: 8px; margin-bottom: 10px; }
+    legend { color: #aaa; font-size: 12px; }
+    label { display: inline-block; margin: 4px 10px 4px 0; }
+    input, select {
+      background: #1a1a1a; color: #eee; border: 1px solid #444; border-radius: 6px;
+      padding: 6px 8px; font-size: 14px;
+    }
+    #room { width: 6em; text-transform: uppercase; }
+    button {
+      padding: 8px 14px; font-size: 14px; background: #2a5; color: #111;
+      border: none; border-radius: 8px; cursor: pointer;
+    }
+    #result { font: 14px/1.6 monospace; color: #cec; white-space: pre-wrap; margin: 8px 0; }
+    #out {
+      background: #1a1a1a; border-radius: 8px; padding: 8px; height: 40vh;
+      overflow: auto; white-space: pre-wrap; font: 11px/1.5 monospace; color: #9a9;
+    }
+    .hint { color: #888; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Jam Elato — LAN test (faza 0: go/no-go)</h1>
+  <fieldset>
+    <legend>Podešavanje</legend>
+    <label>uloga:
+      <select id="role">
+        <option value="host">host (čeka telefon, odgovara na ping)</option>
+        <option value="phone" selected>telefon ( šalje pingove)</option>
+      </select>
+    </label><br>
+    <label>kod sobe: <input id="room" placeholder="npr AB12"></label>
+    <button id="gen" title="generiši kod sobe">novi kod</button><br>
+    <label>kanal:
+      <select id="channel">
+        <option value="ctrl">ctrl (ordered, reliable)</option>
+        <option value="events">events (unordered, maxRetransmits: 0)</option>
+      </select>
+    </label>
+    <label>ping/s: <input id="rate" type="number" value="50" min="1" max="200" style="width:5em"></label>
+    <label>trajanje s: <input id="duration" type="number" value="10" min="1" max="120" style="width:5em"></label><br>
+    <button id="start">pokreni</button>
+    <span class="hint">oba uređaja na istoj WiFi mreži, ovu stranicu preko http:// (bez STUN/TURN)</span>
+  </fieldset>
+  <div id="result">(rezultati će se pojaviti ovde)</div>
+  <pre id="out"></pre>
+  <script type="module" src="/src/lan/lan.ts"></script>
+</body>
+</html>
