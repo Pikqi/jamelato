@@ -217,6 +217,23 @@ try {
   const audioRel = await host.evalJs('document.querySelector("#audioState").textContent')
   check('note off: glas pušten (0 aktivnih)', /aktivni glasovi: 0/.test(audioRel), JSON.stringify(audioRel))
 
+  // --- trka kanala (brz tap): off stigne PRE on-a → ton ne sme da se zaglavi ---
+  // note on ide preko events (neuređen), off preko ctrl (reliable) — nezavisni
+  // SCTP tokovi, pa kod brzog tapa off može da prestigne on. Host mora na
+  // kraju par off+on za isti note id imati 0 aktivnih glasova, redosled bilo koji.
+  await phone.evalJs(`(() => {
+    const t0 = Date.now()
+    window.__elato.bus.send({ type: 'note', id: 'race', on: false, t: t0 + 2 })
+    window.__elato.bus.send({ type: 'note', id: 'race', on: true, x: 0.5, y: 0.5, t: t0 })
+  })()`)
+  await sleep(800)
+  const raceState = await host.evalJs('document.querySelector("#audioState").textContent')
+  check(
+    'trka kanala: off pre on-a → bez zaglavljenog tona (0 aktivnih)',
+    /aktivni glasovi: 0/.test(raceState),
+    JSON.stringify(raceState),
+  )
+
   // --- M5 reconnect proba: pad SAMO signalizacije dok P2P živi ---
   // Telefonu se ubija signalizacioni WS; P2P kanali ostaju. Host mora da
   // prepozna isti sid kad se telefon tiho javi ponovo (~2 s) — NE pravi

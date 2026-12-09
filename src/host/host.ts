@@ -53,6 +53,10 @@ function oneWayDelay(playerId: string, t: number): number | null {
   return h === null ? null : Date.now() - h
 }
 
+/** Poslednji note off po `${playerId}/${noteId}` (telefonov sat iz poruke) —
+ *  pokriva trku kanala: off (ctrl) stiže pre on-a (events) kod brzog tapa. */
+const lastOff = new Map<string, number>()
+
 // Metronom (faza 4): klikovi se šeduluju kroz lookahead prozor motora;
 // beat0WallMs/intervalMs služe za grešku tapa na zidnom satu.
 const metronome = new Metronome({
@@ -76,6 +80,9 @@ const bus = new Bus(
       case 'bye': {
         dashboard.remove(msg.playerId)
         engine.releaseAll(msg.playerId)
+        for (const k of lastOff.keys()) {
+          if (k.startsWith(`${msg.playerId}/`)) lastOff.delete(k)
+        }
         break
       }
       case 'ping': {
@@ -103,12 +110,19 @@ const bus = new Bus(
         }
         if (msg.on) {
           if (msg.x === undefined || msg.y === undefined) break
+          // trka kanala: note on ide preko events (neuređen kanal), a off
+          // preko ctrl — off može da STIGNE PRE on-a (brz tap). Bez ovog
+          // pokrivnog: off uradi noteOff na nepostojeći glas (no-op), pa
+          // zakasneli on upali glas koji niko više ne gasi — ton zauvek.
+          // t je telefonov sat (isti za oba), pa je poređenje pouzdano.
+          if (msg.t <= (lastOff.get(`${msg.playerId}/${msg.id}`) ?? -Infinity)) break
           if (engine.hasVoice(msg.playerId, msg.id)) {
             engine.noteMove(msg.playerId, msg.id, msg.x, msg.y) // prst se povlači — glajd
           } else {
             engine.noteOn(msg.playerId, msg.id, msg.x, msg.y) // novi prst — novi glas
           }
         } else {
+          lastOff.set(`${msg.playerId}/${msg.id}`, msg.t)
           engine.noteOff(msg.playerId, msg.id)
         }
         break
