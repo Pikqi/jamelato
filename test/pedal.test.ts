@@ -10,7 +10,7 @@ import {
   pedalKnob,
 } from '../src/shared/pedal.ts'
 import { confirmPedalOwner } from '../src/host/pedal.ts'
-import { Pedal } from '../src/phone/pedal.ts'
+import { Pedal, knobAngle, knobDragValue } from '../src/phone/pedal.ts'
 import type { ParamMsg } from '../src/shared/protocol.ts'
 import { channelFor, CH_CTRL, CH_EVENTS } from '../src/shared/rtc.ts'
 
@@ -71,6 +71,24 @@ eq('Infinity clamps to max', clampPedalValue(pedalKnob('reverb')!, Infinity), 1)
 eq('percent format', formatPedalValue(pedalKnob('drive')!, 0.42), '42%')
 eq('kHz format', formatPedalValue(pedalKnob('tone')!, 4000), '4.0 kHz')
 eq('Hz format under 1 kHz', formatPedalValue(pedalKnob('tone')!, 900), '900 Hz')
+
+// --- amp-knob geometry (phone): indicator sweep + two-axis drag ---
+eq('knob angle sweeps −135° (min) → 0° (mid) → +135° (max)', [
+  knobAngle(pedalKnob('drive')!, 0),
+  knobAngle(pedalKnob('drive')!, 0.5),
+  knobAngle(pedalKnob('drive')!, 1),
+], [-135, 0, 135])
+eq('knob angle clamps values outside the range', [
+  knobAngle(pedalKnob('drive')!, 2),
+  knobAngle(pedalKnob('drive')!, -1),
+], [135, -135])
+eq('the tone knob sweeps its own Hz range', knobAngle(pedalKnob('tone')!, 200), -135)
+eq('drag up increases the value', knobDragValue(pedalKnob('drive')!, 0.2, 0, -125), 0.7)
+eq('drag down decreases the value', knobDragValue(pedalKnob('drive')!, 0.5, 0, 250), -0.5)
+eq('drag right increases the value', knobDragValue(pedalKnob('drive')!, 0.2, 125, 0), 0.7)
+eq('drag left decreases the value', knobDragValue(pedalKnob('drive')!, 0.5, -250, 0), -0.5)
+eq('both axes combine (up and right at once)', knobDragValue(pedalKnob('drive')!, 0, 125, -125), 1)
+eq('the drag maps the tone range (a full 250 px = min → max)', knobDragValue(pedalKnob('tone')!, 200, 250, 0), 12000)
 
 // --- ownership: the pedal is exclusive (confirmPedalOwner, pure) ---
 eq('first declarer owns the pedal', confirmPedalOwner(null, 'p1', 'pedal'), {

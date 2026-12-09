@@ -214,6 +214,22 @@ try {
     JSON.stringify(pedalDom),
   )
 
+  // --- a HORIZONTAL drag turns the knob too (either axis works) ---
+  const delayKnob = await phone1.evalJs(`(() => {
+    const r = document.querySelector('[data-knob="delay"]').getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })()`)
+  await phone1.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [delayKnob] })
+  await sleep(150)
+  await phone1.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: delayKnob.x + 300, y: delayKnob.y }] })
+  await sleep(150)
+  await phone1.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await sleep(400)
+  const delayVal = await phone1.evalJs('document.querySelector(\'[data-knob="delay"] .pedal-val\').textContent')
+  check('phone1: horizontal drag turns the knob (Delay 100%)', delayVal === '100%', JSON.stringify(String(delayVal)))
+  const mirrorDelay = await pollJs(host, 'document.querySelector(\'#pedal .pedal-v[data-knob="delay"]\')?.textContent', '100%', 6000)
+  check('host: the mirror follows the horizontal drag (Delay 100%)', mirrorDelay === '100%', JSON.stringify(String(mirrorDelay)))
+
   // --- the host turns a knob → the owner phone follows (state push) ---
   await host.evalJs(`(function () {
     const input = document.querySelector('#pedal input[data-knob="tone"]')

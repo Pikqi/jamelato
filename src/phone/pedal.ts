@@ -7,7 +7,7 @@
 // one under the user's finger.
 
 import type { ClientMsg, ParamMsg } from '../shared/protocol'
-import { PEDAL_KNOBS, clampPedalValue, formatPedalValue, pedalKnob } from '../shared/pedal.ts'
+import { PEDAL_KNOBS, clampPedalValue, formatPedalValue, pedalKnob, type PedalKnob } from '../shared/pedal.ts'
 import type { InstrumentIO, MountedHandle } from './instruments'
 
 export interface PedalIO {
@@ -20,8 +20,22 @@ export interface PedalIO {
   nextSeq?: () => number
 }
 
-/** Vertical drag distance (px) for the knob's full value range. */
+/** Drag distance (px) for the knob's full value range — on either axis. */
 const DRAG_PX = 250
+
+/** Indicator sweep for a knob value: −135° at min, +135° at max — the
+ *  classic amp-knob arc with the gap at the bottom. */
+export function knobAngle(knob: PedalKnob, v: number): number {
+  const t = (clampPedalValue(knob, v) - knob.min) / (knob.max - knob.min)
+  return -135 + 270 * t
+}
+
+/** Value after a knob drag of dx/dy pixels: BOTH axes turn the knob —
+ *  up and right increase, down and left decrease (whichever the thumb
+ *  finds natural). Clamping happens in Pedal.turn like every other path. */
+export function knobDragValue(knob: PedalKnob, v0: number, dx: number, dy: number): number {
+  return v0 + ((dx - dy) / DRAG_PX) * (knob.max - knob.min)
+}
 
 export class Pedal {
   private readonly io: PedalIO
@@ -99,8 +113,9 @@ export class Pedal {
   }
 }
 
-/** Mounts the pedal onto the phone screen: one knob column per effect,
- * vertical pointer drags to turn, a footswitch for bypass. */
+/** Mounts the pedal onto the phone screen: one amp-style knob per effect
+ * (rotating indicator, the value in the middle of the dial, drag either
+ * axis to turn) and a footswitch for bypass. */
 export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
   const pedal = new Pedal(io)
 
@@ -109,14 +124,20 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
     .pedal { position: absolute; inset: 0; display: flex; flex-wrap: wrap;
       gap: 20px; justify-content: center; align-content: center;
       padding-top: 56px; z-index: 1; }
-    .pedal-knob { width: 84px; text-align: center; touch-action: none;
+    .pedal-knob { width: 96px; text-align: center; touch-action: none;
       user-select: none; -webkit-user-select: none; }
-    .pedal-slot { position: relative; height: 150px; margin: 0 14px;
-      background: #161616; border: 1px solid #333; border-radius: 10px; overflow: hidden; }
-    .pedal-fill { position: absolute; left: 0; right: 0; bottom: 0;
-      background: linear-gradient(#5c8f5c, #2a5); }
+    .pedal-dial { position: relative; width: 80px; height: 80px; margin: 0 auto;
+      border-radius: 50%; border: 3px solid #0a0a0a;
+      background: radial-gradient(circle at 35% 30%, #4d4d4d, #191919 65%);
+      box-shadow: 0 4px 8px rgba(0,0,0,.55), inset 0 2px 3px rgba(255,255,255,.18); }
+    .pedal-ind { position: absolute; left: 50%; top: 6px; width: 5px; height: 16px;
+      margin-left: -2.5px; border-radius: 3px; background: #f5f5f5;
+      transform-origin: 50% 34px; box-shadow: 0 0 2px #000; }
+    .pedal-val { position: absolute; inset: 0; display: flex; align-items: center;
+      justify-content: center; font-size: 11px; color: #bf8; padding-top: 10px;
+      font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000;
+      pointer-events: none; }
     .pedal-name { font-size: 13px; color: #bbb; margin-top: 6px; }
-    .pedal-val { font-size: 13px; color: #8f8; font-variant-numeric: tabular-nums; }
     .pedal-switch { width: 84px; padding: 14px 0; font-size: 13px; color: #ddd;
       background: #262626; border: 1px solid #3a3a3a; border-radius: 10px; }
     .pedal-switch.on { color: #111; background: #e05d5d; border-color: #e05d5d; }
@@ -127,7 +148,7 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
   ui.className = 'pedal'
   root.append(ui)
 
-  const fills = new Map<string, HTMLElement>()
+  const inds = new Map<string, HTMLElement>()
   const vals = new Map<string, HTMLElement>()
 
   for (const knob of PEDAL_KNOBS) {
@@ -144,18 +165,18 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
       const el = document.createElement('div')
       el.className = 'pedal-knob'
       el.dataset.knob = knob.id
-      const slot = document.createElement('div')
-      slot.className = 'pedal-slot'
-      const fill = document.createElement('div')
-      fill.className = 'pedal-fill'
-      slot.append(fill)
+      const dial = document.createElement('div')
+      dial.className = 'pedal-dial'
+      const ind = document.createElement('div')
+      ind.className = 'pedal-ind'
+      const val = document.createElement('div')
+      val.className = 'pedal-val'
+      dial.append(ind, val)
       const name = document.createElement('div')
       name.className = 'pedal-name'
       name.textContent = knob.label
-      const val = document.createElement('div')
-      val.className = 'pedal-val'
-      el.append(slot, name, val)
-      fills.set(knob.id, fill)
+      el.append(dial, name)
+      inds.set(knob.id, ind)
       vals.set(knob.id, val)
       ui.append(el)
     }
@@ -169,8 +190,8 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
       if (knob.toggle) {
         el.classList.toggle('on', v >= 0.5)
       } else {
-        const fill = fills.get(knob.id)
-        if (fill) fill.style.height = `${((v - knob.min) / (knob.max - knob.min)) * 100}%`
+        const ind = inds.get(knob.id)
+        if (ind) ind.style.transform = `rotate(${knobAngle(knob, v)}deg)`
         const val = vals.get(knob.id)
         if (val) val.textContent = formatPedalValue(knob, v)
       }
@@ -179,7 +200,7 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
   pedal.onRender = render
 
   // one pointer per knob, several knobs may turn at once (multi-touch)
-  const drags = new Map<number, { id: string; y0: number; v0: number }>()
+  const drags = new Map<number, { id: string; x0: number; y0: number; v0: number }>()
   const down = (e: PointerEvent) => {
     const knobEl = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-knob]')
     if (!knobEl || knobEl.classList.contains('pedal-switch')) return
@@ -192,14 +213,14 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
       // pointer already gone — irrelevant
     }
     pedal.dragStart(knob.id)
-    drags.set(e.pointerId, { id: knob.id, y0: e.clientY, v0: pedal.value(knob.id) })
+    drags.set(e.pointerId, { id: knob.id, x0: e.clientX, y0: e.clientY, v0: pedal.value(knob.id) })
     io.vibrate?.()
   }
   const move = (e: PointerEvent) => {
     const d = drags.get(e.pointerId)
     if (!d) return
     const knob = pedalKnob(d.id)!
-    pedal.turn(d.id, d.v0 + ((d.y0 - e.clientY) / DRAG_PX) * (knob.max - knob.min), false)
+    pedal.turn(d.id, knobDragValue(knob, d.v0, e.clientX - d.x0, e.clientY - d.y0), false)
   }
   const release = (e: PointerEvent) => {
     const d = drags.get(e.pointerId)
