@@ -82,7 +82,9 @@ function pickRoomCode(alphabet: string): string {
   }
   if (saved !== null && /^[A-Z0-9]{4,6}$/.test(saved)) return saved
   let code = ''
-  for (let i = 0; i < 4; i++) {
+  // 6 chars from a 31-char alphabet ≈ 887M codes — 4 was brute-forceable
+  // over WS joins (a live room is distinguishable by the host-taken error)
+  for (let i = 0; i < 6; i++) {
     code += alphabet[Math.floor(Math.random() * alphabet.length)]
   }
   try {

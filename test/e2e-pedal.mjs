@@ -166,7 +166,7 @@ try {
   // first param — a suspended context must not block node values) ---
   const host = await openPage(`${BASE}/host`, 9222, true)
   const room = await host.evalJs('document.querySelector("#roomCode").textContent')
-  check('host: room code shown', /^[A-Z0-9]{4}$/.test(String(room)), String(room))
+  check('host: room code shown', /^[A-Z0-9]{6}$/.test(String(room)), String(room))
 
   let pedalDom = await host.evalJs('document.querySelector("#pedal").textContent')
   check(

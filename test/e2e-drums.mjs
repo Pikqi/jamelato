@@ -174,7 +174,7 @@ try {
   // --- host tab (autoplay policy: the looper needs a live ctx clock) ---
   const host = await openPage(`${BASE}/host`, 9222, true)
   const room = await host.evalJs('document.querySelector("#roomCode").textContent')
-  check('host: room code shown', /^[A-Z0-9]{4}$/.test(String(room)), String(room))
+  check('host: room code shown', /^[A-Z0-9]{6}$/.test(String(room)), String(room))
 
   // --- phone with the drums instrument preselected from the URL ---
   const phone = await openPage(`${BASE}/play?instrument=drums#${room}`, 9223, false)
