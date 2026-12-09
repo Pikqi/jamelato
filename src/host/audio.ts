@@ -14,6 +14,8 @@ export class AudioHost {
   private busIn: GainNode | null = null
   /** End of the instrument bus — feeds the compressor. */
   private busOut: GainNode | null = null
+  /** Tapped off the master gain (the true final output) for the visualizer. */
+  private analyser: AnalyserNode | null = null
 
   /** Creates the AudioContext only when needed (first note / gesture). */
   ensure(): AudioContext | null {
@@ -33,6 +35,10 @@ export class AudioHost {
     this.busOut = ctx.createGain()
     this.busIn.connect(this.busOut)
     this.busOut.connect(this.compressor).connect(this.master).connect(ctx.destination)
+    // a sink, not part of the chain — post-compressor, post-master-gain
+    this.analyser = ctx.createAnalyser()
+    this.analyser.fftSize = 2048
+    this.master.connect(this.analyser)
     return ctx
   }
 
@@ -69,6 +75,12 @@ export class AudioHost {
 
   get ctxState(): string {
     return this.ctx ? this.ctx.state : 'nema context-a'
+  }
+
+  /** Time-domain samples of the master output for the visualizer —
+   *  null before the first ensure(). */
+  analyserNode(): AnalyserNode | null {
+    return this.analyser
   }
 
   get outputLatencyMs(): number {

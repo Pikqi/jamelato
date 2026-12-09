@@ -28,7 +28,8 @@ hub logic lives in the host tab, NOT on the server.
   `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext,
   instrument bus + FX insert), `instruments.ts` (InstrumentEngine +
   registry + newerParam), `engine.ts` (pad synth),
-  `dashboard.ts`, `stats.ts`
+  `dashboard.ts`, `stats.ts`, `visualizer.ts` (master-output
+  oscilloscope on an AnalyserNode)
 - `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development

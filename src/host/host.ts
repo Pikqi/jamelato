@@ -14,6 +14,7 @@ import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared
 import { AudioHost } from './audio.ts'
 import { createInstruments, newerParam, type InstrumentEngine } from './instruments.ts'
 import { Dashboard } from './dashboard.ts'
+import { Visualizer } from './visualizer.ts'
 import qrcode from 'qrcode-generator'
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!
@@ -24,6 +25,7 @@ const audioBtn = $<HTMLButtonElement>('#audioBtn')
 
 const audio = new AudioHost()
 const instruments = createInstruments(audio)
+new Visualizer(document.querySelector<HTMLCanvasElement>('#visualizer')!, () => audio.analyserNode())
 /** PlayerId → instrument declared in hello (routing key for note messages). */
 const playerInstrument = new Map<string, InstrumentId>()
 
@@ -86,7 +88,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r10: instrument uz ime igrača na dashboardu + hello ponovo na promenu imena'
+const REV = 'r11: vizualizator master izlaza (vertikalni osciloskop)'
 
 const bus = new Bus(
   true,

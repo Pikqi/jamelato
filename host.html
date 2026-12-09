@@ -5,7 +5,11 @@
   <title>Jam Elato — host</title>
   <style>
     :root { color-scheme: dark; }
-    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #111; color: #eee; }
+    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #111; color: #eee; padding-right: 110px; }
+    #visualizer {
+      position: fixed; top: 0; right: 0; bottom: 0; width: 110px;
+      background: #161616; border-left: 1px solid #2a2a2a; z-index: 1;
+    }
     header { display: flex; gap: 12px; padding: 10px 14px; align-items: baseline; }
     h1 { font-size: 16px; margin: 0; }
     #status { margin-left: auto; font-size: 12px; color: #8f8; }
@@ -30,6 +34,7 @@
   </style>
 </head>
 <body>
+  <canvas id="visualizer"></canvas>
   <header>
     <h1>Jam Elato — host tab</h1>
     <span id="status">povezujem se…</span>

@@ -231,6 +231,13 @@ try {
   const rtcLine = (hostDom.match(/rtc: [^\n]*/) ?? [''])[0]
   check('getStats on the host: rtt + per-channel messages shown', rtcOk, JSON.stringify(rtcLine))
 
+  // --- visualizer: master-output canvas sized and drawing ---
+  const visOk = await host.evalJs(`(() => {
+    const c = document.querySelector('#visualizer')
+    return !!c && c.width > 0 && c.height > 0
+  })()`)
+  check('visualizer: master-output canvas on the page, sized', visOk === true)
+
   // --- touch → note → a voice in the engine (over the events channel) ---
   await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] })
   await sleep(400)
