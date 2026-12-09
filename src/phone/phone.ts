@@ -16,6 +16,7 @@ import {
   type InstrumentId,
 } from "../shared/instruments";
 import { DEFAULT_BPM } from "../shared/tempo";
+import { randomPlayerName } from "../shared/names";
 import type { TransportInfo } from "./drums";
 import type { AnyMsg } from "../shared/protocol";
 
@@ -168,12 +169,15 @@ bus.connect();
 // ('change' fires on blur/Enter — not on every keystroke.) The name is
 // kept in localStorage so it survives a page reload.
 const NAME_KEY = "elato-name";
+// A saved name always wins; a fresh visitor gets a random suggestion —
+// NOT persisted, so a reload without an edit rolls a fresh one.
+let savedName: string | null = null;
 try {
-  const saved = localStorage.getItem(NAME_KEY);
-  if (saved !== null) nameEl.value = saved;
+  savedName = localStorage.getItem(NAME_KEY);
 } catch {
   // localStorage unavailable — the name just won't survive a reload
 }
+nameEl.value = savedName ?? randomPlayerName();
 nameEl.addEventListener("change", () => {
   try {
     localStorage.setItem(NAME_KEY, nameEl.value);

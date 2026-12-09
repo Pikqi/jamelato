@@ -180,6 +180,13 @@ try {
   const phone = await openPage(`${BASE}/play?instrument=drums#${room}`, 9223, false)
   check('phone: ?instrument= preselects drums', (await phone.evalJs('window.__elato.instrument')) === 'drums')
 
+  // the default name is random now — pin it to Mika; the suite asserts on it
+  await phone.evalJs(`(function () {
+    const el = document.querySelector('#name')
+    el.value = 'Mika'
+    el.dispatchEvent(new Event('change'))
+  })()`)
+
   // hello → dashboard row with the label; phone-side link state
   let hostDom = ''
   for (let i = 0; i < 60; i++) {

@@ -151,6 +151,13 @@ try {
   // --- telefon ---
   const phone = await openPage(`${BASE}/play#${room}`, 9223)
 
+  // the default name is random now — pin it to Mika; the suite asserts on it
+  await phone.evalJs(`(function () {
+    const el = document.querySelector('#name')
+    el.value = 'Mika'
+    el.dispatchEvent(new Event('change'))
+  })()`)
+
   // hello: a row in the dashboard (rendered DOM, refreshed every 250 ms)
   let hostDom = ''
   for (let i = 0; i < 60; i++) {
