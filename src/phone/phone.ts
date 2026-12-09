@@ -52,12 +52,6 @@ const bus = new Bus(
   },
 );
 
-bus.onOpen = () => {
-  bus.send({ type: "hello", name: nameEl.value, instrument: instrumentId, t: Date.now() });
-  bus.send({ type: "ping", t: Date.now() });
-};
-bus.connect();
-
 const mounted: MountedInstrument = phoneInstruments[instrumentId].mount(
   padEl,
   {
@@ -70,6 +64,16 @@ const mounted: MountedInstrument = phoneInstruments[instrumentId].mount(
     },
   },
 );
+
+// hello + first ping on every link-up; stateful instruments (pedals,
+// mixers) re-declare their state too — a silent reconnect or a host
+// reload resets the transport, the settings must survive it
+bus.onOpen = () => {
+  bus.send({ type: "hello", name: nameEl.value, instrument: instrumentId, t: Date.now() });
+  bus.send({ type: "ping", t: Date.now() });
+  for (const m of mounted.snapshot?.() ?? []) bus.send(m);
+};
+bus.connect();
 
 // Heartbeat ping every ~150 ms: keeps the WiFi radio awake and carries the
 // list of held notes — the host releases a voice whose off got lost. The

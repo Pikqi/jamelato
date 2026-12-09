@@ -12,7 +12,7 @@ import type { HostBus } from './hub'
 import type { AnyMsg, ToHostMsg } from '../shared/protocol'
 import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments'
 import { AudioHost } from './audio.ts'
-import { createInstruments, type InstrumentEngine } from './instruments.ts'
+import { createInstruments, newerParam, type InstrumentEngine } from './instruments.ts'
 import { Dashboard } from './dashboard.ts'
 import qrcode from 'qrcode-generator'
 
@@ -71,6 +71,11 @@ function oneWayDelay(playerId: string, t: number): number | null {
  *  channel race: an off (ctrl) can arrive before its on (events). */
 const lastOff = new Map<string, { seq?: number; t: number }>()
 
+/** Latest applied param per `${playerId}/${paramId}` — latest-wins across
+ *  the two channels: live updates race on events, the commit rides ctrl;
+ *  a delayed move after the commit must not overwrite it (newerParam). */
+const lastParam = new Map<string, { seq?: number; t: number }>()
+
 /** Last confirmation that the finger is still DOWN for `${playerId}/${noteId}` —
  *  the phone confirms it in every ping (held list, 150 ms). A voice
  *  unconfirmed for longer than HELD_TIMEOUT_MS is stuck (the off was lost
@@ -81,7 +86,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r8: instrumenti — hello/welcome nose instrument, host rutira po instrumentu'
+const REV = 'r9: param poruke (latest-wins, commit na ctrl) + FX insert u audio grafi'
 
 const bus = new Bus(
   true,
@@ -101,6 +106,9 @@ const bus = new Bus(
         playerInstrument.delete(msg.playerId)
         for (const k of lastOff.keys()) {
           if (k.startsWith(`${msg.playerId}/`)) lastOff.delete(k)
+        }
+        for (const k of lastParam.keys()) {
+          if (k.startsWith(`${msg.playerId}/`)) lastParam.delete(k)
         }
         for (const k of heldSince.keys()) {
           if (k.startsWith(`${msg.playerId}/`)) heldSince.delete(k)
@@ -169,6 +177,17 @@ const bus = new Bus(
           heldSince.delete(`${msg.playerId}/${msg.id}`)
           engine.noteOff(msg.playerId, msg.id)
         }
+        break
+      }
+      case 'param': {
+        const p = dashboard.get(msg.playerId)
+        p?.delay.push(oneWayDelay(msg.playerId, msg.t))
+        const engine = engineFor(msg.playerId)
+        if (!engine.setParam) break
+        const key = `${msg.playerId}/${msg.id}`
+        if (!newerParam({ seq: msg.seq, t: msg.t }, lastParam.get(key))) break
+        lastParam.set(key, { seq: msg.seq, t: msg.t })
+        engine.setParam(msg.playerId, msg)
         break
       }
       default:

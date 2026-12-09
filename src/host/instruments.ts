@@ -6,6 +6,7 @@
 // an engine only owns the sound.
 
 import { DEFAULT_INSTRUMENT, type InstrumentId } from '../shared/instruments.ts'
+import type { ParamMsg } from '../shared/protocol.ts'
 import { AudioHost } from './audio.ts'
 import { Engine } from './engine.ts'
 
@@ -20,6 +21,23 @@ export interface InstrumentEngine {
    *  (a voice unconfirmed for 2 s is released by the host itself). */
   activeIds(playerId: string): string[]
   activeVoiceCount(): number
+  /** Optional: absolute parameter updates (stateful instruments — pedals,
+   *  mixers). Only messages that pass newerParam() arrive here, in order. */
+  setParam?(playerId: string, msg: ParamMsg): void
+}
+
+/** Latest-wins ordering for param updates across the two channels: seq
+ *  when both sides carry it (monotonic, clock-proof), otherwise t; an
+ *  update is newer than the last recorded one → the host applies it.
+ *  Unlike notes there is no tie trick: an equal seq is a duplicate
+ *  (identical values — dropping it is free). */
+export function newerParam(
+  next: { seq?: number; t: number },
+  last: { seq?: number; t: number } | undefined,
+): boolean {
+  if (last === undefined) return true
+  if (typeof next.seq === 'number' && typeof last.seq === 'number') return next.seq > last.seq
+  return next.t >= last.t
 }
 
 /** Engines by instrument id. Unknown/missing id → the fallback engine:

@@ -18,9 +18,14 @@ export const CH_EVENTS = 'events'
  *  lost on the unreliable channel leaves a voice stuck forever (neither
  *  the watchdog nor bye releases it), while an off on the reliable channel
  *  is only delayed by retransmits. A stuck voice is worse than a few ms
- *  of delayed release. */
+ *  of delayed release.
+ *
+ *  param live updates → events (same latency argument; a lost one is
+ *  corrected by the next move), param commit → ctrl (same reliability
+ *  argument as note off: the final value must arrive). */
 export function channelFor(msg: Record<string, unknown> | null | undefined): string {
   if (msg?.type === 'note' && msg.on !== false) return CH_EVENTS
+  if (msg?.type === 'param' && msg.commit !== true) return CH_EVENTS
   return CH_CTRL
 }
 

@@ -1,13 +1,19 @@
 // Shared audio context: ONE AudioContext per host tab, created lazily on
 // the first note / user gesture (autoplay policy), with a single master
-// chain (compressor → master gain → destination). All instrument engines
-// connect into `output` — never to the destination directly, so the master
-// gain/compressor applies to every instrument equally.
+// chain (instrument bus → [FX insert] → compressor → master gain →
+// destination). Instrument engines connect their voices into `output`
+// (the instrument bus) — never to the destination directly, so the master
+// chain and any effect inserted via insertFx() apply to every instrument
+// equally.
 
 export class AudioHost {
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
   private compressor: DynamicsCompressorNode | null = null
+  /** Instrument bus: engines connect here; feeds busOut (or the FX chain). */
+  private busIn: GainNode | null = null
+  /** End of the instrument bus — feeds the compressor. */
+  private busOut: GainNode | null = null
 
   /** Creates the AudioContext only when needed (first note / gesture). */
   ensure(): AudioContext | null {
@@ -23,7 +29,10 @@ export class AudioHost {
     this.compressor.ratio.value = 8
     this.master = ctx.createGain()
     this.master.gain.value = 0.8
-    this.compressor.connect(this.master).connect(ctx.destination)
+    this.busIn = ctx.createGain()
+    this.busOut = ctx.createGain()
+    this.busIn.connect(this.busOut)
+    this.busOut.connect(this.compressor).connect(this.master).connect(ctx.destination)
     return ctx
   }
 
@@ -32,9 +41,30 @@ export class AudioHost {
     if (ctx?.state === 'suspended') await ctx.resume()
   }
 
-  /** Input node for instrument engines — null before the first ensure(). */
+  /** Input node for instrument engines (pre-FX) — null before the first ensure(). */
   get output(): AudioNode | null {
-    return this.compressor
+    return this.busIn
+  }
+
+  /** Serial FX insert: reroutes the instrument bus through an external
+   *  chain — `input` receives everything the engines play, `output` feeds
+   *  the master chain. The engine owns dry/wet and bypass inside its
+   *  chain (bypass = unity dry path). One insert at a time: a later call
+   *  replaces the previous chain — an engine that needs several effects
+   *  builds them inside its own chain. Lazily callable: no-op before the
+   *  AudioContext exists (call it from the first note/param, not from the
+   *  constructor). */
+  insertFx(input: AudioNode, output: AudioNode): void {
+    if (!this.busIn || !this.busOut || !this.compressor) return
+    try {
+      this.busIn.disconnect()
+      this.busOut.disconnect()
+    } catch {
+      // already rewired — irrelevant
+    }
+    this.busIn.connect(input)
+    output.connect(this.busOut)
+    this.busOut.connect(this.compressor)
   }
 
   get ctxState(): string {

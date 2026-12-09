@@ -4,7 +4,7 @@
 // (activeIds). phone.ts only picks one and feeds it the bus — adding an
 // instrument means: new module + one entry in `phoneInstruments`.
 
-import type { NoteMsg } from '../shared/protocol'
+import type { ClientMsg, NoteMsg } from '../shared/protocol'
 import type { InstrumentId } from '../shared/instruments'
 import { Pad } from './pad'
 
@@ -15,11 +15,19 @@ export interface InstrumentIO {
   now?: () => number
 }
 
-/** What mount returns: the heartbeat source (held note ids). */
+/** What mount returns: the heartbeat source (held note ids), plus an
+ *  optional state snapshot for reconnects. */
 export interface MountedInstrument {
   /** Ids of the currently held notes — goes into the ping heartbeat (the
    *  host uses it to know a voice must stop playing without confirmation). */
   activeIds(): string[]
+  /** Stateful instruments (pedals, mixers): the full current state as
+   *  messages to re-send on every link-up, so a silent reconnect (or a
+   *  host reload) restores the settings instead of leaving the host at
+   *  stale values. Fresh seq on every call — a cached old message would
+   *  be dropped as stale by the host. Commit messages (reliable channel)
+   *  are the right shape here. */
+  snapshot?(): ClientMsg[]
 }
 
 export interface PhoneInstrument {

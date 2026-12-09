@@ -1,7 +1,7 @@
 // Unit tests for the instrument registry (host) and id validation (shared):
 // node --experimental-strip-types test/instruments.test.ts
 import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../src/shared/instruments.ts'
-import { Instruments } from '../src/host/instruments.ts'
+import { Instruments, newerParam } from '../src/host/instruments.ts'
 import type { InstrumentEngine } from '../src/host/instruments.ts'
 
 let pass = 0
@@ -20,6 +20,15 @@ eq('unknown id is rejected', isInstrumentId('drums'), false)
 eq('non-string rejected', isInstrumentId(42), false)
 eq('undefined rejected', isInstrumentId(undefined), false)
 eq('default instrument is the pad', DEFAULT_INSTRUMENT, 'pad')
+
+// --- newerParam: latest-wins ordering across the two channels ---
+eq('first update is always newer', newerParam({ seq: 1, t: 100 }, undefined), true)
+eq('higher seq wins (clock lies, seq does not)', newerParam({ seq: 5, t: 50 }, { seq: 4, t: 900 }), true)
+eq('lower seq is stale (out-of-order move after the commit)', newerParam({ seq: 3, t: 900 }, { seq: 4, t: 50 }), false)
+eq('duplicate seq is stale (a resync with a cached message)', newerParam({ seq: 4, t: 100 }, { seq: 4, t: 50 }), false)
+eq('without seq: newer t wins', newerParam({ t: 200 }, { t: 100 }), true)
+eq('without seq: older t is stale', newerParam({ t: 100 }, { t: 200 }), false)
+eq('without seq: equal t applies (idempotent, no pairing)', newerParam({ t: 100 }, { t: 100 }), true)
 
 // --- Instruments: routing + fallback (fake engines, no Web Audio) ---
 const calls: string[] = []

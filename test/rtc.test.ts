@@ -23,6 +23,11 @@ eq('note move (on: true) → events', channelFor({ type: 'note', on: true, id: '
 eq('note off → ctrl (must be reliable)', channelFor({ type: 'note', id: '1', on: false, t: 2 }), CH_CTRL)
 eq('note off without x/y → ctrl', channelFor({ type: 'note', on: false, t: 3 }), CH_CTRL)
 
+// param: live updates → events (a lost one is corrected by the next move);
+// commit (final value) → ctrl — a lost commit leaves a stale setting forever
+eq('param live update → events', channelFor({ type: 'param', id: 'reverb', values: { wet: 0.4 }, t: 4 }), CH_EVENTS)
+eq('param commit → ctrl (must be reliable)', channelFor({ type: 'param', id: 'reverb', values: { wet: 0.5 }, t: 5, commit: true }), CH_CTRL)
+
 // everything else goes to ctrl as before
 eq('hello → ctrl', channelFor({ type: 'hello', name: 'Mika', t: 0 }), CH_CTRL)
 eq('ping → ctrl', channelFor({ type: 'ping', t: 0 }), CH_CTRL)

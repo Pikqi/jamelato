@@ -38,7 +38,27 @@ export interface PingMsg {
   held?: string[]
 }
 
-export type ClientMsg = HelloMsg | NoteMsg | PingMsg
+/** Absolute parameter update for stateful instruments (pedals, mixers) —
+ *  latest-wins, no on/off pairing: a lost or stale update is simply
+ *  corrected by the next one. `id` is the parameter path (e.g. 'reverb'),
+ *  `values` are named numeric fields (wet, decay, ...). */
+export interface ParamMsg {
+  type: 'param'
+  id: string
+  values: Record<string, number>
+  t: number
+  /** Same monotonic counter as notes — latest-wins ordering across the
+   *  unordered events channel (a live move must not overwrite a newer
+   *  commit that already arrived on ctrl). */
+  seq?: number
+  /** End-of-gesture repeat over the reliable channel: live updates go on
+   *  events (unordered — a lost one is corrected by the next move), but
+   *  the FINAL value must not get lost, or the effect stays at a stale
+   *  setting until the next touch. */
+  commit?: boolean
+}
+
+export type ClientMsg = HelloMsg | NoteMsg | PingMsg | ParamMsg
 
 /** What the host receives: everything from a phone, with playerId attached. */
 export type ToHostMsg = (ClientMsg & { playerId: string }) | ByeMsg
