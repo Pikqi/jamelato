@@ -179,6 +179,7 @@ try {
   // --- phone with the drums instrument preselected from the URL ---
   const phone = await openPage(`${BASE}/play?instrument=drums#${room}`, 9223, false)
   check('phone: ?instrument= preselects drums', (await phone.evalJs('window.__elato.instrument')) === 'drums')
+  check('phone: an explicit ?instrument= skips the first-visit picker', (await phone.evalJs('document.querySelector(".picker") === null')) === true)
 
   // the default name is random now — pin it to Mika; the suite asserts on it
   await phone.evalJs(`(function () {

@@ -152,6 +152,36 @@ try {
   // --- telefon ---
   const phone = await openPage(`${BASE}/play#${room}`, 9223)
 
+  // --- first visit (no ?instrument=, fresh profile): the instrument
+  // picker — one card per instrument of this build ---
+  const pickerInfo = await phone.evalJs(`(() => {
+    const cards = [...document.querySelectorAll('.picker-card')]
+    return {
+      shown: document.querySelector('.picker') !== null,
+      count: cards.length,
+      labels: cards.map((c) => c.querySelector('.picker-name').textContent),
+      hints: cards.every((c) => c.querySelector('.picker-hint').textContent !== ''),
+    }
+  })()`)
+  check(
+    'phone: first visit shows the instrument picker (4 cards with hints)',
+    pickerInfo.shown === true && pickerInfo.count === 4 && pickerInfo.hints === true,
+    JSON.stringify(pickerInfo),
+  )
+  check(
+    'phone: every instrument has a card',
+    pickerInfo.labels.join(',') === 'XY pad,Drums,Pedal,Bass',
+    JSON.stringify(pickerInfo.labels),
+  )
+  await phone.evalJs(`document.querySelector('.picker-card[data-instrument="pad"]').click()`)
+  await sleep(500)
+  const picked = await phone.evalJs('window.__elato.instrument')
+  check('phone: tapping a card mounts the instrument', picked === 'pad', JSON.stringify(String(picked)))
+  check(
+    'phone: the picker is gone after the pick',
+    (await phone.evalJs('document.querySelector(".picker") === null')) === true,
+  )
+
   // the default name is random now — pin it to Mika; the suite asserts on it
   await phone.evalJs(`(function () {
     const el = document.querySelector('#name')
@@ -329,16 +359,17 @@ try {
   // --- instrument dropdown: present, and switching remounts cleanly ---
   const selOk = await phone.evalJs(`(() => {
     const sel = document.querySelector('#instrument')
-    return !!sel && sel.options.length === 3 && sel.value === 'pad'
+    return !!sel && sel.options.length === 4 && sel.value === 'pad'
       && sel.options[0].textContent === 'XY pad'
       && sel.options[1].textContent === 'Drums'
       && sel.options[2].textContent === 'Pedal'
+      && sel.options[3].textContent === 'Bass'
   })()`)
-  check('phone: instrument dropdown with XY pad selected, Drums and Pedal listed', selOk === true)
+  check('phone: instrument dropdown with XY pad selected, Drums, Pedal and Bass listed', selOk === true)
 
-  // a finger is down while the change event fires (only one instrument
-  // exists, so the handler still remounts) — the switch must release the
-  // held note itself and the remounted pad must keep playing
+  // a finger is down while the change event fires (the dropdown stays on
+  // the pad, so the handler still remounts) — the switch must release
+  // the held note itself and the remounted pad must keep playing
   await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] })
   await sleep(400)
   await phone.evalJs(`document.querySelector('#instrument').dispatchEvent(new Event('change'))`)
