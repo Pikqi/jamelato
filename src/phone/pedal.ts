@@ -7,7 +7,7 @@
 // one under the user's finger.
 
 import type { ClientMsg, ParamMsg } from '../shared/protocol'
-import { PEDAL_KNOBS, clampPedalValue, formatPedalValue, pedalKnob, type PedalKnob } from '../shared/pedal.ts'
+import { PEDAL_KNOBS, clampPedalValue, formatPedalValue, knobAngle, knobDragValue, pedalKnob } from '../shared/pedal.ts'
 import type { InstrumentIO, MountedHandle } from './instruments'
 
 export interface PedalIO {
@@ -18,23 +18,6 @@ export interface PedalIO {
   /** Page-level monotonic counter, shared across instrument switches
    *  (the host orders a late live update against the commit by seq). */
   nextSeq?: () => number
-}
-
-/** Drag distance (px) for the knob's full value range — on either axis. */
-const DRAG_PX = 250
-
-/** Indicator sweep for a knob value: −135° at min, +135° at max — the
- *  classic amp-knob arc with the gap at the bottom. */
-export function knobAngle(knob: PedalKnob, v: number): number {
-  const t = (clampPedalValue(knob, v) - knob.min) / (knob.max - knob.min)
-  return -135 + 270 * t
-}
-
-/** Value after a knob drag of dx/dy pixels: BOTH axes turn the knob —
- *  up and right increase, down and left decrease (whichever the thumb
- *  finds natural). Clamping happens in Pedal.turn like every other path. */
-export function knobDragValue(knob: PedalKnob, v0: number, dx: number, dy: number): number {
-  return v0 + ((dx - dy) / DRAG_PX) * (knob.max - knob.min)
 }
 
 export class Pedal {

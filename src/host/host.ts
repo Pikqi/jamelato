@@ -371,7 +371,7 @@ const qr = qrcode(0, 'M')
 qr.addData(hub.joinUrl)
 qr.make()
 $('#qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 1, scalable: true })
-$('#qr svg')?.setAttribute('style', 'width:120px;height:120px;background:#fff;padding:4px;border-radius:6px')
+$('#qr svg')?.setAttribute('style', 'width:176px;height:176px;background:#fff;padding:8px;border-radius:10px')
 
 // Dashboard refresh: 4x per second is enough for the human eye here.
 setInterval(() => {
