@@ -75,13 +75,16 @@ nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
 
 # e2e (standalone — they start signaling + vite themselves):
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 15 checks
-nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 40 checks (2 chromiums)
+nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 42 checks (3 chromiums: host + phone + no-hash page)
 nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 34 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
 nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 16 checks (3 chromiums: host + two phones, CDP ports 9222-9224)
+nix-shell shell.nix --run 'node test/e2e-prod.mjs'   # 8 checks (4 chromiums: host + two phones + no-hash page; the
+                                                     #  PROD path — signaling serves dist/, no vite; `pnpm build` first)
 ```
 
-- E2E requires ports **3001/5173/9222/9223 (plus 9224 for e2e-pedal) to
-  be free** — the tests check
+- E2E requires ports **3001/5173/9222-9224 to be free** (e2e-prod needs no
+  vite, but 9225 in addition; e2e-prod also needs a fresh `pnpm build`).
+  The tests check
   that themselves and fail loudly. Kill leftover servers by pid from
   `ss -tlnp`, NEVER `pkill -f` (it kills your own session too).
 - Two headless chromiums tend to OOM on a constrained VM — if an e2e run
