@@ -1,10 +1,11 @@
-// Master-output visualizer: a vertical oscilloscope on the right edge of
-// the host page — the whole rail is one canvas, time flows top→down (the
-// newest sample at the bottom) and the waveform is the horizontal
-// displacement of the line. Fed by the AnalyserNode tapped off the
-// master gain (AudioHost.analyserNode) — post-compressor, post-gain, i.e.
-// exactly what the speakers get. No library: the AnalyserNode is native
-// Web Audio and the drawing is one stroke per frame.
+// Master-output visualizer: a vertical oscilloscope overlaid on the
+// whole host page — the canvas covers the screen (pointer-events: none),
+// time flows top→down (the newest sample at the bottom) and the waveform
+// is the horizontal displacement of the line running down the middle.
+// Fed by the AnalyserNode tapped off the master gain
+// (AudioHost.analyserNode) — post-compressor, post-gain, i.e. exactly
+// what the speakers get. No library: the AnalyserNode is native Web
+// Audio and the drawing is one stroke per frame.
 
 export class Visualizer {
   private readonly ctx2d: CanvasRenderingContext2D | null
@@ -49,7 +50,7 @@ export class Visualizer {
     const n = this.buf.length
     const half = w / 2 - 2
     c.strokeStyle = '#8f8'
-    c.lineWidth = 1.5
+    c.lineWidth = 2
     c.beginPath()
     for (let i = 0; i < n; i++) {
       const y = (i / (n - 1)) * h

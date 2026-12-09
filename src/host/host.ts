@@ -88,7 +88,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r11: vizualizator master izlaza (vertikalni osciloskop)'
+const REV = 'r12: vizualizator preko celog ekrana (linija niz sredinu)'
 
 const bus = new Bus(
   true,

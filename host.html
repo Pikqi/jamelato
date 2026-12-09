@@ -5,10 +5,11 @@
   <title>Jam Elato — host</title>
   <style>
     :root { color-scheme: dark; }
-    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #111; color: #eee; padding-right: 110px; }
+    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #111; color: #eee; }
+    /* visualizer: preko celog ekrana, linija niz sredinu — ne smeta klikovima */
     #visualizer {
-      position: fixed; top: 0; right: 0; bottom: 0; width: 110px;
-      background: #161616; border-left: 1px solid #2a2a2a; z-index: 1;
+      position: fixed; inset: 0; width: 100vw; height: 100vh;
+      pointer-events: none; z-index: 3;
     }
     header { display: flex; gap: 12px; padding: 10px 14px; align-items: baseline; }
     h1 { font-size: 16px; margin: 0; }
