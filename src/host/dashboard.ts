@@ -24,6 +24,9 @@ export class Dashboard {
   private readonly players = new Map<string, PlayerInfo>()
   /** Playhead elements of the last render — the rAF loop moves only these. */
   private readonly playheads = new Map<string, HTMLElement>()
+  /** Mute/Solo buttons per player — cached so the 250 ms rebuilds never
+   *  swap the element under a pending click (only their state is updated). */
+  private readonly controls = new Map<string, { mute: HTMLButtonElement; solo: HTMLButtonElement }>()
   private raf = 0
 
   constructor(
@@ -34,6 +37,13 @@ export class Dashboard {
     private readonly getRtcLine: ((id: string) => string | null) | null = null,
     /** The player's recorded loop (drums) for the live card grid, or null. */
     private readonly getLoop: (id: string) => LoopView | null = () => null,
+    /** Per-card mute/solo controls, or null to render none. The buttons are
+     *  host-side state only — the phones are never told. */
+    private readonly mix: {
+      state: (id: string) => { muted: boolean; soloed: boolean }
+      toggleMute: (id: string) => void
+      toggleSolo: (id: string) => void
+    } | null = null,
   ) {}
 
   upsert(id: string, name: string, instrument: InstrumentId): PlayerInfo {
@@ -49,6 +59,7 @@ export class Dashboard {
 
   remove(id: string): void {
     this.players.delete(id)
+    this.controls.delete(id)
   }
 
   get(id: string): PlayerInfo | undefined {
@@ -76,6 +87,11 @@ export class Dashboard {
     for (const p of this.players.values()) {
       const card = document.createElement('div')
       card.className = 'pcard'
+      if (this.mix) {
+        const m = this.mix.state(p.id)
+        card.classList.toggle('muted', m.muted)
+        card.classList.toggle('soloed', m.soloed)
+      }
       const s = p.delay.summary
       const head = document.createElement('div')
       head.className = 'phead'
@@ -124,9 +140,41 @@ export class Dashboard {
       }
       const loop = this.getLoop(p.id)
       if (loop) card.append(this.loopGrid(p.id, loop))
+      if (this.mix) card.append(this.mixControls(p.id))
       this.playersEl.append(card)
     }
     if (this.playheads.size > 0) this.raf = requestAnimationFrame(this.playheadFrame)
+  }
+
+  /** The player's Mute/Solo button pair — one pair per player, reused
+   *  across renders (the card is rebuilt, the buttons are not), with the
+   *  current state re-applied: the label doubles as the muted badge. */
+  private mixControls(id: string): HTMLElement {
+    const mix = this.mix!
+    let c = this.controls.get(id)
+    if (!c) {
+      const mk = (label: string, cls: string, onClick: () => void) => {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = cls
+        b.textContent = label
+        b.addEventListener('click', onClick)
+        return b
+      }
+      c = {
+        mute: mk('Mute', 'pbtn mute', () => mix.toggleMute(id)),
+        solo: mk('Solo', 'pbtn solo', () => mix.toggleSolo(id)),
+      }
+      this.controls.set(id, c)
+    }
+    const m = mix.state(id)
+    c.mute.textContent = m.muted ? 'Muted' : 'Mute'
+    c.mute.classList.toggle('on', m.muted)
+    c.solo.classList.toggle('on', m.soloed)
+    const wrap = document.createElement('div')
+    wrap.className = 'pctl'
+    wrap.append(c.mute, c.solo)
+    return wrap
   }
 
   /** Loop lanes × 16th steps with hit cells; a playhead line rides on top

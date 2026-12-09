@@ -13,6 +13,7 @@ import type { AnyMsg, ToHostMsg } from '../shared/protocol'
 import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments'
 import { AudioHost } from './audio.ts'
 import { createInstruments, newerParam, type InstrumentEngine } from './instruments.ts'
+import { channelGain } from './mix.ts'
 import { clampBpm, Transport } from './transport.ts'
 import { Dashboard } from './dashboard.ts'
 import { Visualizer } from './visualizer.ts'
@@ -31,6 +32,22 @@ new Visualizer(document.querySelector<HTMLCanvasElement>('#visualizer')!, () => 
 /** PlayerId → instrument declared in hello (routing key for note messages). */
 const playerInstrument = new Map<string, InstrumentId>()
 
+// Host-side mute/solo (no protocol change — the phones are not told): a
+// muted player keeps playing into a 0-gain channel, so the voice lifecycle
+// and the held watchdog are untouched. Solo is exclusive: at most one
+// soloed player, and mute wins over solo.
+const muted = new Set<string>()
+const soloed = new Set<string>()
+
+/** Pushes the mix decision into every known player's channel gain. The
+ *  AudioHost remembers a gain even for a channel that does not exist yet,
+ *  so a channel is never born audible against the current state. */
+function applyMix(): void {
+  for (const id of dashboard.playerIds) {
+    audio.setChannelGain(id, channelGain(id, muted, soloed))
+  }
+}
+
 // the hub is attached after `new Bus` (the dashboard must exist before the
 // bus callbacks, but its getStats line needs the hub — the cycle is broken
 // with this slot)
@@ -43,7 +60,26 @@ const dashboard = new Dashboard($('#players'), $('#audioState'), () => ({
   const s = hubSlot?.stats(id)
   if (!s) return null
   return `rtc: ice ${s.ice}  ·  rtt ${s.rttMs === null ? '—' : s.rttMs.toFixed(1) + ' ms'}  ·  msgs ${s.sent}↑/${s.received}↓`
-}, (id) => instruments.get('drums').loopView?.(id) ?? null)
+}, (id) => instruments.get('drums').loopView?.(id) ?? null, {
+  state: (id) => ({ muted: muted.has(id), soloed: soloed.has(id) }),
+  toggleMute: (id) => {
+    if (muted.has(id)) muted.delete(id)
+    else muted.add(id)
+    applyMix()
+    dashboard.render()
+  },
+  // exclusive: soloing one player unsolos the other; clicking Solo on the
+  // soloed player clears the solo
+  toggleSolo: (id) => {
+    if (soloed.has(id)) soloed.clear()
+    else {
+      soloed.clear()
+      soloed.add(id)
+    }
+    applyMix()
+    dashboard.render()
+  },
+})
 
 function log(msg: unknown): void {
   const line = `${new Date().toLocaleTimeString()} ${JSON.stringify(msg)}\n`
@@ -90,7 +126,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r19: player cards with the live drum-loop grid and playhead'
+const REV = 'r20: per-player mute and solo on the dashboard cards'
 
 const bus = new Bus(
   true,
@@ -101,6 +137,9 @@ const bus = new Bus(
         const instrument = isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT
         playerInstrument.set(msg.playerId, instrument)
         const p = dashboard.upsert(msg.playerId, msg.name, instrument)
+        // a player joining while someone is soloed starts silent — the
+        // gain is remembered for the channel their first note creates
+        applyMix()
         // the phone reconstructs the tempo grid locally from this sample
         // (+ its own Cristian offset) and never asks again — recording
         // and loop UI run entirely on the phone. outMs aligns its
@@ -122,6 +161,9 @@ const bus = new Bus(
         dashboard.remove(msg.playerId)
         engineFor(msg.playerId).releaseAll(msg.playerId)
         playerInstrument.delete(msg.playerId)
+        muted.delete(msg.playerId)
+        soloed.delete(msg.playerId)
+        audio.dropChannel(msg.playerId)
         for (const k of lastOff.keys()) {
           if (k.startsWith(`${msg.playerId}/`)) lastOff.delete(k)
         }

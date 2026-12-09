@@ -70,7 +70,7 @@ nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
 
 # e2e (standalone — they start signaling + vite themselves):
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 15 checks
-nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 36 checks (2 chromiums)
+nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 38 checks (2 chromiums)
 nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 34 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
 ```
 

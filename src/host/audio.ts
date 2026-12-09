@@ -1,10 +1,10 @@
 // Shared audio context: ONE AudioContext per host tab, created lazily on
 // the first note / user gesture (autoplay policy), with a single master
 // chain (instrument bus → [FX insert] → compressor → master gain →
-// destination). Instrument engines connect their voices into `output`
-// (the instrument bus) — never to the destination directly, so the master
-// chain and any effect inserted via insertFx() apply to every instrument
-// equally.
+// destination). Instrument engines connect their voices into their
+// player's channel(playerId) gain node — which feeds the instrument bus —
+// never to the destination directly, so the master chain and any effect
+// inserted via insertFx() apply to every instrument equally.
 
 export class AudioHost {
   private ctx: AudioContext | null = null
@@ -16,6 +16,11 @@ export class AudioHost {
   private busOut: GainNode | null = null
   /** Tapped off the master gain (the true final output) for the visualizer. */
   private analyser: AnalyserNode | null = null
+  /** Per-player gain nodes feeding busIn — the mute/solo point. */
+  private readonly channels = new Map<string, GainNode>()
+  /** Desired gain per player — remembered so a channel created later (a
+   *  player muted before their first sound) is never born audible. */
+  private readonly channelGains = new Map<string, number>()
 
   /** Creates the AudioContext only when needed (first note / gesture). */
   ensure(): AudioContext | null {
@@ -50,6 +55,44 @@ export class AudioHost {
   /** Input node for instrument engines (pre-FX) — null before the first ensure(). */
   get output(): AudioNode | null {
     return this.busIn
+  }
+
+  /** The player's own gain node into the instrument bus (the mute/solo
+   *  point) — lazily created, null before the first ensure(). Engines route
+   *  every per-player sound here instead of `output`; the master chain and
+   *  any FX insert still apply to everything. */
+  channel(playerId: string): GainNode | null {
+    if (!this.ctx || !this.busIn) return null
+    let ch = this.channels.get(playerId)
+    if (!ch) {
+      ch = this.ctx.createGain()
+      ch.gain.value = this.channelGains.get(playerId) ?? 1
+      ch.connect(this.busIn)
+      this.channels.set(playerId, ch)
+    }
+    return ch
+  }
+
+  /** Sets the player's channel gain (0 = muted) — stored even when the
+   *  channel does not exist yet and applied when it is created. */
+  setChannelGain(playerId: string, value: number): void {
+    this.channelGains.set(playerId, value)
+    const ch = this.channels.get(playerId)
+    if (ch) ch.gain.value = value
+  }
+
+  /** Drops the player's channel (bye) — a rejoining player starts fresh. */
+  dropChannel(playerId: string): void {
+    const ch = this.channels.get(playerId)
+    if (ch) {
+      try {
+        ch.disconnect()
+      } catch {
+        // already torn down — irrelevant
+      }
+      this.channels.delete(playerId)
+    }
+    this.channelGains.delete(playerId)
   }
 
   /** Serial FX insert: reroutes the instrument bus through an external

@@ -349,6 +349,26 @@ try {
   const afterSwitchOff = await host.evalJs('document.querySelector("#audioState").textContent')
   check('instrument switch: the remounted pad releases on touchEnd (0 active)', /active voices: 0/.test(afterSwitchOff), JSON.stringify(afterSwitchOff))
 
+  // --- mute/solo buttons on the player card (host-side state only) ---
+  const mixBtns = await host.evalJs(`(() => {
+    const card = document.querySelector('.pcard')
+    return !!card && !!card.querySelector('button.mute') && !!card.querySelector('button.solo')
+  })()`)
+  check('mute/solo: Mute and Solo buttons on the player card', mixBtns === true)
+  await host.evalJs(`document.querySelector('.pcard button.mute').click()`)
+  let mixedDom = ''
+  for (let i = 0; i < 20; i++) {
+    await sleep(300)
+    mixedDom = await host.evalJs('document.querySelector("#players").textContent')
+    if (/Muted/.test(mixedDom)) break
+  }
+  check(
+    'mute: clicking the button marks the card muted (Muted badge)',
+    /Muted/.test(mixedDom),
+    JSON.stringify(mixedDom.slice(0, 80)),
+  )
+  await host.evalJs(`document.querySelector('.pcard button.mute').click()`) // back to unmuted
+
   // --- reconnect probe: ONLY signaling drops while P2P is alive ---
   // The phone's signaling WS is killed; the P2P channels stay. The host
   // must recognize the same sid when the phone quietly re-joins (~2 s) —

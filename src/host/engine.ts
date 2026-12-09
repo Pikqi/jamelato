@@ -1,7 +1,7 @@
 // Audio engine for the `pad` instrument. A polyphonic subtractive synth:
 // saw → lowpass → ADSR, one voice per note id per player. x → pitch over
-// two octaves, y → filter cutoff. Connects into the shared AudioHost
-// output (src/host/audio.ts).
+// two octaves, y → filter cutoff. Connects into the player's channel on
+// the shared AudioHost (src/host/audio.ts) — the mute/solo point.
 
 import { AudioHost } from './audio.ts'
 
@@ -66,7 +66,7 @@ export class Engine {
 
   noteOn(playerId: string, id: string, x: number, y: number): void {
     const ctx = this.audio.ensure()
-    const out = this.audio.output
+    const out = this.audio.channel(playerId) ?? this.audio.output
     if (!ctx || !out) return
     const key = `${playerId}:${id}`
     this.killVoice(key) // duplicate on: quick-release the old voice, start a new one

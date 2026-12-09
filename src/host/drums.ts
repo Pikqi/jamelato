@@ -112,9 +112,9 @@ export class Drums implements InstrumentEngine {
     const key = `${playerId}:${id}`
     this.held.add(key)
     const ctx = this.audio.ensure()
-    const out = this.audio.output
+    const out = this.audio.channel(playerId)
     if (!ctx || !out) return
-    this.playAt(ctx.currentTime, xToDrum(x))
+    this.playAt(playerId, ctx.currentTime, xToDrum(x))
     this.loopOf(playerId).played++
   }
 
@@ -228,14 +228,14 @@ export class Drums implements InstrumentEngine {
     const horizon = now + LOOKAHEAD_SEC
     const late = now - LATE_GRACE_SEC
     const wall = this.transport.now()
-    for (const lp of this.loops.values()) {
+    for (const [playerId, lp] of this.loops) {
       if (!lp.on || lp.hits.size === 0) continue
       while (this.ctxTimeOf(lp.nextStep, ctx, wall) < horizon) {
         const t = this.ctxTimeOf(lp.nextStep, ctx, wall)
         if (t >= late) {
           const step = ((lp.nextStep - lp.startStep) % lp.loopSteps + lp.loopSteps) % lp.loopSteps
           for (const drum of lp.hits.get(step) ?? []) {
-            this.playAt(t, drum)
+            this.playAt(playerId, t, drum)
             lp.played++
           }
         }
@@ -256,13 +256,14 @@ export class Drums implements InstrumentEngine {
     return this.noise
   }
 
-  /** Exponential one-shot envelope on a fresh gain node → output. */
-  private env(at: number, peak: number, dur: number): { ctx: AudioContext; g: GainNode } {
+  /** Exponential one-shot envelope on a fresh gain node → the player's
+   *  channel (mute/solo point). */
+  private env(at: number, peak: number, dur: number, dest: AudioNode): { ctx: AudioContext; g: GainNode } {
     const ctx = this.audio.ensure()!
     const g = ctx.createGain()
     g.gain.setValueAtTime(peak, at)
     g.gain.exponentialRampToValueAtTime(0.001, at + dur)
-    g.connect(this.audio.output!)
+    g.connect(dest)
     return { ctx, g }
   }
 
@@ -273,14 +274,14 @@ export class Drums implements InstrumentEngine {
     return src
   }
 
-  private playAt(at: number, drum: number): void {
+  private playAt(playerId: string, at: number, drum: number): void {
     const ctx = this.audio.ensure()
-    const out = this.audio.output
+    const out = this.audio.channel(playerId)
     if (!ctx || !out) return
     switch (drum) {
       case 0: {
         // kick: sine with a pitch drop + click transient
-        const { g } = this.env(at, 0.9, 0.3)
+        const { g } = this.env(at, 0.9, 0.3, out)
         const osc = ctx.createOscillator()
         osc.type = 'sine'
         osc.frequency.setValueAtTime(150, at)
@@ -292,7 +293,7 @@ export class Drums implements InstrumentEngine {
       }
       case 1: {
         // snare: filtered noise + a short body tone
-        const { g } = this.env(at, 0.55, 0.18)
+        const { g } = this.env(at, 0.55, 0.18, out)
         const bp = ctx.createBiquadFilter()
         bp.type = 'bandpass'
         bp.frequency.value = 1800
@@ -313,7 +314,7 @@ export class Drums implements InstrumentEngine {
       case 3: {
         // hi-hat closed / open: high-passed noise, decay length differs
         const dur = drum === 2 ? 0.06 : 0.35
-        const { g } = this.env(at, drum === 2 ? 0.35 : 0.28, dur)
+        const { g } = this.env(at, drum === 2 ? 0.35 : 0.28, dur, out)
         const hp = ctx.createBiquadFilter()
         hp.type = 'highpass'
         hp.frequency.value = 7000
@@ -322,7 +323,7 @@ export class Drums implements InstrumentEngine {
       }
       case 4: {
         // clap: band-passed noise with a retriggered envelope
-        const { g } = this.env(at, 0.5, 0.12)
+        const { g } = this.env(at, 0.5, 0.12, out)
         g.gain.setValueAtTime(0.15, at)
         for (const off of [0, 0.012, 0.024]) g.gain.setValueAtTime(0.5, at + off)
         g.gain.exponentialRampToValueAtTime(0.001, at + 0.12)
@@ -337,7 +338,7 @@ export class Drums implements InstrumentEngine {
       case 6: {
         // toms: pitched sine drops
         const hi = drum === 5
-        const { g } = this.env(at, hi ? 0.7 : 0.8, hi ? 0.3 : 0.35)
+        const { g } = this.env(at, hi ? 0.7 : 0.8, hi ? 0.3 : 0.35, out)
         const osc = ctx.createOscillator()
         osc.type = 'sine'
         osc.frequency.setValueAtTime(hi ? 200 : 130, at)
@@ -349,7 +350,7 @@ export class Drums implements InstrumentEngine {
       }
       default: {
         // cowbell: two detuned squares through a band-pass
-        const { g } = this.env(at, 0.4, 0.25)
+        const { g } = this.env(at, 0.4, 0.25, out)
         const bp = ctx.createBiquadFilter()
         bp.type = 'bandpass'
         bp.frequency.value = 800
