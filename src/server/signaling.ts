@@ -1,24 +1,22 @@
-// Jam Elato — WebRTC grana, faza 1: signalizacioni server.
-// Bez stanja: jedina struktura je mapa soba → skupovi soketa. Sve ostalo
-// (ko je host, imena, slotovi, playerId) je stvar klijenata — hub živi u
-// host tabu (src/host/hub.ts). Kad se P2P veza uspostavi, server više ne
-// vidi ništa osim reconnect-a.
+// Jam Elato — stateless signaling server.
+// The only server state is a map of rooms to sockets; everything else
+// (who is host, names, slots, playerId) belongs to the clients — the hub
+// lives in the host tab (src/host/hub.ts). Once a P2P connection is up,
+// the server only ever sees reconnects.
 //
-// WS protokol (v. PLAN-WEBRTC.md, proširen adresiranjem jer je topologija
-// zvezda sa više telefona):
-//   klijent → server:  join {room, role, sid?} · offer/answer/ice {to, ...}
-//                      · leave
-//   server → klijent:  joined {room, id} · peer {id, sid} (samo host)
-//                      · offer/answer/ice {from, ...} · leave {id}
-//                      · error {reason} (npr. soba već ima hosta)
+// WS protocol:
+//   client → server:  join {room, role, sid?} · offer/answer/ice {to, ...}
+//                     · leave
+//   server → client:  joined {room, id} · peer {id, sid} (host only)
+//                     · offer/answer/ice {from, ...} · leave {id}
+//                     · error {reason} (e.g. room already has a host)
 //
-// `sid` je trajni id telefona (po učitavanju stranice) — host ga koristi
-// da prepozna telefon koji se samo prekinuo i tiho ponovo prijavio kroz
-// signalizaciju (P2P veza je celo vreme živa) i ne pravi mu dupli peer.
+// `sid` is the phone's stable id (per page load). The host uses it to
+// recognize a phone that dropped and re-joined through signaling while its
+// P2P connection was still alive, and to not create a duplicate peer.
 //
-// Pokretanje: `node --experimental-strip-types signaling.ts` — servira i
-// statiku iz dist/ (prod topologija: statika + signalizacija iza istog
-// porekla; u produkciji ispred ovoga stoji TLS reverse proxy, wss obavezan).
+// Serves static files from dist/ behind the same origin; in production a
+// TLS reverse proxy sits in front (wss required).
 
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -29,7 +27,7 @@ import { fileURLToPath } from 'node:url'
 import type { Socket } from 'node:net'
 
 const PORT = 3001
-const DIST = normalize(fileURLToPath(new URL('./dist', import.meta.url)))
+const DIST = normalize(fileURLToPath(new URL('../../dist', import.meta.url)))
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
 const MIME: Record<string, string> = {
@@ -42,7 +40,7 @@ const MIME: Record<string, string> = {
   '.ico': 'image/x-icon',
 }
 
-// ---------- WebSocket protokol (RFC 6455, isti podskup kao u server.ts) ----------
+// ---------- WebSocket framing (RFC 6455 subset) ----------
 
 interface RawFrame {
   opcode: number
@@ -98,11 +96,11 @@ function wsSend(socket: Socket, opcode: number, payload: Buffer): void {
 
 const sendText = (socket: Socket, text: string) => wsSend(socket, 0x1, Buffer.from(text))
 
-// ---------- Sobe: jedino stanje na serveru ----------
+// ---------- Rooms: the only server-side state ----------
 
 interface Room {
   host: Socket | null
-  /** telefon → {id u sobi, sid telefona} */
+  /** phone socket → {room id, phone sid} */
   phones: Map<Socket, { id: string; sid: string }>
   counter: number
 }
@@ -132,10 +130,10 @@ function roomOf(socket: Socket): { room: Room; code: string } | null {
 }
 
 function destroyRoom(code: string, room: Room): void {
-  // host je otišao — zvezda je mrtva; javi telefonima i počisti sobu
+  // host is gone — notify phones and drop the room
   for (const [socket] of room.phones) send(socket, { type: 'leave', id: 'host' })
   rooms.delete(code)
-  console.log(`[sig] soba ${code} nestala (host otišao)`)
+  console.log(`[sig] room ${code} gone (host left)`)
 }
 
 function onMessage(socket: Socket, text: string): void {
@@ -152,7 +150,7 @@ function onMessage(socket: Socket, text: string): void {
     return
   }
   if (typeof msg.to !== 'string') return
-  // rutiranje unutar sobe: hostu na "host", telefonu na njegov id
+  // in-room routing: to the host via "host", to a phone via its id
   if (msg.to === 'host') {
     if (room.host !== null && room.host !== socket) {
       const { id, sid } = room.phones.get(socket) ?? {}
@@ -163,7 +161,7 @@ function onMessage(socket: Socket, text: string): void {
     }
     return
   }
-  if (room.host !== socket) return // samo host adresira telefone
+  if (room.host !== socket) return // only the host addresses phones
   for (const [peer, info] of room.phones) {
     if (info.id === msg.to) {
       const fwd: Record<string, unknown> = { ...msg, from: 'host' }
@@ -180,22 +178,22 @@ function phoneGone(code: string, room: Room, socket: Socket): void {
   if (room.phones.size === 0 && room.host === null) rooms.delete(code)
   if (info) send(room.host, { type: 'leave', id: info.id, sid: info.sid })
   console.log(
-    `[sig] - telefon ${info?.id ?? '?'} iz sobe ${code}  (u sobi: ${room.phones.size})`,
+    `[sig] - phone ${info?.id ?? '?'} left room ${code}  (${room.phones.size} left)`,
   )
 }
 
 function joinRoom(socket: Socket, roomCode: string, role: string, sid: string): void {
   const code = roomCode.toUpperCase()
   if (!/^[A-Z0-9]{4,6}$/.test(code)) {
-    send(socket, { type: 'error', reason: `neispravan kod sobe: ${JSON.stringify(roomCode)}` })
+    send(socket, { type: 'error', reason: `invalid room code: ${JSON.stringify(roomCode)}` })
     socket.destroy()
     return
   }
   let room = rooms.get(code)
   if (role === 'host') {
     if (room?.host && !room.host.destroyed) {
-      // dva hosta u istoj sobi: jasno odbijanje, soba ostaje netaknuta
-      send(socket, { type: 'error', reason: `soba ${code} već ima hosta` })
+      // a second host is rejected; the room stays intact
+      send(socket, { type: 'error', reason: `room ${code} already has a host` })
       socket.destroy()
       return
     }
@@ -203,11 +201,11 @@ function joinRoom(socket: Socket, roomCode: string, role: string, sid: string): 
     room.host = socket
     rooms.set(code, room)
     send(socket, { type: 'joined', room: code, id: 'host' })
-    // telefoni koji čekaju u sobi pre hosta trebaju offer i sad
+    // phones that joined before the host still need an offer
     for (const info of room.phones.values()) {
       send(socket, { type: 'peer', id: info.id, sid: info.sid })
     }
-    console.log(`[sig] + host u sobi ${code}  (čeka telefone: ${room.phones.size})`)
+    console.log(`[sig] + host in room ${code}  (${room.phones.size} phones waiting)`)
   } else {
     if (!room) room = { host: null, phones: new Map(), counter: 0 }
     const id = `s${++room.counter}`
@@ -215,7 +213,7 @@ function joinRoom(socket: Socket, roomCode: string, role: string, sid: string): 
     rooms.set(code, room)
     send(socket, { type: 'joined', room: code, id })
     send(room.host, { type: 'peer', id, sid })
-    console.log(`[sig] + telefon ${id} u sobi ${code} (sid ${sid})`)
+    console.log(`[sig] + phone ${id} in room ${code} (sid ${sid})`)
   }
 }
 
@@ -241,7 +239,7 @@ function handleSocket(socket: Socket): void {
               typeof msg.sid === 'string' ? msg.sid.slice(0, 64) : '',
             )
           } else {
-            send(socket, { type: 'error', reason: 'prva poruka mora biti join' })
+            send(socket, { type: 'error', reason: 'first message must be join' })
             socket.destroy()
           }
           continue
@@ -265,7 +263,7 @@ function handleSocket(socket: Socket): void {
   socket.on('error', () => socket.destroy())
 }
 
-// ---------- HTTP: statika iz dist/ (isto kao server.ts) ----------
+// ---------- HTTP: static files from dist/ ----------
 
 async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://localhost')
@@ -285,7 +283,7 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
     res.end(data)
   } catch {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-    res.end('nema fajla — pokreni `pnpm build` prvo')
+    res.end('not found — run `pnpm build` first')
   }
 }
 
@@ -321,6 +319,6 @@ server.on('upgrade', (req, socket) => {
 
 server.listen(PORT, () => {
   console.log(
-    `[sig] signalizacija na portu ${PORT}: http://localhost:${PORT}/host  (statika iz dist/)`,
+    `[sig] signaling on port ${PORT}: http://localhost:${PORT}/host  (static files from dist/)`,
   )
 })

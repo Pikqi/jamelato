@@ -1,15 +1,16 @@
-// XY pad logika (faza 1). Bez DOM-a — događaje joj predaje phone.ts, pa je
-// testabilna iz čistog node-a. Jedan pointer (prst) = jedan note id.
+// XY pad logic. No DOM — events are fed in by phone.ts, so it is testable
+// from plain node. One pointer (finger) = one note id.
 //
-// Tap-test režim (faza 4): cio ekran je jedan taster — down šalje note on,
-// up šalje note off, move se ignoriše (prst ne svira, tapka uz metronom).
-// Protokol se ne menja: i dalje je note on/off par sa preciznim t.
+// Tap-test mode: the whole screen is one button — down sends note on,
+// up sends note off, move is ignored (the finger does not play, it taps
+// along the metronome). The protocol is unchanged: still a note on/off
+// pair with a precise t.
 
 import type { NoteMsg } from '../shared/protocol'
 
 export interface PadIO {
   send: (note: NoteMsg) => void
-  /** Lokalni acknowledge — vibracija, ne čeka host. */
+  /** Local acknowledge — vibration, does not wait for the host. */
   vibrate?: () => void
   now?: () => number
 }
@@ -32,8 +33,8 @@ export class Pad {
     return this.active.has(pointerId)
   }
 
-  /** Id-ovi nota koje su trenutno dole — ide u ping heartbeat (host po
-   *  njima zna da glas bez potvrde više ne treba da svira). */
+  /** Ids of the currently held notes — goes into the ping heartbeat (the
+   *  host uses it to know a voice must stop playing without confirmation). */
   activeIds(): string[] {
     return [...this.active].map(String)
   }
@@ -55,14 +56,14 @@ export class Pad {
     if (this.active.has(pointerId)) return
     this.active.add(pointerId)
     this.io.vibrate?.()
-    // tap-test: fiksna visina/cutoff — poruka je i dalje note (PLAN.md),
-    // host je tretira kao tap dok metronom radi
+    // tap test: fixed pitch/cutoff — the message is still a note,
+    // the host treats it as a tap while the metronome runs
     const px = this.tapMode_ ? 0.5 : clamp01(x)
     const py = this.tapMode_ ? 0.5 : clamp01(y)
     this.io.send({ type: 'note', id: String(pointerId), on: true, x: px, y: py, t: this.now(), seq: ++this.seqCounter })
   }
 
-  /** Povlačenje prsta: poruka on:true sa novim x/y — host od toga pravi glajd. */
+  /** Finger drag: an on:true message with new x/y — the host turns it into a glide. */
   move(pointerId: number, x: number, y: number): void {
     if (this.tapMode_ || !this.active.has(pointerId)) return
     this.io.send({ type: 'note', id: String(pointerId), on: true, x: clamp01(x), y: clamp01(y), t: this.now(), seq: ++this.seqCounter })

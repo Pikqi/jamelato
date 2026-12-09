@@ -1,11 +1,12 @@
-// Instrumentacija (faza 3), čista logika bez DOM-a — testabilna iz node-a.
+// Instrumentation: pure logic, no DOM — testable from node.
 //
-// Domen satova: telefon i host koriste Date.now() (ista epoha), pa je
-// jedini "šav" razlika satova između uređaja. Cristianov algoritam na
-// ping/pong paru daje ofset:  offset = (t0 + t1)/2 − t_ping,  gde je
-// (t1 − t0) RTT. Mediana ofseta pre kliznog prozora gutne spajkove.
+// Clock domain: phone and host both use Date.now() (same epoch), so the
+// only seam is the clock difference between devices. Cristian's
+// algorithm over a ping/pong pair gives the offset:
+//   offset = (t0 + t1)/2 − t_ping,  where (t1 − t0) is the RTT.
+// A median of offsets over a sliding window swallows spikes.
 //
-// One-way delay poruke sa t:  delay = t_host_recv − (t + offset).
+// One-way delay of a message with t:  delay = t_host_recv − (t + offset).
 
 export function median(values: readonly number[]): number {
   if (values.length === 0) return NaN
@@ -14,7 +15,7 @@ export function median(values: readonly number[]): number {
   return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2
 }
 
-/** p-kvantil (0..1); linearna interpolacija između susednih uzoraka. */
+/** p-quantile (0..1); linear interpolation between neighboring samples. */
 export function quantile(values: readonly number[], p: number): number {
   if (values.length === 0) return NaN
   const s = [...values].sort((a, b) => a - b)
@@ -24,7 +25,7 @@ export function quantile(values: readonly number[], p: number): number {
   return lo === hi ? s[lo] : s[lo] + (s[hi] - s[lo]) * (pos - lo)
 }
 
-/** Klizni prozor brojeva, zadnja dužina wins. */
+/** Sliding window of numbers, last `wins` entries. */
 export class Window {
   private readonly buf: number[] = []
   private readonly wins: number
@@ -52,7 +53,7 @@ export class OffsetEstimator {
     this.win = new Window(wins)
   }
 
-  /** Ubacuje ping/pong par; vraća trenutnu medianu ofseta. */
+  /** Feed a ping/pong pair; returns the current offset median. */
   observe(tPing: number, t0: number, t1: number): number {
     this.lastRtt = t1 - t0
     this.win.push((t0 + t1) / 2 - tPing)
@@ -91,7 +92,7 @@ export class DelayStats {
     this.sparkWins = sparkWins
   }
 
-  /** delay u ms; ako je null (nema još ofseta), ne računa se ništa. */
+  /** delay in ms; if null (no offset yet), nothing is counted. */
   push(delay: number | null): void {
     if (delay === null || !Number.isFinite(delay)) return
     this.win.push(delay)

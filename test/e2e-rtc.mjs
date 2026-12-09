@@ -1,15 +1,15 @@
-// E2E test WebRTC transporte (faza 2/3): dva headless Chromium-a — jedan
-// otvori /host (hub u tabu), drugi /play#KOD — i proverava celu putanju:
-// signalizacija → offer/answer/ICE → data channel-i → hello/welcome →
-// note/ping/pong → getStats instrumentacija → bye kad telefon nestane.
+// E2E test of the WebRTC transport: two headless Chromium instances — one
+// opens /host (hub in the tab), the other /play#CODE — and checks the whole
+// path: signaling → offer/answer/ICE → data channels → hello/welcome →
+// note/ping/pong → getStats instrumentation → bye when the phone disappears.
 //
-// Assertion-i čitaju RENDEROVANI DOM host stranice (dashboard, audio state),
-// ne interne objekte — to je i poenta e2e: ono što korisnik vidi.
-// Telefon se assertuje preko window.__pongs brojača (iz phone.ts).
+// Assertions read the RENDERED DOM of the host page (dashboard, audio
+// state), not internal objects — that is the point of e2e: what the user
+// sees. The phone is asserted via the window.__pongs counter (phone.ts).
 //
-// Samostalan: diže signaling.ts (:3001) i vite (:5173). Portovi moraju biti
-// slobodni (nema prethodnih servera/chromium-a na :9222/:9223).
-// Pokretanje: node test/e2e-rtc.mjs  (ili CHROME=… za drugi binary)
+// Standalone: starts the signaling server (:3001) and vite (:5173). Ports
+// must be free (no leftover servers/chromium on :9222/:9223).
+// Run: node test/e2e-rtc.mjs  (or CHROME=… for a different binary)
 
 import { spawn } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
@@ -39,21 +39,21 @@ async function portFree(port) {
 }
 
 for (const [port, name] of [
-  [3001, 'signalizacija'],
+  [3001, 'signaling'],
   [5173, 'vite'],
-  [9222, 'CDP hosta'],
-  [9223, 'CDP telefona'],
+  [9222, 'host CDP'],
+  [9223, 'phone CDP'],
 ]) {
   if (!(await portFree(port))) {
     console.log(
-      `FAIL  port ${port} (${name}) je zauzet — ubij prethodne servere/chromium pre pokretanja`,
+      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running`,
     )
     process.exit(1)
   }
 }
 
-// --- serveri ---
-const sig = spawn(process.execPath, ['--experimental-strip-types', 'signaling.ts'], {
+// --- servers ---
+const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
   stdio: ['ignore', 'ignore', 'inherit'],
 })
 const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', '5173', '--strictPort'], {
@@ -70,13 +70,13 @@ async function waitHttp(url, ms = 20000) {
   return false
 }
 if (!(await waitHttp(`${BASE}/play`))) {
-  console.log('FAIL  vite se nije digao na :5173')
+  console.log('FAIL  vite did not come up on :5173')
   sig.kill('SIGKILL')
   vite.kill('SIGKILL')
   process.exit(1)
 }
 
-// --- CDP helper: spawn sa about:blank, pa sami navigiramo i čekamo modul ---
+// --- CDP helper: spawn with about:blank, then navigate and wait for the module ourselves ---
 async function openPage(url, debugPort) {
   const profile = mkdtempSync(join(tmpdir(), 'elato-'))
   const chrome = spawn(
@@ -100,7 +100,7 @@ async function openPage(url, debugPort) {
       target = list.find((t) => t.type === 'page' && t.url === 'about:blank')
     } catch {}
   }
-  if (!target) throw new Error(`chromium (${debugPort}) nije otvorio debug port`)
+  if (!target) throw new Error(`chromium (${debugPort}) did not open its debug port`)
   const cdp = new WebSocket(target.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => {
     cdp.onopen = resolve
@@ -143,29 +143,29 @@ try {
   // --- host tab ---
   const host = await openPage(`${BASE}/host`, 9222)
   const room = await host.evalJs('document.querySelector("#roomCode").textContent')
-  check('host: prikazan kod sobe (4 znaka)', /^[A-Z0-9]{4}$/.test(String(room)), String(room))
+  check('host: room code shown (4 chars)', /^[A-Z0-9]{4}$/.test(String(room)), String(room))
   const joinUrl = await host.evalJs('document.querySelector("#joinUrl").textContent')
-  check('host: join URL sa #hash-om', String(joinUrl).endsWith(`#${room}`), String(joinUrl))
-  check('host: QR nacrtan', (await host.evalJs('document.querySelector("#qr svg") !== null')) === true)
+  check('host: join URL with #hash', String(joinUrl).endsWith(`#${room}`), String(joinUrl))
+  check('host: QR drawn', (await host.evalJs('document.querySelector("#qr svg") !== null')) === true)
 
   // --- telefon ---
   const phone = await openPage(`${BASE}/play#${room}`, 9223)
 
-  // hello: red u dashboardu (renderovan DOM, osvežava se na 250 ms)
+  // hello: a row in the dashboard (rendered DOM, refreshed every 250 ms)
   let hostDom = ''
   for (let i = 0; i < 60; i++) {
     await sleep(300)
     hostDom = await host.evalJs('document.querySelector("#players").textContent')
     if (hostDom.includes('Mika')) break
   }
-  check('host ← hello: telefon na dashboardu sa imenom Mika', hostDom.includes('Mika'), JSON.stringify(hostDom.slice(0, 80)))
-  check('playerId dodeljen u hub-u (p1 — Mika)', /p1 — Mika/.test(hostDom), JSON.stringify(hostDom.slice(0, 80)))
+  check('host ← hello: phone on the dashboard with the name Mika', hostDom.includes('Mika'), JSON.stringify(hostDom.slice(0, 80)))
+  check('playerId assigned in the hub (p1 — Mika)', /p1 — Mika/.test(hostDom), JSON.stringify(hostDom.slice(0, 80)))
 
-  // welcome stigao telefonu (ctrl kanal, oba smera)
+  // welcome reached the phone (ctrl channel, both directions)
   const sawWelcome = await phone.evalJs('/welcome/.test(document.querySelector("#log").textContent)')
-  check('telefon ← welcome (playerId kroz ctrl kanal)', sawWelcome === true)
+  check('phone ← welcome (playerId over the ctrl channel)', sawWelcome === true)
 
-  // ping/pong → Cristianov ofset + one-way delay u dashboardu
+  // ping/pong → Cristian offset + one-way delay in the dashboard
   let delayLine = ''
   for (let i = 0; i < 60; i++) {
     await sleep(300)
@@ -176,23 +176,23 @@ try {
       break
     }
   }
-  check('ping/pong na ctrl: one-way delay statistika živi (n>5)', delayLine !== '', JSON.stringify(hostDom.slice(0, 120)))
+  check('ping/pong on ctrl: one-way delay stats alive (n>5)', delayLine !== '', JSON.stringify(hostDom.slice(0, 120)))
   check(
-    'Cristianov ofset izmeren (rtt/ofset u redu)',
+    'Cristian offset measured (rtt/offset in the row)',
     /rtt: \d+ ms, ofset: [-\d.]+ ms/.test(hostDom),
     JSON.stringify(hostDom.slice(0, 120)),
   )
 
-  // pong rutiran nazad
+  // pong routed back
   let pongs = 0
   for (let i = 0; i < 30; i++) {
     pongs = await phone.evalJs('window.__pongs ?? 0')
     if (pongs >= 1) break
     await sleep(300)
   }
-  check(`telefon prima pong nazad (window.__pongs=${pongs})`, pongs >= 1)
+  check(`phone receives pong back (window.__pongs=${pongs})`, pongs >= 1)
 
-  // --- faza 3: rtc getStats linija (RTT + brojači poruka po kanalima) ---
+  // --- rtc getStats line (RTT + per-channel message counters) ---
   let rtcOk = false
   for (let i = 0; i < 20; i++) {
     hostDom = await host.evalJs('document.querySelector("#players").textContent')
@@ -203,24 +203,25 @@ try {
     await sleep(500)
   }
   const rtcLine = (hostDom.match(/rtc: [^\n]*/) ?? [''])[0]
-  check('getStats na hostu: rtt + poruke po kanalima prikazani', rtcOk, JSON.stringify(rtcLine))
+  check('getStats on the host: rtt + per-channel messages shown', rtcOk, JSON.stringify(rtcLine))
 
-  // --- touch → note → glas u engine-u (kroz events kanal) ---
+  // --- touch → note → a voice in the engine (over the events channel) ---
   await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] })
   await sleep(400)
   const audioHold = await host.evalJs('document.querySelector("#audioState").textContent')
-  check('note on: aktivan glas u engine-u (audio state)', /aktivni glasovi: [1-9]/.test(audioHold), JSON.stringify(audioHold))
+  check('note on: an active voice in the engine (audio state)', /aktivni glasovi: [1-9]/.test(audioHold), JSON.stringify(audioHold))
   await phone.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 250, y: 450 }] })
   await sleep(300)
   await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await sleep(400)
   const audioRel = await host.evalJs('document.querySelector("#audioState").textContent')
-  check('note off: glas pušten (0 aktivnih)', /aktivni glasovi: 0/.test(audioRel), JSON.stringify(audioRel))
+  check('note off: voice released (0 active)', /aktivni glasovi: 0/.test(audioRel), JSON.stringify(audioRel))
 
-  // --- trka kanala (brz tap): off stigne PRE on-a → ton ne sme da se zaglavi ---
-  // note on ide preko events (neuređen), off preko ctrl (reliable) — nezavisni
-  // SCTP tokovi, pa kod brzog tapa off može da prestigne on. Host mora na
-  // kraju par off+on za isti note id imati 0 aktivnih glasova, redosled bilo koji.
+  // --- channel race (fast tap): off arrives BEFORE on → no stuck tone ---
+  // note on goes over events (unordered), off over ctrl (reliable) —
+  // independent SCTP streams, so on a fast tap the off can overtake the on.
+  // After an off+on pair for the same note id the host must end with 0
+  // active voices, whatever the order.
   await phone.evalJs(`(() => {
     const t0 = Date.now()
     window.__elato.bus.send({ type: 'note', id: 'race', on: false, t: t0 + 2 })
@@ -229,18 +230,19 @@ try {
   await sleep(800)
   const raceState = await host.evalJs('document.querySelector("#audioState").textContent')
   check(
-    'trka kanala: off pre on-a → bez zaglavljenog tona (0 aktivnih)',
+    'channel race: off before on → no stuck tone (0 active)',
     /aktivni glasovi: 0/.test(raceState),
     JSON.stringify(raceState),
   )
 
-  // --- held heartbeat: off koji NIKAD ne stigne → host sam pušta ton (~2 s) ---
-  // "izgubljen off": note on pođe direktno sa bus-a (nije u pad-u), pa ga
-  // held lista u pingovima nikad ne potvrdi — host mora sam da pusti glas.
+  // --- held heartbeat: an off that NEVER arrives → the host releases the tone itself (~2 s) ---
+  // "lost off": the note on goes straight from the bus (not held in the
+  // pad), so the held list in the pings never confirms it — the host must
+  // release the voice on its own.
   await phone.evalJs('window.__elato.bus.send({ type: "note", id: "ghost", on: true, x: 0.3, y: 0.3, t: Date.now() })')
   await sleep(400)
   const ghostOn = await host.evalJs('document.querySelector("#audioState").textContent')
-  check('held heartbeat: glas gore (off nije stigao)', /aktivni glasovi: 1/.test(ghostOn), JSON.stringify(ghostOn))
+  check('held heartbeat: voice up (the off never arrived)', /aktivni glasovi: 1/.test(ghostOn), JSON.stringify(ghostOn))
   let healed = ''
   for (let i = 0; i < 20; i++) {
     await sleep(500)
@@ -248,34 +250,34 @@ try {
     if (/aktivni glasovi: 0/.test(healed)) break
   }
   check(
-    'held heartbeat: izgubljen off → host sam pušta glas (≤ ~2.5 s)',
+    'held heartbeat: lost off → the host releases the voice itself (≤ ~2.5 s)',
     /aktivni glasovi: 0/.test(healed),
     JSON.stringify(healed),
   )
 
-  // --- held heartbeat: prst stvarno drži notu 3 s → glas NE SME da se pusti ---
+  // --- held heartbeat: a finger really holding a note for 3 s → the voice must NOT be released ---
   await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] })
   await sleep(300)
   const heldOn = await phone.evalJs('document.querySelector("#held").textContent')
-  check('telefon: indikator držanih nota vidi prst dole', /držane note: 1/.test(heldOn), JSON.stringify(heldOn))
+  check('phone: held-notes indicator sees the finger down', /držane note: 1/.test(heldOn), JSON.stringify(heldOn))
   await sleep(2700)
   const droneState = await host.evalJs('document.querySelector("#audioState").textContent')
   check(
-    'held heartbeat: drone (prst dole 3 s) i dalje svira',
+    'held heartbeat: drone (finger down 3 s) still playing',
     /aktivni glasovi: 1/.test(droneState),
     JSON.stringify(droneState),
   )
   await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await sleep(400)
   const heldOff = await phone.evalJs('document.querySelector("#held").textContent')
-  check('telefon: indikator držanih nota prazan posle touchEnd', /držane note: 0/.test(heldOff), JSON.stringify(heldOff))
+  check('phone: held-notes indicator empty after touchEnd', /držane note: 0/.test(heldOff), JSON.stringify(heldOff))
   const droneOff = await host.evalJs('document.querySelector("#audioState").textContent')
-  check('drone: touchEnd → glas pušten', /aktivni glasovi: 0/.test(droneOff), JSON.stringify(droneOff))
+  check('drone: touchEnd → voice released', /aktivni glasovi: 0/.test(droneOff), JSON.stringify(droneOff))
 
-  // --- M5 reconnect proba: pad SAMO signalizacije dok P2P živi ---
-  // Telefonu se ubija signalizacioni WS; P2P kanali ostaju. Host mora da
-  // prepozna isti sid kad se telefon tiho javi ponovo (~2 s) — NE pravi
-  // duplog peer-a, samo preusmeri rutiranje.
+  // --- reconnect probe: ONLY signaling drops while P2P is alive ---
+  // The phone's signaling WS is killed; the P2P channels stay. The host
+  // must recognize the same sid when the phone quietly re-joins (~2 s) —
+  // it must NOT create a duplicate peer, just switch the routing.
   const pongsBefore = await phone.evalJs('window.__pongs ?? 0')
   await phone.evalJs('window.__elato.bus.killSignal()')
   let dedupDom = ''
@@ -287,7 +289,7 @@ try {
   }
   const hostLogDedup = await host.evalJs('document.querySelector("#log").textContent')
   check(
-    'pad signalizacije: dedup po sid — host ne pravi duplog peer-a (p1 ostaje)',
+    'signaling drop: dedup by sid — no duplicate peer on the host (p1 stays)',
     hostLogDedup.includes('ponovo kroz signalizaciju') &&
       /p1 — Mika/.test(dedupDom) &&
       !/p2 —/.test(dedupDom),
@@ -300,15 +302,16 @@ try {
     await sleep(300)
   }
   check(
-    'pad signalizacije: P2P veza neoštećena (pong protok se nastavlja)',
+    'signaling drop: P2P connection intact (pong flow continues)',
     pongsAfter >= pongsBefore + 3,
     `pongs ${pongsBefore} → ${pongsAfter}`,
   )
 
-  // --- M5 watchdog proba: heartbeat zaćuti → oba watchdog-a (3 s) ---
-  // Heartbeat se utišava (bus.send mute) — ni host ni telefon ne dobijaju
-  // poruke; oba watchdog-a (3 s tišine) prekidaju vezu: host javlja bye,
-  // telefon teardown-uje PC i ide ponovo kroz signalizaciju (novi peer).
+  // --- watchdog probe: heartbeat goes silent → both watchdogs (3 s) ---
+  // The heartbeat is muted (bus.send stub) — neither host nor phone gets
+  // messages; both watchdogs (3 s of silence) break the connection: the
+  // host reports bye, the phone tears down the PC and goes through
+  // signaling again (a new peer).
   await phone.evalJs('window.__elato.bus.send = function(){}')
   let silent = ''
   for (let i = 0; i < 40; i++) {
@@ -317,7 +320,7 @@ try {
     if (silent.includes('(još niko)')) break
   }
   check(
-    'watchdog: 3 s tišine → host prekida vezu (bye, dashboard prazan)',
+    'watchdog: 3 s of silence → the host breaks the connection (bye, dashboard empty)',
     silent.includes('(još niko)'),
     JSON.stringify(silent.slice(0, 60)),
   )
@@ -329,16 +332,16 @@ try {
     if (/p2 — Mika/.test(back)) break
   }
   check(
-    'pad P2P veze: telefon re-signališe → novi peer na dashboardu (p2 — Mika)',
+    'P2P drop: the phone re-signals → a new peer on the dashboard (p2 — Mika)',
     /p2 — Mika/.test(back) && !/p1 —/.test(back),
     JSON.stringify(back.slice(0, 80)),
   )
 
-  // --- host reload: kod sobe se pamti (sessionStorage) → ista soba ---
-  // Reload taba: stari host socket pada (server javlja telefonom leave),
-  // novi tab čita KOD iz sessionStorage i javlja se ISTOJ sobi; telefon
-  // re-signališe kroz ~2 s i vraća se kao novi peer (p1 — Mika; brojač
-  // playerId-a kreće iz početka na svežoj stranici).
+  // --- host reload: the room code is remembered (sessionStorage) → same room ---
+  // Tab reload: the old host socket drops (the server tells the phone
+  // leave), the new tab reads the CODE from sessionStorage and joins the
+  // SAME room; the phone re-signals within ~2 s and comes back as a new
+  // peer (p1 — Mika; the playerId counter starts over on a fresh page).
   const codeBefore = await host.evalJs('document.querySelector("#roomCode").textContent')
   await host.send('Page.reload')
   let codeAfter = ''
@@ -348,7 +351,7 @@ try {
     codeAfter = await host.evalJs('document.querySelector("#roomCode").textContent')
     if (codeAfter === codeBefore) break
   }
-  check('host reload: isti kod sobe (pamti se po tab-u)', codeAfter === codeBefore, `${codeBefore} → ${codeAfter}`)
+  check('host reload: same room code (remembered per tab)', codeAfter === codeBefore, `${codeBefore} → ${codeAfter}`)
   let rejoined = ''
   for (let i = 0; i < 60; i++) {
     await sleep(500)
@@ -356,12 +359,12 @@ try {
     if (/p1 — Mika/.test(rejoined)) break
   }
   check(
-    'host reload: telefon se sam vraća u istu sobu (p1 — Mika)',
+    'host reload: the phone returns to the same room on its own (p1 — Mika)',
     /p1 — Mika/.test(rejoined) && !/p2 —/.test(rejoined),
     JSON.stringify(rejoined.slice(0, 80)),
   )
 
-  // --- bye: telefon nestane → host skida igrača i gasi glasove ---
+  // --- bye: the phone disappears → the host removes the player and releases voices ---
   phone.chrome.kill('SIGKILL')
   let gone = ''
   for (let i = 0; i < 40; i++) {
@@ -369,7 +372,7 @@ try {
     gone = await host.evalJs('document.querySelector("#players").textContent')
     if (gone.includes('(još niko)')) break
   }
-  check('pad telefona: host dobio bye, igrač uklonjen', gone.includes('(još niko)'), JSON.stringify(gone.slice(0, 60)))
+  check('phone drop: the host got bye, player removed', gone.includes('(još niko)'), JSON.stringify(gone.slice(0, 60)))
 
   host.chrome.kill('SIGKILL')
 } finally {
@@ -377,5 +380,5 @@ try {
   vite.kill('SIGKILL')
 }
 
-console.log(fail.length === 0 ? `\nPASS ${pass}/${pass}` : `\nFAIL: ${fail.join('; ')} (prošlo ${pass})`)
+console.log(fail.length === 0 ? `\nPASS ${pass}/${pass}` : `\nFAIL: ${fail.join('; ')} (${pass} passed)`)
 process.exit(fail.length === 0 ? 0 : 1)

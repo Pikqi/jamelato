@@ -1,97 +1,132 @@
 # AGENTS.md — jam-elato-rtc
 
-WebRTC varijanta Jam Elata: host tab (laptop) svira, telefoni su XY padovi,
-transport je P2P data kanali + bezstanjni signalizacioni server. Hub logika
-živi u host tabu, NE na serveru. Izvršni plan: `PLAN-WEBRTC-IMPL.md`.
+WebRTC variant of Jam Elato: a host tab (laptop) plays, phones are XY pads,
+the transport is P2P data channels plus a stateless signaling server. The
+hub logic lives in the host tab, NOT on the server.
 
-## Okruženje (ne postoji na PATH-u!)
+## Code conventions
 
-Node i pnpm **nisu** na globalnom PATH-u — sve ide kroz nix-shell:
+- All code and comments are in English. UI strings (rendered page text,
+  dashboard, `#log` diagnostics shown in the browser) stay in Serbian —
+  e2e tests assert on the rendered DOM.
+- Keep comments sparse: only where the code needs an explanation the code
+  itself cannot give (invariants, non-obvious decisions, protocol rules).
+  No narration of implementation phases, plans or history.
+- Remove files that are no longer used; do not leave dead code or stale
+  references behind.
+
+## Project layout
+
+- `host.html`, `play.html`, `lan.html` — vite entry pages (root, kept there
+  for clean `/host`, `/play`, `/lan` URLs)
+- `src/server/signaling.ts` — stateless signaling server; also serves
+  `dist/` in production
+- `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
+  `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade)
+- `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats), `host.ts`
+  (engine + dashboard + QR), audio engine modules
+- `src/phone/` — phone page and XY pad
+- `src/lan/` — LAN measurement tool (`?role=host|phone&room=…&channel=…`)
+- `scripts/dev.mjs` — runs signaling + vite together for development
+- `test/` — unit tests (`*.test.ts`) and standalone e2e tests (`e2e-*.mjs`)
+
+## Environment (not on PATH!)
+
+Node and pnpm are NOT on the global PATH — everything goes through
+nix-shell:
 
 ```sh
 nix-shell shell.nix --run 'pnpm install'
-nix-shell shell.nix --run 'pnpm check'    # tsc --noEmit, mora biti čisto
-nix-shell shell.nix --run 'pnpm build'    # vite → dist/ (ulazi host/play/lan)
+nix-shell shell.nix --run 'pnpm check'    # tsc --noEmit, must be clean
+nix-shell shell.nix --run 'pnpm build'    # vite → dist/ (inputs host/play/lan)
 nix-shell shell.nix --run 'pnpm run dev'  # signaling (3001) + vite --host (5173)
-nix-shell shell.nix --run 'pnpm start'    # signaling servira dist/ na :3001 (prod)
+nix-shell shell.nix --run 'pnpm start'    # signaling serves dist/ on :3001 (prod)
 ```
 
-E2E testovi trebaju i `chromium` na PATH-u (nije globalno instalovan):
-uzmi postojeći iz nix store-a (`ls /nix/store/*-chromium-*/bin/chromium`) i
-dodaj ga PATH-u ispred `nix-shell --run`.
+E2E tests also need `chromium` on the PATH (not installed globally):
+take it from the nix store (`ls /nix/store/*-chromium-*/bin/chromium`) and
+put it first on the PATH in front of `nix-shell --run`.
 
-## Testovi
+## Tests
 
 ```sh
-# unit (čista logika, rade iz čistog node-a):
+# unit (pure logic, run from plain node):
 nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
-# isto: stats, tap, pad, rtc testovi
+# likewise: stats, tap, pad, rtc tests
 
-# e2e (samostalni — sami dižu signaling + vite):
-nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 15 provera
-nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 26 provera (2 chromium-a)
-nix-shell shell.nix --run 'node test/e2e-lan.mjs'    # 7 provera
+# e2e (standalone — they start signaling + vite themselves):
+nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 15 checks
+nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 26 checks (2 chromiums)
+nix-shell shell.nix --run 'node test/e2e-lan.mjs'    # 7 checks
 ```
 
-- e2e zahteva da portovi **3001/5173/9222/9223 budu slobodni** — testovi
-  sami to proveravaju i jasno padaju. Zaostale servere ubij po pid-u iz
-  `ss -tlnp`, NIKAD `pkill -f` (ubija i sopstvenu sesiju).
-- Dva headless chromium-a vole da OOM-uju na ograničenoj VM —ako e2e padne
-  bez izlaza ("Killed"), slobodno portovi/zombi procesi ili memorija:
-  prvo `ss -tlnp`, ubij ostatke, pokreni ponovo.
-- CDP obrazac u testovima je obavezan: spawn chromium sa `about:blank` →
-  naći TAJ target → `Page.navigate` → čekati `window.__elato`. Ne vezivati
-  se na postojeće targete, ne filtrirati URL po substring-u.
-- Assertion-i čitaju RENDEROVANI DOM (`#players`, `#audioState`, `#log`,
-  `#held`), ne interne objekte.
+- E2E requires ports **3001/5173/9222/9223 to be free** — the tests check
+  that themselves and fail loudly. Kill leftover servers by pid from
+  `ss -tlnp`, NEVER `pkill -f` (it kills your own session too).
+- Two headless chromiums tend to OOM on a constrained VM — if an e2e run
+  dies without output ("Killed"), suspect leftover servers/zombie processes
+  or memory: run `ss -tlnp` first, kill leftovers, retry.
+- The CDP pattern in the tests is mandatory: spawn chromium with
+  `about:blank` → find THAT target → `Page.navigate` → wait for
+  `window.__elato`. Do not bind to existing targets, do not match URLs by
+  substring.
+- Assertions read the RENDERED DOM (`#players`, `#audioState`, `#log`,
+  `#held`), not internal objects.
 
-## TS konvencije
+## TS conventions
 
-- Pokretanje bez build koraka: `node --experimental-strip-types fajl.ts`.
-- Uvozi nose ekstenziju `.ts` (`allowImportingTsExtensions`) — engine,
-  host i testovi koriste `import … from './x.ts'`.
-- `esModuleInterop: true` je OBAVEZAN (CJS zavisnost `qrcode-generator`).
-- `strict` — jedina run-time zavisnost je `qrcode-generator`; serveri
-  (`signaling.ts`) su namerno bez zavisnosti (WS ručno na `node:http`).
+- Running without a build step: `node --experimental-strip-types file.ts`.
+- Imports carry the `.ts` extension (`allowImportingTsExtensions`) —
+  engine, host and tests use `import … from './x.ts'`.
+- `esModuleInterop: true` is REQUIRED (the CJS dependency
+  `qrcode-generator`).
+- `strict` — the only run-time dependency is `qrcode-generator`; the server
+  (`src/server/signaling.ts`) is deliberately dependency-free (WS
+  hand-rolled on `node:http`).
 
-## Šta je kopija, šta je novo
+## What is copied, what is new
 
-Iz POC repoa (`../jam-elato`) nepromenjeni moduli: `src/host/engine.ts`,
-`scheduler.ts`, `metronome.ts`, `tap.ts`, `stats.ts`, `dashboard.ts`,
-`src/phone/pad.ts`, `phone.ts` i njihovi unit testovi. Menjaj ih samo
-uz ozbiljan razlog (dosad: `pad.activeIds()`, `engine.activeIds()`,
-heartbeat/held u `phone.ts`) — svaka izmena mora imati test.
+Modules copied unchanged from the POC repo (`../jam-elato`):
+`src/host/engine.ts`, `scheduler.ts`, `metronome.ts`, `tap.ts`, `stats.ts`,
+`dashboard.ts`, `src/phone/pad.ts`, `phone.ts` and their unit tests. Change
+them only for a serious reason (so far: `pad.activeIds()`,
+`engine.activeIds()`, heartbeat/held in `phone.ts`) — every change must
+come with a test.
 
-Novo (WebRTC grana): `signaling.ts`, `src/shared/{protocol,sig,rtc,bus}.ts`,
-`src/host/hub.ts`, `src/lan/`, svi e2e testovi. Stari WS transport
-(`server.ts`) NE POSTOJI ovde — ostao je u POC repo-u kao referenca.
+New (WebRTC branch): `src/server/signaling.ts`,
+`src/shared/{protocol,sig,rtc,bus}.ts`, `src/host/hub.ts`, `src/lan/`, all
+e2e tests. The old WS transport (`server.ts`) does NOT exist here — it
+stays in the POC repo as a reference.
 
-## Transportne invarijante — lomiti ih vraća bugove
+## Transport invariants — breaking them brings the bugs back
 
-- Dva kanala po vezi: `ctrl` ordered/reliable, `events` unordered
-  `maxRetransmits: 0`. `channelFor` (rtc.ts): **note off ide na ctrl** —
-  izgubljen off = ton zauvek; note on/move idu na events (latencija).
-- Redosled on/off preko različitih kanala NIJE garantovan (off na ctrl
-  može da prestigne on sa events-a): host vodi tombstone `lastOff`
-  (poređenje po `seq` kad postoji, inače po `t`; jednakost → off dobija
-  prednost). `seq` je monoton brojač u padu — ne diraj bez povoda.
-- Ping heartbeat (150 ms) nosi `held` (id-ovi prstiju dole). Host pušta
-  glas bez potvrde duže od 2 s (`HELD_TIMEOUT_MS`) — to je safety net za
-  svaki izgubljen off. Pingovi su i watchdog podloga: 3 s tišine = mrtav
-  peer (oba kraja, nezavisno).
-- Telefon se posle pada veze NE obnavlja preko stare PC sesije — ide
-  ponovo kroz signalizaciju, istim `sid` (host dedupuje po sid-u u
-  `hub.onPeer` i NE pravi dupli peer).
-- Kod sobe host pamti u `sessionStorage` (reload taba = ista soba);
-  drugi host u sobi biva odbijen na serveru.
-- Signalizacioni protokol: prva poruka na socketu mora biti `join`;
-  interni naziv u `signaling.ts` je `joinRoom` (ne sudara se sa
+- Two channels per connection: `ctrl` ordered/reliable, `events` unordered
+  `maxRetransmits: 0`. `channelFor` (rtc.ts): **note off goes on ctrl** —
+  a lost off means a tone stuck forever; note on/move go on events
+  (latency).
+- on/off ordering across the two channels is NOT guaranteed (an off on
+  ctrl can overtake an on from events): the host keeps a `lastOff`
+  tombstone (compared by `seq` when present, otherwise by `t`; a tie
+  favors the off). `seq` is a monotonic counter in the pad — do not touch
+  it without cause.
+- The ping heartbeat (150 ms) carries `held` (ids of fingers down). The
+  host releases a voice unconfirmed for longer than 2 s
+  (`HELD_TIMEOUT_MS`) — that is the safety net for every lost off. Pings
+  also feed the watchdog: 3 s of silence = a dead peer (both ends,
+  independently).
+- After a connection drop the phone does NOT revive the old PC session —
+  it goes through signaling again, with the same `sid` (the host dedups
+  by sid in `hub.onPeer` and does NOT create a duplicate peer).
+- The host keeps its room code in `sessionStorage` (a tab reload = same
+  room); a second host in the room is rejected by the server.
+- Signaling protocol: the first message on a socket must be `join`; the
+  internal name in `signaling.ts` is `joinRoom` (does not clash with
   `import {join} from 'node:path'`).
 
-## Debug ručke (koriste e2e testovi, ne uklanjati)
+## Debug handles (used by e2e tests — do not remove)
 
 - host: `window.__elato` = `{engine, dashboard, bus, hub, metronome}`;
-  u `#log` prva linija je revizija host koda (`REV` u host.ts)
-- telefon: `window.__elato` = `{pad, bus}`, `window.__pongs` brojač,
-  `#held` pokazuje držane note, `window.__lan`/`__lanTest` na `/lan`
-- kad menjaš ponašanje hosta, podigni `REV` u `src/host/host.ts`
+  the first line of `#log` is the host code revision (`REV` in host.ts)
+- phone: `window.__elato` = `{pad, bus}`, `window.__pongs` counter,
+  `#held` shows held notes, `window.__lan`/`__lanTest` on `/lan`
+- when changing host behavior, bump `REV` in `src/host/host.ts`

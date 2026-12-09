@@ -1,7 +1,7 @@
-// Dashboard (faza 2+3): spisak klijenata sa brojčanom instrumentacijom i
-// sparkline-om, vidljivo bez devtools-a. Render se poziva povremeno iz
-// host.ts (throttle), ne na svaku poruku — ping svakih 150 ms ne sme
-// da pravi reflow 7 puta u sekundi.
+// Dashboard: list of clients with numeric instrumentation and a
+// sparkline, visible without devtools. Rendering is called periodically
+// from host.ts (throttled), not on every message — a 150 ms ping must
+// not cause 7 reflows per second.
 
 import { DelayStats, OffsetEstimator, sparklinePath } from './stats.ts'
 import { TapStats, tapHistogram } from './tap.ts'
@@ -22,7 +22,7 @@ export class Dashboard {
     private readonly playersEl: HTMLElement,
     private readonly audioEl: HTMLElement,
     private readonly getAudioState: () => { voices: number; ctx: string; latencyMs: number },
-    /** Dodatna linija po igraču (WebRTC getStats, faza 3) ili null. */
+    /** Extra per-player line (WebRTC getStats) or null. */
     private readonly getRtcLine: ((id: string) => string | null) | null = null,
   ) {}
 
@@ -100,7 +100,7 @@ export class Dashboard {
         svg.append(poly)
         row.append(svg)
       }
-      // tap-test (faza 4): brojevi + histogram raspodele greške
+      // tap test: numbers + a histogram of the error distribution
       const ts = p.taps.summary
       if (ts) {
         const tnums = document.createElement('div')
@@ -115,7 +115,7 @@ export class Dashboard {
   }
 }
 
-/** Histogram greške tap-testa kao SVG bar grafikon (±300 ms, klasa 25 ms). */
+/** Tap error histogram as an SVG bar chart (±300 ms, 25 ms bins). */
 function tapHistogramSvg(values: readonly number[]): SVGSVGElement {
   const svgNS = 'http://www.w3.org/2000/svg'
   const W = 160
@@ -139,7 +139,7 @@ function tapHistogramSvg(values: readonly number[]): SVGSVGElement {
     rect.setAttribute('fill', '#8df')
     svg.append(rect)
   })
-  // vertikalna linija na nuli (beat) — raspodela greške se centrira oko nje
+  // vertical line at zero (the beat) — the error distribution centers on it
   const zero = document.createElementNS(svgNS, 'line')
   zero.setAttribute('x1', String(W / 2))
   zero.setAttribute('x2', String(W / 2))

@@ -1,7 +1,7 @@
-// E2E test signalizacije (faza 1): sobe, rutiranje offer/answer/ice,
-// odbijanje drugog hosta, javljanje leave, čista mapa soba.
-// Samostalan: sam diže signaling.ts na portu 3001.
-// Pokretanje: node test/e2e-sig.mjs
+// E2E test for signaling: rooms, offer/answer/ice routing, second-host
+// rejection, leave notifications, clean room map.
+// Standalone: starts the signaling server on port 3001 itself.
+// Run: node test/e2e-sig.mjs
 
 import { spawn } from 'node:child_process'
 
@@ -16,7 +16,7 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`)
 }
 
-const server = spawn(process.execPath, ['--experimental-strip-types', 'signaling.ts'], {
+const server = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 let serverLog = ''
@@ -54,62 +54,62 @@ try {
   await host.opened
   host.ws.send(JSON.stringify({ type: 'join', room: 'TEST', role: 'host' }))
   const joined = await waitFor(host.inbox, (m) => m.type === 'joined')
-  check('host: joined sa id "host"', joined?.id === 'host', JSON.stringify(joined))
+  check('host: joined with id "host"', joined?.id === 'host', JSON.stringify(joined))
 
-  // --- telefon join → host dobija peer notifikaciju sa sid ---
+  // --- phone join → host gets a peer notification with sid ---
   const phone = wsOpen('phone')
   await phone.opened
   phone.ws.send(JSON.stringify({ type: 'join', room: 'test', role: 'phone', sid: 'sid-abc' }))
   const pJoined = await waitFor(phone.inbox, (m) => m.type === 'joined')
-  check('telefon: joined sa id "s1" (kod normalizovan na velika slova)', pJoined?.id === 's1', JSON.stringify(pJoined))
+  check('phone: joined with id "s1" (code normalized to uppercase)', pJoined?.id === 's1', JSON.stringify(pJoined))
   const peer = await waitFor(host.inbox, (m) => m.type === 'peer')
-  check('host: peer notifikacija {id:"s1", sid:"sid-abc"}', peer?.id === 's1' && peer?.sid === 'sid-abc', JSON.stringify(peer))
+  check('host: peer notification {id:"s1", sid:"sid-abc"}', peer?.id === 's1' && peer?.sid === 'sid-abc', JSON.stringify(peer))
 
-  // --- rutiranje offer/answer/ice u oba smera ---
+  // --- offer/answer/ice routing both ways ---
   phone.ws.send(JSON.stringify({ type: 'offer', to: 'host', sdp: 'v=0 offer' }))
   const offer = await waitFor(host.inbox, (m) => m.type === 'offer')
-  check('offer: host prima sa from "s1" i sid', offer?.from === 's1' && offer?.sid === 'sid-abc' && offer?.sdp === 'v=0 offer', JSON.stringify(offer))
+  check('offer: host receives with from "s1" and sid', offer?.from === 's1' && offer?.sid === 'sid-abc' && offer?.sdp === 'v=0 offer', JSON.stringify(offer))
   host.ws.send(JSON.stringify({ type: 'answer', to: 's1', sdp: 'v=0 answer' }))
   const answer = await waitFor(phone.inbox, (m) => m.type === 'answer')
-  check('answer: telefon prima sa from "host"', answer?.from === 'host' && answer?.sdp === 'v=0 answer', JSON.stringify(answer))
+  check('answer: phone receives with from "host"', answer?.from === 'host' && answer?.sdp === 'v=0 answer', JSON.stringify(answer))
   host.ws.send(JSON.stringify({ type: 'ice', to: 's1', candidate: 'candidate:1 1 UDP 1 127.0.0.1 5000 typ host' }))
   const ice = await waitFor(phone.inbox, (m) => m.type === 'ice')
-  check('ice: host → telefon rutiran', ice?.candidate?.includes('typ host'), JSON.stringify(ice))
+  check('ice: host → phone routed', ice?.candidate?.includes('typ host'), JSON.stringify(ice))
   phone.ws.send(JSON.stringify({ type: 'ice', to: 'host', candidate: 'candidate:2 1 UDP 1 127.0.0.1 5001 typ host' }))
   const ice2 = await waitFor(host.inbox, (m) => m.type === 'ice')
-  check('ice: telefon → host rutiran (from "s1")', ice2?.from === 's1', JSON.stringify(ice2))
+  check('ice: phone → host routed (from "s1")', ice2?.from === 's1', JSON.stringify(ice2))
 
-  // adresiranje nepostojećeg telefona se tiho ignoriše (nema crash servera)
+  // addressing a non-existent phone is silently ignored (no server crash)
   host.ws.send(JSON.stringify({ type: 'ice', to: 's99', candidate: 'x' }))
   await sleep(200)
-  check('rutiranje na nepostojeći id ne obara server', !server.killed && server.exitCode === null)
+  check('routing to a non-existent id does not kill the server', !server.killed && server.exitCode === null)
 
-  // --- drugi host u istoj sobi: jasno odbijanje ---
+  // --- a second host in the same room: explicit rejection ---
   const host2 = wsOpen('host2')
   await host2.opened
   host2.ws.send(JSON.stringify({ type: 'join', room: 'TEST', role: 'host' }))
   const err = await waitFor(host2.inbox, (m) => m.type === 'error')
-  check('drugi host: error "soba TEST već ima hosta"', /već ima hosta/.test(String(err?.reason)), JSON.stringify(err))
+  check('second host: error "room TEST already has a host"', /already has a host/.test(String(err?.reason)), JSON.stringify(err))
   await host2.closed
-  check('drugi host: socket zatvoren posle odbijanja', true)
-  check('prvi host i dalje u sobi (nema leave za njega)', !(await waitFor(host.inbox, (m) => m.type === 'leave' && m.id === 'host', 300)))
+  check('second host: socket closed after rejection', true)
+  check('first host still in the room (no leave for it)', !(await waitFor(host.inbox, (m) => m.type === 'leave' && m.id === 'host', 300)))
 
-  // --- telefon padne → host dobija leave sa sid ---
+  // --- phone drops → host gets leave with sid ---
   phone.ws.close()
   const leave = await waitFor(host.inbox, (m) => m.type === 'leave')
-  check('telefon pad: host prima leave {id:"s1", sid}', leave?.id === 's1' && leave?.sid === 'sid-abc', JSON.stringify(leave))
+  check('phone drop: host receives leave {id:"s1", sid}', leave?.id === 's1' && leave?.sid === 'sid-abc', JSON.stringify(leave))
 
-  // --- host padne → nova soba sa istim kodom radi čisto (mapa očišćena) ---
+  // --- host drops → a new room with the same code works cleanly (map cleaned) ---
   host.ws.close()
   await sleep(300)
   const host3 = wsOpen('host3')
   await host3.opened
   host3.ws.send(JSON.stringify({ type: 'join', room: 'TEST', role: 'host' }))
   const j3 = await waitFor(host3.inbox, (m) => m.type === 'joined')
-  check('posle raspada sobe: novi host može da je otvori', j3?.id === 'host', JSON.stringify(j3))
+  check('after the room fell apart: a new host can open it', j3?.id === 'host', JSON.stringify(j3))
   host3.ws.close()
 
-  // --- host otišao, telefon u sobi dobija leave za hosta ---
+  // --- host leaves, a phone in the room gets leave for the host ---
   const host4 = wsOpen('host4')
   await host4.opened
   host4.ws.send(JSON.stringify({ type: 'join', room: 'KRAJ', role: 'host' }))
@@ -120,21 +120,21 @@ try {
   await waitFor(phone4.inbox, (m) => m.type === 'joined')
   host4.ws.close()
   const leaveHost = await waitFor(phone4.inbox, (m) => m.type === 'leave')
-  check('host pad: telefon dobija leave {id:"host"}', leaveHost?.id === 'host', JSON.stringify(leaveHost))
+  check('host drop: phone receives leave {id:"host"}', leaveHost?.id === 'host', JSON.stringify(leaveHost))
   phone4.ws.close()
 
-  // --- neispravan kod sobe ---
+  // --- invalid room code ---
   const bad = wsOpen('bad')
   await bad.opened
   bad.ws.send(JSON.stringify({ type: 'join', room: 'X', role: 'phone' }))
   const badErr = await waitFor(bad.inbox, (m) => m.type === 'error')
-  check('neispravan kod sobe: error', /neispravan kod/.test(String(badErr?.reason)), JSON.stringify(badErr))
+  check('invalid room code: error', /invalid room code/.test(String(badErr?.reason)), JSON.stringify(badErr))
 } finally {
   server.kill('SIGTERM')
   await sleep(200)
   if (!server.killed) server.kill('SIGKILL')
 }
 
-console.log(fail.length === 0 ? `\nPASS ${pass}/${pass}` : `\nFAIL: ${fail.join('; ')} (prošlo ${pass})`)
-if (serverLog.includes('Error')) console.log('\n--- server log (može sadržati bezazlene stvari) ---\n' + serverLog)
+console.log(fail.length === 0 ? `\nPASS ${pass}/${pass}` : `\nFAIL: ${fail.join('; ')} (${pass} passed)`)
+if (serverLog.includes('Error')) console.log('\n--- server log (may contain harmless output) ---\n' + serverLog)
 process.exit(fail.length === 0 ? 0 : 1)

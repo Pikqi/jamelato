@@ -1,14 +1,14 @@
-// Tap-test statistika (faza 4), čista logika bez DOM-a — testabilna iz
-// node-a. Host za svaki note-on dok metronom radi računa grešku tapa
-// protiv najbližeg beat-a na zidnom satu (telefonsko t prebačeno na host
-// sat Cristianovim ofsetom), presavijenu u ±interval/2.
+// Tap test statistics: pure logic, no DOM — testable from node.
+// For every note-on while the metronome runs, the host computes the tap
+// error against the nearest beat on the wall clock (phone t mapped onto
+// the host clock with Cristian's offset), folded into ±interval/2.
 
 import { median, quantile } from './stats.ts'
 
 /**
- * Greška tapa protiv najbližeg beat-a u ms, presavijena u
- * (−interval/2, interval/2]. beat0WallMs je prvi beat na zidnom satu,
- * ostali su na beat0WallMs + i·intervalMs.
+ * Tap error against the nearest beat in ms, folded into
+ * (−interval/2, interval/2]. beat0WallMs is the first beat on the wall
+ * clock; the rest are at beat0WallMs + i·intervalMs.
  */
 export function tapError(tapWallMs: number, beat0WallMs: number, intervalMs: number): number {
   const phase = (tapWallMs - beat0WallMs) % intervalMs
@@ -18,14 +18,14 @@ export function tapError(tapWallMs: number, beat0WallMs: number, intervalMs: num
 
 export interface TapSummary {
   n: number
-  /** Mediana potpisane greške (ms) — konstantan šift (npr. izlazna
-   *  latencija zvučne kartice) se vidi ovde. */
+  /** Median of the signed error (ms) — a constant shift (e.g. sound card
+   *  output latency) shows up here. */
   med: number
-  /** p95 apsolutne greške (ms) — "koliko najgore kasni". */
+  /** p95 of the absolute error (ms) — "how bad the worst is". */
   p95abs: number
 }
 
-/** Raspodela greške po klijentu: klizni prozor + histogram po klasicama. */
+/** Per-client error distribution: sliding window + histogram bins. */
 export class TapStats {
   private readonly errors: number[] = []
   private readonly wins: number
@@ -34,7 +34,7 @@ export class TapStats {
     this.wins = wins
   }
 
-  /** Greška u ms; null/ne-konačno se ignoriše (nema još ofseta itd.). */
+  /** Error in ms; null/non-finite is ignored (no offset yet etc.). */
   push(err: number | null): void {
     if (err === null || !Number.isFinite(err)) return
     this.errors.push(err)
@@ -57,18 +57,18 @@ export class TapStats {
 }
 
 export interface TapHistogram {
-  /** Broj tapova po klasi, od `from` (uključivo) u koracima `bucketMs`. */
+  /** Taps per bin, from `from` (inclusive) in `bucketMs` steps. */
   bins: number[]
   from: number
   bucketMs: number
-  /** Ukupno uzoraka u histogramu (može biti < values.length ako neko
-   *  padne van opsega — za POC je ±raspon intervala dovoljan). */
+  /** Total samples in the histogram (can be < values.length if some fall
+   *  out of range — ±the interval range is enough here). */
   count: number
 }
 
 /**
- * Histogram grešaka: ±halfRangeMs oko nule, klase po bucketMs.
- * Podrazumevano ±300 ms / 25 ms = 24 klase (pola intervala na 100 BPM).
+ * Error histogram: ±halfRangeMs around zero, buckets of bucketMs.
+ * Default ±300 ms / 25 ms = 24 bins (half the interval at 100 BPM).
  */
 export function tapHistogram(
   values: readonly number[],

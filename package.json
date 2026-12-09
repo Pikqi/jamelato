@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node dev.mjs",
+    "dev": "node scripts/dev.mjs",
     "build": "vite build",
-    "start": "node --experimental-strip-types signaling.ts",
+    "start": "node --experimental-strip-types src/server/signaling.ts",
     "check": "tsc --noEmit"
   },
   "devDependencies": {

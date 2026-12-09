@@ -1,10 +1,9 @@
 import { defineConfig } from 'vite'
 
-// Dev: vite servira stranice na :5173 i proksira /sig na signalizacioni
-// server (port 3001). Prod: `vite build` pravi dist/, koji signaling.ts
-// servira sam na :3001 (statika + signalizacija iza istog porekla).
-// Referentni WS POC (server.ts + /ws) ostaje netaknut ali se više ne
-// uključuje u dev — WebRTC grana ne koristi hub na serveru.
+// Dev: vite serves the pages on :5173 and proxies /sig to the signaling
+// server (port 3001). Prod: `vite build` produces dist/, which the
+// signaling server serves itself on :3001 (statics + signaling behind one
+// origin).
 export default defineConfig({
   build: {
     rollupOptions: {

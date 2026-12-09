@@ -1,12 +1,12 @@
-// Audio motor (faza 2). Jedan AudioContext na host tabu, polifoni
-// subtraktivni sinti: saw → lowpass → ADSR, jedan glas po note id-u
-// po igraču. x → visina preko dve oktave, y → cutoff filtera.
-// Lookahead šeduler se diže uz context; metronom (faza 4) se kači na
-// onScheduleWindow, a njegov klik sintetizuje Engine.click().
+// Audio engine. One AudioContext in the host tab, a polyphonic
+// subtractive synth: saw → lowpass → ADSR, one voice per note id per
+// player. x → pitch over two octaves, y → filter cutoff.
+// The lookahead scheduler starts with the context; the metronome hooks
+// into onScheduleWindow, and its click is synthesized by Engine.click().
 
 import { LookaheadScheduler, type SchedulerIO } from './scheduler.ts'
 
-// --- čista mapiranja (testabilna iz node-a) ---
+// --- pure mappings (testable from node) ---
 
 /** x ∈ [0,1] → 110–440 Hz (A2–A4, dve oktave, sirovo — bez kvantizacije). */
 export function xToFreq(x: number): number {
@@ -27,7 +27,7 @@ const RELEASE = 0.18 // s
 const VOICE_GAIN = 0.18
 const MAX_VOICES = 24
 
-// --- Web Audio deo ---
+// --- Web Audio part ---
 
 interface Voice {
   osc: OscillatorNode
@@ -40,18 +40,18 @@ export class Engine {
   private master: GainNode | null = null
   private compressor: DynamicsCompressorNode | null = null
   private scheduler: LookaheadScheduler | null = null
-  /** playerId:noteId → glas; Map čuva redosled ubacivanja (žrtvovanje najstarijeg). */
+  /** playerId:noteId → voice; the Map keeps insertion order (oldest is sacrificed). */
   private readonly voices = new Map<string, Voice>()
-  /** Hook za fazu 4: šeduluj šta treba unutar prozora [fromMs, toMs) na audio satu. */
+  /** Hook: schedule what is needed within [fromMs, toMs) on the audio clock. */
   onScheduleWindow: ((fromMs: number, toMs: number) => void) | null = null
 
-  /** Gradi AudioContext tek kad treba (prvi note / gest) i diže šeduler. */
+  /** Creates the AudioContext only when needed (first note / gesture) and starts the scheduler. */
   ensure(): AudioContext | null {
     if (this.ctx) return this.ctx
     try {
       this.ctx = new AudioContext({ latencyHint: 'interactive' })
     } catch {
-      return null // nema Web Audio (čudan browser?) — POC host to ne preživljava
+      return null // no Web Audio — the host cannot work without it
     }
     const ctx = this.ctx
     this.compressor = ctx.createDynamicsCompressor()
@@ -102,8 +102,8 @@ export class Engine {
     return this.voices.has(`${playerId}:${id}`)
   }
 
-  /** Id-ovi nota igrača koje su trenutno dole — za held heartbeat proveru
-   *  u host.ts (glas bez potvrde 2 s se pušta: off se izgubio). */
+  /** Ids of the player's currently held notes — for the held heartbeat
+   *  check in host.ts (a voice unconfirmed for 2 s is released: its off was lost). */
   activeIds(playerId: string): string[] {
     const prefix = `${playerId}:`
     const out: string[] = []
@@ -117,7 +117,7 @@ export class Engine {
     const ctx = this.ensure()
     if (!ctx || !this.compressor) return
     const key = `${playerId}:${id}`
-    this.killVoice(key) // dupli on: brzi release starog, novi glas
+    this.killVoice(key) // duplicate on: quick-release the old voice, start a new one
     if (this.voices.size >= MAX_VOICES) {
       const oldest = this.voices.keys().next().value
       if (oldest !== undefined) this.killVoice(oldest)
@@ -139,7 +139,7 @@ export class Engine {
     this.voices.set(key, { osc, filter, gain })
   }
 
-  /** Prst se povlači: glajd visine + novi cutoff, bez resetovanja ADSR-a. */
+  /** Finger dragging: pitch glide + new cutoff, without resetting the ADSR. */
   noteMove(playerId: string, id: string, x: number, y: number): void {
     const v = this.voices.get(`${playerId}:${id}`)
     if (!v || !this.ctx) return
@@ -152,15 +152,15 @@ export class Engine {
     this.killVoice(`${playerId}:${id}`)
   }
 
-  /** Svi glasovi igrača (pad telefona) ili sve (kill switch kasnije). */
+  /** All of a player's voices (phone drop) or all voices. */
   releaseAll(playerId?: string): void {
     for (const key of [...this.voices.keys()]) {
       if (playerId === undefined || key.startsWith(`${playerId}:`)) this.killVoice(key)
     }
   }
 
-  /** Metronomski klik (faza 4): kratki square blip na audio vremenu atSec
-   *  (u s), akcenut (prvi u taktu) je viši i glasniji. */
+  /** Metronome click: a short square blip at audio time atSec (in s);
+   *  the accent (first in the bar) is higher and louder. */
   click(atSec: number, accent = false): void {
     const ctx = this.ensure()
     if (!ctx || !this.compressor) return
@@ -186,7 +186,7 @@ export class Engine {
       v.gain.gain.setTargetAtTime(0, now, RELEASE / 3)
       v.osc.stop(now + RELEASE + 0.05)
     } catch {
-      // čvor već zagušen — nebitno
+      // node already torn down — irrelevant
     }
   }
 }

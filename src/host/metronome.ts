@@ -1,12 +1,12 @@
-// Metronom (faza 4): čista logika bez DOM-a i Web Audio-a — klik se
-// sintetizuje u engine-u, šedulovanje se nadovezuje na lookahead
-// šeduler preko scheduleWindow(from, to) na audio satu.
+// Metronome: pure logic, no DOM or Web Audio — the click is synthesized
+// in the engine, scheduling hooks into the lookahead scheduler through
+// scheduleWindow(from, to) on the audio clock.
 //
-// Dva sata: beat-i žive na audio satu (ctx.currentTime), a tap-test
-// poredi prst protiv zvučnog trenutka na zidnom satu (Date.now()).
-// `start()` jednom uhvati epohu (zidno − audio) i od tada važi
-//   beatWallMs = epochMs + beatAudioMs
-// (oba sata na hostu, ista epoha kao telefon — vidi stats.ts).
+// Two clocks: beats live on the audio clock (ctx.currentTime), while the
+// tap test compares the finger against the audible moment on the wall
+// clock (Date.now()). `start()` captures the epoch (wall − audio) once
+// and from then on: beatWallMs = epochMs + beatAudioMs
+// (both clocks on the host, same epoch as the phone — see stats.ts).
 
 export interface MetronomeIO {
   /** Audio sat u ms (na hostu: ctx.currentTime * 1000). */

@@ -1,17 +1,19 @@
-// Hub (faza 2): logika iz POC server.ts seli u host tab. Jedan
-// RTCPeerConnection po telefonu; signalizacija se koristi samo da se
-// veza uspostavi (offer/answer/ICE) i kad nešto padne.
+// Hub: one RTCPeerConnection per phone, living in the host tab.
+// Signaling is only used to establish the connection (offer/answer/ICE)
+// and to recover from drops.
 //
-//  - telefonu dodeljuje playerId (p1, p2, ...) čim krene uspostava veze
-//  - sve poruke sa telefona prosleđuje hostu sa ubačenim playerId
-//  - poruke hosta sa playerId rutira tom telefonu (npr. pong), inače broadcast
-//  - kad veza padne (kanal se zatvorio, ICE fail, heartbeat ćutanje),
-//    hostu javlja {"type":"bye","playerId":...} — kao sto je server slao
-//  - dedup po sid: telefon koji je izgubio samo signalizaciju (P2P živi)
-//    ne dobija novi peer, samo se preusmeri rutiranje za novi soket
+//  - assigns a playerId (p1, p2, ...) to each phone as soon as its
+//    connection setup starts
+//  - forwards every phone message to the host with playerId attached
+//  - routes host messages with a playerId to that phone (e.g. pong),
+//    otherwise broadcasts
+//  - when a connection dies (channel closed, ICE failure, heartbeat
+//    silence), reports {"type":"bye","playerId":...} to the host
+//  - dedups by sid: a phone that lost only its signaling (P2P alive) gets
+//    no new peer — routing just switches to the new socket
 //
-// Faza 3: getStats() anketiranje (1 Hz) po vezi — RTT para kandidata i
-// brojači data kanala — izloženo kroz stats(playerId) za dashboard.
+// getStats() is polled once per second for RTT and data-channel counters,
+// exposed through stats(playerId) for the dashboard.
 
 import type { AnyMsg, ToHostMsg } from '../shared/protocol'
 import { SigClient, type SigMsg } from '../shared/sig'
@@ -26,21 +28,21 @@ import {
   trySend,
 } from '../shared/rtc'
 
-/** Šta host dobija od getStats() po vezi (faza 3). */
+/** Per-connection snapshot of what getStats() returns. */
 export interface RtcStats {
-  /** RTT izabranih ICE kandidata u ms (candidate-pair.currentRoundTripTime). */
+  /** RTT of the selected ICE candidate pair in ms. */
   rttMs: number | null
-  /** Brojači po data kanalu: poslato/primljeno poruka. */
+  /** Data-channel counters: messages sent/received. */
   sent: number
   received: number
-  /** ICE stanje veze za prikaz. */
+  /** ICE connection state, for display. */
   ice: string
 }
 
 interface Peer {
   playerId: string
   sid: string
-  /** id telefona u signalizacionoj sobi (menja se kad se telefon javi ponovo) */
+  /** Phone's id in the signaling room (changes when the phone re-joins) */
   sigId: string
   pc: RTCPeerConnection
   ctrl: RTCDataChannel
@@ -50,26 +52,26 @@ interface Peer {
   stats: RtcStats
 }
 
-const PING_TIMEOUT_MS = 3000 // telefon kuca ping na 150 ms — 3 s ćutanja = mrtav
+const PING_TIMEOUT_MS = 3000 // phones ping every 150 ms — 3 s of silence is dead
 
 export interface HubIO {
   onMessage: (msg: AnyMsg) => void
   onStatus: (up: boolean) => void
-  /** Dijagnostika (signalizacione greške, ICE candidate tipovi…). */
+  /** Diagnostics (signaling errors, ICE candidate types...). */
   log?: (line: string) => void
 }
 
-const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' // bez 0O1IL
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' // no 0O1IL
 
-/** sessionStorage ključ za kod sobe — po tab-u, ne globalno. */
+/** sessionStorage key for the room code — per tab, not global. */
 const CODE_KEY = 'elato-room-code'
 
-/** Kod sobe: pamti se po tab-u (sessionStorage) da reload host taba NE
- *  pravi novu sobu — host se javlja starom kodu, a telefoni se kroz
- *  signalizacioni reconnect (~2 s) sami vraćaju u istu sobu. Novi tab
- *  (novi sessionStorage) dobija novi kod. Trka sa starim socket-om na
- *  reloadu (server još vidi starog hosta) rešava se na serveru: error
- *  "već ima hosta" + auto-retry signalizacije na 2 s. */
+/** Room code persisted per tab (sessionStorage) so that reloading the
+ *  host tab does NOT create a new room — the host re-joins the old code
+ *  and the phones find their way back via signaling reconnect (~2 s).
+ *  A new tab (fresh sessionStorage) gets a new code. The reload race with
+ *  the stale socket (the server still sees the old host) is settled on
+ *  the server: "already has a host" error + signaling auto-retry. */
 function pickRoomCode(alphabet: string): string {
   let saved: string | null = null
   try {
@@ -85,15 +87,15 @@ function pickRoomCode(alphabet: string): string {
   try {
     sessionStorage.setItem(CODE_KEY, code)
   } catch {
-    // sessionStorage nedostupan — kod samo neće preživeti reload
+    // sessionStorage unavailable — the code just won't survive a reload
   }
   return code
 }
 
 export class HostBus {
-  /** Kod sobe — host ga generiše i prikazuje kao QR (plan faza 2/5). */
+  /** Room code — generated here, shown as a QR code. */
   readonly roomCode: string
-  onOpen: (() => void) | null = null // host nema šta da radi na "open" — rezervisano API-ju
+  onOpen: (() => void) | null = null // nothing to do on "open" — reserved for API symmetry
 
   private readonly sig: SigClient
   private readonly peers = new Map<string, Peer>() // playerId → peer
@@ -120,12 +122,12 @@ export class HostBus {
     this.logSink = io.log ?? null
   }
 
-  /** Dijagnostika iz hub-a ide u log host taba (host.ts). */
+  /** Hub diagnostics go to the host tab log (host.ts). */
   setLog(fn: (line: string) => void): void {
     this.logSink = fn
   }
 
-  /** URL koji ide u QR: telefon čita sobu iz #hash-a. */
+  /** URL for the QR code: the phone reads the room from the #hash. */
   get joinUrl(): string {
     return `${location.origin}/play#${this.roomCode}`
   }
@@ -155,13 +157,13 @@ export class HostBus {
       try {
         p.pc.close()
       } catch {
-        // već zatvoren
+        // already closed
       }
     }
     this.peers.clear()
   }
 
-  /** Poslednji getStats() snapshot za igrača (faza 3), ili null. */
+  /** Latest getStats() snapshot for a player, or null. */
   stats(playerId: string): RtcStats | null {
     return this.peers.get(playerId)?.stats ?? null
   }
@@ -173,8 +175,8 @@ export class HostBus {
   // ---------- signalizacija ----------
 
   private status(): void {
-    // "gore" = signalizacija živi ILI bilo koja P2P veza živi
-    // (pad signalizacije ne ubija svirku, plan: rizici)
+    // "up" = signaling is alive OR any P2P connection is alive
+    // (signaling going down does not stop the jam)
     this.io.onStatus(this.sigUp || this.peers.size > 0)
   }
 
@@ -206,9 +208,10 @@ export class HostBus {
         return
       }
       case 'leave': {
-        // soket telefona je pao, ali P2P možda živi (telefon se javlja ponovo
-        // sa istim sid kroz ~2 s) — samo skidamo rutiranje; ako je stvarno
-        // mrtav, watchdog (heartbeat) ili close event odrade ostalo
+        // the phone's signaling socket dropped, but P2P may be alive (the
+        // phone re-joins with the same sid within ~2 s) — only remove the
+        // routing; if it is really dead, the watchdog or close event
+        // finishes the job
         this.bySigId.delete(String(m.id))
         return
       }
@@ -217,7 +220,7 @@ export class HostBus {
     }
   }
 
-  /** Signalizacija (re)otvorena → javi se sobi. */
+  /** Signaling (re)opened → join the room. */
   private sigOpen(): void {
     this.sig.send({ type: 'join', room: this.roomCode, role: 'host' })
   }
@@ -225,7 +228,7 @@ export class HostBus {
   private onPeer(sigId: string, sid: string): void {
     const existing = this.bySid.get(sid)
     if (existing && existing.pc.connectionState !== 'failed') {
-      // samo tihi reconnect signalizacije — preusmeri rutiranje
+      // just a silent signaling reconnect — switch the routing
       this.bySigId.delete(existing.sigId)
       existing.sigId = sigId
       this.bySigId.set(sigId, existing)
@@ -262,7 +265,7 @@ export class HostBus {
       }
       if (typeof msg.type !== 'string') return
       if (msg.type === 'hello') {
-        // hub javlja telefonu playerId (welcome, plan protokol)
+        // tell the phone its playerId (welcome)
         trySend(peer.ctrl, { type: 'welcome', playerId })
       }
       this.io.onMessage({ ...msg, playerId } as ToHostMsg)
@@ -293,7 +296,7 @@ export class HostBus {
     this.status()
   }
 
-  /** Veza pala (kanal/ICE/watchdog) → bye ka host logici, počisti sve. */
+  /** Connection died (channel/ICE/watchdog) → bye to the host logic and cleanup. */
   private destroy(peer: Peer): void {
     if (!this.peers.has(peer.playerId)) return
     this.peers.delete(peer.playerId)
@@ -304,14 +307,14 @@ export class HostBus {
     try {
       peer.pc.close()
     } catch {
-      // već zatvoren
+      // already closed
     }
     this.io.onMessage({ type: 'bye', playerId: peer.playerId })
     this.status()
   }
 
-  /** Telefon kuca ping na 150 ms (heartbeat); ćutanje od 3 s = mrtav peer
-   *  (i pokriva tab koji je zaspao a da close event nije došao). */
+  /** Phones ping every 150 ms (heartbeat); 3 s of silence = dead peer
+   *  (also covers a tab that fell asleep without a close event). */
   private watchdog(): void {
     const now = Date.now()
     for (const peer of [...this.peers.values()]) {
@@ -322,7 +325,7 @@ export class HostBus {
     }
   }
 
-  // ---------- getStats() (faza 3) ----------
+  // ---------- getStats() polling ----------
 
   private async pollStats(): Promise<void> {
     for (const peer of this.peers.values()) {
@@ -353,7 +356,7 @@ export class HostBus {
         })
         peer.stats = { rttMs, sent, received, ice: peer.pc.iceConnectionState }
       } catch {
-        // izveštaj nedostupan (veza se baš gasi) — zadrži staro
+        // report unavailable (connection is closing) — keep the old one
       }
     }
   }

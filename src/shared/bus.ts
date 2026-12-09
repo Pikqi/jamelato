@@ -1,13 +1,12 @@
-// Transport (faza 2, WebRTC grana): isti API kao stari WS bus —
+// Transport: same API as a plain message bus —
 //   new Bus(isHost, onMessage, onStatus) · onOpen · connect/send/close
-// — ali iza je WebRTC umesto WebSocket-a (PLAN-WEBRTC.md):
-//   - signalizacija (/sig, samo uspostava + reconnect)
-//   - P2P data channel-i: ctrl (ordered/reliable) + events (unordered,
+// — backed by WebRTC instead of a WebSocket:
+//   - signaling (/sig, setup + reconnect only)
+//   - P2P data channels: ctrl (ordered/reliable) + events (unordered,
 //     maxRetransmits: 0)
 //
-// phone.ts, engine.ts, dashboard.ts se ne diraju — razlika je tu.
-// Host strana hub logike živi u src/host/hub.ts (HostBus); telefon je
-// ovde (PhoneBus) jer je jedna veza i nema šta da rutiira.
+// The host side of the hub lives in src/host/hub.ts (HostBus); the phone
+// is here (PhoneBus) since it has a single connection and nothing to route.
 
 import type { AnyMsg } from './protocol'
 import { HostBus } from '../host/hub'
@@ -21,7 +20,7 @@ import {
 } from './rtc'
 import { SigClient, type SigMsg } from './sig'
 
-/** Zajednički oblik implementacija — struktura, bez nasleđivanja (nema ciklusa uvoza). */
+/** Shared shape of both implementations — structure, no inheritance (avoids an import cycle). */
 interface BusImpl {
   onOpen: (() => void) | null
   connect(): void
@@ -29,7 +28,7 @@ interface BusImpl {
   close(): void
 }
 
-/** Kod sobe iz #hash-a telefona (/play#AB12; QR daje taj URL). */
+/** Room code from the phone's #hash (/play#AB12; the QR carries that URL). */
 function roomFromHash(): string {
   return decodeURIComponent(location.hash.replace(/^#/, '')).trim().toUpperCase()
 }
@@ -59,8 +58,8 @@ export class Bus {
     return this.impl instanceof HostBus ? this.impl : null
   }
 
-  /** E2E/debug proba (telefon): prekini SAMO signalizacioni socket —
-   *  P2P veza ostaje, pa se telefon tiho javlja ponovo istim sid-om. */
+  /** E2E/debug probe (phone): kill ONLY the signaling socket — the P2P
+   *  connection stays, and the phone quietly re-joins with the same sid. */
   killSignal(): void {
     if (this.impl instanceof PhoneBus) this.impl.killSignal()
   }
@@ -78,7 +77,7 @@ export class Bus {
   }
 }
 
-// ---------- telefon ----------
+// ---------- phone ----------
 
 interface PeerChannels {
   pc: RTCPeerConnection
@@ -98,7 +97,7 @@ export class PhoneBus implements BusImpl {
   private roomTimer: ReturnType<typeof setTimeout> | null = null
   private pongTimer: ReturnType<typeof setInterval> | null = null
   private lastPong = 0
-  /** za e2e/debug: signalizacione poruke od servera (error/…) */
+  /** for e2e/debug: signaling messages from the server (error/…) */
   onSigNote: ((line: string) => void) | null = null
 
   constructor(
@@ -108,8 +107,8 @@ export class PhoneBus implements BusImpl {
     this.sig = new SigClient(
       (m) => this.onSig(m),
       () => {
-        // signalizacija pala — P2P (ako živi) ne diramo, server će javiti
-        // hostu leave; javimo se ponovo kad se socket digne
+        // signaling down — P2P (if alive) is untouched, the server tells
+        // the host about the leave; we re-join once the socket is back
       },
     )
     this.sig.onOpen = () => {
@@ -120,9 +119,9 @@ export class PhoneBus implements BusImpl {
   connect(): void {
     this.waitRoom()
     this.pongTimer = setInterval(() => {
-      // telefon kuca ping na 150 ms (phone.ts) — ako ništa ne dolazi
-      // 3 s, veza je tiho umrla (tab bio suspendovan i sl.): ne čekamo
-      // close event nego idemo iz početka kroz signalizaciju
+      // the phone pings every 150 ms (phone.ts) — if nothing arrives for
+      // 3 s, the connection died silently (suspended tab etc.): instead of
+      // waiting for a close event, start over through signaling
       if (this.up && this.lastPong !== 0 && Date.now() - this.lastPong > 3000) {
         this.teardown()
       }
@@ -147,19 +146,19 @@ export class PhoneBus implements BusImpl {
       try {
         this.peer.pc.close()
       } catch {
-        // već zatvoren
+        // already closed
       }
       this.peer = null
     }
   }
 
-  /** E2E/debug proba: prekini samo signalizaciju (socket close → auto
-   *  reconnect za 2 s) — P2P veza i sid ostaju, host dedupuje po sid-u. */
+  /** E2E/debug probe: kill only the signaling (socket close → auto
+   *  reconnect in 2 s) — the P2P connection and sid stay; the host dedups by sid. */
   killSignal(): void {
     this.sig.reconnect()
   }
 
-  /** Bez koda sobe nema ničega — čekamo da se u URL-u pojavi #KOD. */
+/** Without a room code there is nothing to do — wait for #CODE in the URL. */
   private waitRoom(): void {
     if (this.closed) return
     if (roomFromHash() !== '') {
@@ -182,7 +181,7 @@ export class PhoneBus implements BusImpl {
         return
       }
       case 'leave':
-        // host je otišao — soba je mrtva, veza nema smisla
+        // the host is gone — the room is dead, the connection is pointless
         this.teardown()
         return
       case 'error':
@@ -193,15 +192,15 @@ export class PhoneBus implements BusImpl {
     }
   }
 
-  /** Offer od hosta: pravi PC, odgovara, veže oba kanala. */
+/** Offer from the host: create the PC, answer, wire both channels. */
   private startPeer(sdp: string): void {
-    // dupli offer (host tab reload?) — isključi starog pre novog
+    // duplicate offer (host tab reload?) — shut down the old one first
     if (this.peer) {
       this.onStatus(false)
       try {
         this.peer.pc.close()
       } catch {
-        // već zatvoren
+        // already closed
       }
       this.peer = null
     }
@@ -224,8 +223,8 @@ export class PhoneBus implements BusImpl {
         }
       }
       ch.onclose = () => {
-        // ctrl je nosilac veze — njegov kraj znači kraj svirke;
-        // events kanal je unreliable i host ga ne zatvara posebno
+        // ctrl carries the connection — its end means the jam is over;
+        // the events channel is unreliable and not closed separately
         if (ch.label === 'ctrl') this.teardown()
       }
       ch.onopen = () => this.maybeLinkUp(peer)
@@ -249,7 +248,7 @@ export class PhoneBus implements BusImpl {
   }
 
   private maybeLinkUp(peer: PeerChannels): void {
-    // oba kanala moraju biti gore pre prvog hello/ping
+    // both channels must be up before the first hello/ping
     if (peer.ctrl?.readyState === 'open' && peer.events?.readyState === 'open') {
       this.linkUp(peer)
     }
@@ -260,22 +259,23 @@ export class PhoneBus implements BusImpl {
     this.up = true
     this.lastPong = Date.now()
     this.onStatus(true)
-    this.onOpen?.() // phone.ts ovde šalje hello + prvi ping
+    this.onOpen?.() // phone.ts sends hello + the first ping here
   }
 
-  /** Veza pala: PC se ne obnavlja — telefon ide ponovo kroz signalizaciju
-   *  (novi socket → novi join → host pravi novi offer; ~1–2 s ICE/DTLS). */
+  /** Connection down: the PC is not revived — the phone goes through
+   *  signaling again (new socket → new join → the host makes a new offer;
+   *  ~1–2 s of ICE/DTLS). */
   private teardown(): void {
     if (this.peer) {
       try {
         this.peer.pc.close()
       } catch {
-        // već zatvoren
+        // already closed
       }
       this.peer = null
     }
     this.up = false
     this.onStatus(false)
-    if (!this.closed) this.sig.reconnect() // close → auto-reconnect za 2 s
+    if (!this.closed) this.sig.reconnect() // close → auto-reconnect in 2 s
   }
 }

@@ -1,10 +1,10 @@
-// Signalizacioni klijent (faza 2): WebSocket do /sig uz isti prost
-// auto-reconnect kao stari WS bus (pokušaj na svakih 2 s).
+// Signaling client: WebSocket to /sig with plain auto-reconnect
+// (retry every 2 s).
 //
-// Uloga signalizacije je samo uspostava i reconnect veze: offer/answer/ICE
-// dok kanali ne oglene, posle toga server ne vidi saobraćaj. Pad
-// signalizacije dok P2P živi ne dira podatke — pozivaoc (bus/hub) odlučuje
-// šta znači "veza gore/dole".
+// Signaling only sets up and reconnects the P2P connection: offer/answer/
+// ICE until the channels are open, after which the server sees no traffic.
+// Signaling going down while P2P is alive does not touch data — the caller
+// (bus/hub) decides what "connection up/down" means.
 
 export interface SigMsg {
   type: string
@@ -16,12 +16,12 @@ export class SigClient {
   private closed = false
   private retryTimer: ReturnType<typeof setTimeout> | null = null
 
-  /** Poziva se na svako (ponovno) otvaranje — tu treba poslati join. */
+  /** Called on every (re)open — this is where join belongs. */
   onOpen: (() => void) | null = null
 
   constructor(
     private readonly onMessage: (msg: SigMsg) => void,
-    /** Signalizacija pala (i pokušava ponovo sama za 2 s). */
+    /** Signaling is down (and retries on its own after 2 s). */
     private readonly onDown: () => void,
   ) {}
 
@@ -45,12 +45,12 @@ export class SigClient {
         const msg = JSON.parse(e.data as string)
         if (typeof msg === 'object' && msg !== null) this.onMessage(msg)
       } catch {
-        // ne-JSON: ignoriši
+        // not JSON: ignore
       }
     }
   }
 
-  /** Svaki ponovni join mora iz novog soketa (server pamti join po soketu). */
+  /** Every re-join must go through a fresh socket (the server tracks joins per socket). */
   reconnect(): void {
     this.ws?.close()
   }

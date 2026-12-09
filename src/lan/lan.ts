@@ -1,16 +1,17 @@
-// LAN test (faza 0, PLAN-WEBRTC.md): sirove brojke za go/no-go presudu.
+// LAN measurement tool: raw numbers for the go/no-go call on the target
+// network.
 //
-//  - RTCPeerConnection BEZ STUN/TURN — da vidimo da ICE 'host' kandidati
-//    (mDNS *.local) prolaze sami na ciljnoj mreži; svi kandidati se loguju
-//  - ping preko data channel-a (telefon → host → odgovor) na izabranom
-//    kanalu: ctrl (ordered/reliable) ili events (unordered, maxRetransmits 0)
-//  - RTT uzorci: min/mediana/p95/max + poslato/primljeno (gubitak na
-//    unreliable kanalu je vidljiv i merljiv)
+//  - RTCPeerConnection WITHOUT STUN/TURN — checks whether ICE 'host'
+//    candidates (mDNS *.local) work on their own; all candidates are logged
+//  - ping over a data channel (phone → host → reply) on the selected
+//    channel: ctrl (ordered/reliable) or events (unordered, maxRetransmits 0)
+//  - RTT samples: min/median/p95/max + sent/received (loss on the
+//    unreliable channel is visible and measurable)
 //
-// Signalizaciju koristi istu kao aplikacija (/sig), ali P2P je potpuno
-// istovetan onome u igri: bez servera za adrese, dva kanala po vezi.
-// Parametri iz URL-a (?role=phone&room=AB12&channel=events&rate=50&
-// duration=10&autostart=1) — za ručno merenje i za e2e test.
+// Uses the same signaling as the app (/sig), but the P2P setup is exactly
+// the one in the game: no address servers, two channels per connection.
+// Parameters come from the URL (?role=phone&room=AB12&channel=events&rate=50&
+// duration=10&autostart=1) — for manual measurement and the e2e test.
 
 import {
   CH_CTRL,
@@ -105,7 +106,7 @@ export class LanTest {
     log(`signalizacija: povezujem se (soba ${room}, ${this.isHost ? 'host' : 'telefon'})`)
     this.sig.connect()
     if (!this.isHost) {
-      // telefon meri; host samo odgovara (i loguje kandidate)
+      // the phone measures; the host only replies (and logs candidates)
     }
   }
 
@@ -145,7 +146,7 @@ export class LanTest {
   }
 
   private logCandidate(c: RTCIceCandidate): void {
-    // faza 0: da li su host kandidati mDNS (*.local)? da li ih ima uopšte?
+    // are the host candidates mDNS (*.local)? are there any at all?
     const parts = c.candidate.split(' ')
     const typ = parts[parts.length - 1] === 'typ' ? '?' : parts[7] ?? '?'
     const addr = parts[4] ?? '?'
@@ -204,14 +205,14 @@ export class LanTest {
       .catch((e) => log(`offer greška: ${String(e)}`))
   }
 
-  /** Telefon: primi offer, odgovori. Kanali se kače tek kad stignu
-   *  (ondatachannel) — wire() na njih ne sme da dira pre toga. */
+  /** Phone: receive the offer, reply. Channels are wired only once they
+   *  arrive (ondatachannel) — wire() must not touch them before that. */
   private acceptOffer(sdp: string): void {
     if (this.peer) {
       try {
         this.peer.pc.close()
       } catch {
-        // već zatvoren
+        // already closed
       }
     }
     const pc = newPeerConnection()
@@ -232,7 +233,7 @@ export class LanTest {
         this.maybeStartRun(peer)
       }
     }
-    // wire() bez kanala: samo ICE i connection state
+    // wire() without channels: ICE and connection state only
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
         this.logCandidate(ev.candidate)
@@ -268,8 +269,8 @@ export class LanTest {
     }
     if (msg.type === 'lanping') {
       this.hostPings++
-      // odgovor na istom kanalu, ali sa PROMENJENIM tipom — vraćanje istog
-      // tipa pravi beskonačnu ping-pong petlju između strana
+      // reply on the same channel, but with a CHANGED type — echoing the
+      // same type would create an infinite ping-pong loop between the sides
       trySend(ch, { ...msg, type: 'lanpong' })
     } else if (msg.type === 'lanpong') {
       const t = msg.t as number
@@ -278,8 +279,8 @@ export class LanTest {
     }
   }
 
-  /** Merenje starta tek kad je izabrani kanal otvoren (a ne na 'connected' —
-   *  kanal može da ostane par ms kasnije). */
+  /** Measurement starts only once the selected channel is open (not on
+   *  'connected' — the channel can lag a few ms behind). */
   private maybeStartRun(peer: Peer): void {
     if (this.isHost) {
       if (peer.pc.connectionState === 'connected') log('veza gore — čekam pingove i odgovaram')
@@ -311,9 +312,9 @@ export class LanTest {
 
   private finish(): void {
     this.stopRun()
-    // grace period: poslednji ping ide u istom ticku u kom ističe trajanje,
-    // pa njegov pong stigne par ms kasnije — brojke se zamrzavaju tek kad
-    // poruke u letu stignu (reliable kanal garantuje dostavu)
+    // grace period: the last ping goes out in the same tick the duration
+    // expires, so its pong arrives a few ms later — freeze the numbers only
+    // once in-flight messages land (the reliable channel guarantees delivery)
     setTimeout(() => this.report(), 500)
   }
 
@@ -325,7 +326,7 @@ export class LanTest {
     ]
     resultEl.textContent = lines.join('\n')
     log(`REZULTAT: ${lines.join(' | ')}`)
-    // ručka za e2e test (test/e2e-lan.mjs)
+    // handle for the e2e test (test/e2e-lan.mjs)
     ;(window as unknown as { __lan?: unknown }).__lan = {
       channel: channelSel.value,
       sent: this.sent,
@@ -341,7 +342,7 @@ export class LanTest {
     return this.isHost
   }
 
-  /** Za host stranu: rezultat se povlači kad se veza prekine ili ručno. */
+  /** Host side: the result is pulled when the connection breaks or manually. */
   hostResult(): string {
     return `primljenih pingova: ${this.hostPings}  ·  kandidata: ${this.candidates.size}`
   }

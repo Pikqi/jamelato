@@ -1,76 +1,73 @@
-// P2P sloj (faza 2): konfiguracija kanala i zajednički helperi za host
-// hub i telefon. Bez STUN/TURN — plan je da ICE 'host' kandidati (mDNS
-// .local na LAN-u) prolaze sami; faza 0 (/lan) to meri, fallback na javni
-// STUN dolazi samo ako multicast ne prolazi (PLAN-WEBRTC.md, rizici).
+// P2P layer: channel configuration and shared helpers for the hub and
+// the phone. No STUN/TURN — ICE 'host' candidates (mDNS .local on the
+// LAN) are expected to suffice; a public STUN fallback applies only to
+// networks where multicast fails.
 //
-// Dva kanala po vezi (plan):
+// Two channels per connection:
 //  - ctrl   — ordered + reliable: hello/welcome, ping/pong, state
-//  - events — unordered, maxRetransmits: 0: note (i budući pad/step).
-//    TCP-style retransmisija i head-of-line blocking su ubica latencije;
-//    izgubljena note poruka je manje zlo od kašnjenja svih sledećih.
+//  - events — unordered, maxRetransmits: 0: note
+//    TCP-style retransmission and head-of-line blocking kill latency; a
+//    lost note message is the lesser evil vs delaying everything after it.
 
 export const CH_CTRL = 'ctrl'
 export const CH_EVENTS = 'events'
 
-/** Kanal za poruku datog tipa. Nepoznato ide na ctrl (pouzdano).
+/** Channel for a message of the given type. Unknown types go to ctrl (reliable).
  *
- *  note on → events (latencija); ali note off (on: false) → ctrl: off koji
- *  se izgubi na unreliable kanalu ostavlja glas zaglavljen ZAUVEK (host ga
- *  nit watchdog nit bye ne skida — ping/pong i dalje teče), dok off na
- *  reliable kanalu kasni samo za RTT retransmisije kad ctrl baš gubi
- *  pakete. Zaglavljen ton je veće zlo od par ms odgođenog release-a. */
+ *  note on → events (latency); but note off (on: false) → ctrl: an off
+ *  lost on the unreliable channel leaves a voice stuck forever (neither
+ *  the watchdog nor bye releases it), while an off on the reliable channel
+ *  is only delayed by retransmits. A stuck voice is worse than a few ms
+ *  of delayed release. */
 export function channelFor(msg: Record<string, unknown> | null | undefined): string {
   if (msg?.type === 'note' && msg.on !== false) return CH_EVENTS
   return CH_CTRL
 }
 
-/** PC bez servera za pronalaženje adresa — samo LAN host kandidati. */
+/** PeerConnection without iceServers — LAN host candidates only. */
 export function newPeerConnection(): RTCPeerConnection {
   return new RTCPeerConnection({ iceServers: [] })
 }
 
 export function createCtrlChannel(pc: RTCPeerConnection): RTCDataChannel {
-  return pc.createDataChannel(CH_CTRL) // ordered reliable je default
+  return pc.createDataChannel(CH_CTRL) // ordered + reliable is the default
 }
 
 export function createEventsChannel(pc: RTCPeerConnection): RTCDataChannel {
   return pc.createDataChannel(CH_EVENTS, { ordered: false, maxRetransmits: 0 })
 }
 
-/** Trajni id telefona po učitavanju stranice — host po njemu prepoznaje
- *  telefon koji je izgubio samo signalizaciju (P2P živi) i ne pravi dupli peer. */
+/** Stable per-page-load id — the host uses it to recognize a phone that
+ *  lost only its signaling (P2P alive) and not create a duplicate peer. */
 export function sessionId(): string {
   const c = globalThis.crypto
   return c?.randomUUID ? c.randomUUID() : 'sid-' + Math.random().toString(36).slice(2)
 }
 
-/** Šalje JSON na kanal ako je otvoren; inače ništa (kao stari WS bus). */
+/** Sends JSON on the channel if it is open; otherwise nothing. */
 export function trySend(ch: RTCDataChannel | null, msg: unknown): void {
   if (ch && ch.readyState === 'open') {
     try {
       ch.send(JSON.stringify(msg))
     } catch {
-      // kančić upravo pao — close event će odraditi ostalo
+      // channel just dropped — the close event handles the rest
     }
   }
 }
 
-/**
- * Bafer za ICE kandidate koji stignu pre nego što je remote description
- * postavljen (trickle pre nego što je answer/offer sređen).
- */
+/** Buffers ICE candidates that arrive before the remote description is set. */
 export class IceQueue {
   private queue: RTCIceCandidateInit[] = []
   private applied = false
 
-  /** Poziva se kad je setRemoteDescription odrađen. */
+  /** Called once setRemoteDescription is done. */
   async flushTo(pc: RTCPeerConnection): Promise<void> {
     this.applied = true
     for (const c of this.queue) {
       try {
         await pc.addIceCandidate(c)
       } catch {
-        // kandidat za stariju sesiju — ignoriši
+        // candidate for an older session — ignore
       }
     }
     this.queue = []
@@ -82,7 +79,7 @@ export class IceQueue {
       try {
         await pc.addIceCandidate(c)
       } catch {
-        // ignoriši
+        // ignore
       }
     }
   }

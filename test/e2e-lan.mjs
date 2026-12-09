@@ -1,11 +1,11 @@
-// E2E test LAN alata (faza 0): dva headless Chromium-a kroz /lan.html
-// telefonom mere RTT i gubitak na oba kanala (events = unordered
-// maxRetransmits:0, ctrl = ordered reliable) na ICE 'host' kandidatima
-// BEZ STUN-a. Loopback brojke su dokaz da mašinerija radi; prave LAN/mDNS
-// brojke traže dva uređaja na ciljnoj WiFi mreži (plan: faza 0 go/no-go).
+// E2E test of the LAN tool: two headless Chromium instances drive /lan.html;
+// the phone measures RTT and loss on both channels (events = unordered
+// maxRetransmits:0, ctrl = ordered reliable) over ICE 'host' candidates
+// WITHOUT STUN. Loopback numbers prove the machinery works; real LAN/mDNS
+// numbers need two devices on the target WiFi network.
 //
-// Samostalan: diže signaling.ts (:3001) i vite (:5173). Portovi moraju
-// biti slobodni. Pokretanje: node test/e2e-lan.mjs
+// Standalone: starts the signaling server (:3001) and vite (:5173). Ports
+// must be free. Run: node test/e2e-lan.mjs
 
 import { spawn } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
@@ -36,12 +36,12 @@ async function portFree(port) {
 }
 for (const port of [3001, 5173, 9222, 9223]) {
   if (!(await portFree(port))) {
-    console.log(`FAIL  port ${port} je zauzet — ubij prethodne servere/chromium`)
+    console.log(`FAIL  port ${port} is busy — kill leftover servers/chromium`)
     process.exit(1)
   }
 }
 
-const sig = spawn(process.execPath, ['--experimental-strip-types', 'signaling.ts'], {
+const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
   stdio: ['ignore', 'ignore', 'inherit'],
 })
 const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', '5173', '--strictPort'], {
@@ -73,7 +73,7 @@ async function openPage(url, debugPort) {
       target = list.find((t) => t.type === 'page' && t.url === 'about:blank')
     } catch {}
   }
-  if (!target) throw new Error(`chromium (${debugPort}) nije otvorio debug port`)
+  if (!target) throw new Error(`chromium (${debugPort}) did not open its debug port`)
   const cdp = new WebSocket(target.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => {
     cdp.onopen = resolve
@@ -116,7 +116,7 @@ function med(v) {
 try {
   const host = await openPage(`${BASE}/lan?role=host&room=${ROOM}&autostart=1`, 9222)
 
-  // --- kanal 1: events (unordered, maxRetransmits: 0) ---
+  // --- channel 1: events (unordered, maxRetransmits: 0) ---
   const phone1 = await openPage(
     `${BASE}/lan?role=phone&room=${ROOM}&channel=events&rate=50&duration=5&autostart=1`,
     9223,
@@ -127,25 +127,25 @@ try {
     lan1 = await phone1.evalJs('window.__lan ?? null')
   }
   if (!lan1) {
-    console.log('--- telefon log (events) ---')
+    console.log('--- phone log (events) ---')
     console.log(await phone1.evalJs('document.querySelector("#out").textContent.slice(0, 600)'))
     console.log('--- host log (events) ---')
     console.log(await host.evalJs('document.querySelector("#out").textContent.slice(0, 600)'))
   }
   console.log(
-    `brojke (events): poslato ${lan1?.sent} · primljeno ${lan1?.received} · izgubljeno ${lan1?.loss} · mediana rtt ${lan1 ? med(lan1.rtts).toFixed(2) : '—'} ms`,
+    `numbers (events): sent ${lan1?.sent} · received ${lan1?.received} · lost ${lan1?.loss} · rtt median ${lan1 ? med(lan1.rtts).toFixed(2) : '—'} ms`,
   )
-  check('events kanal: ping protok radio (sent>100)', (lan1?.sent ?? 0) > 100, JSON.stringify(lan1?.sent))
+  check('events channel: ping flow ran (sent>100)', (lan1?.sent ?? 0) > 100, JSON.stringify(lan1?.sent))
   check(
-    'events kanal (maxRetransmits:0): gubitak < 5% na loopback-u',
+    'events channel (maxRetransmits:0): loss < 5% on loopback',
     lan1 && lan1.received / Math.max(lan1.sent, 1) > 0.95,
-    `primljeno ${lan1?.received}/${lan1?.sent}`,
+    `received ${lan1?.received}/${lan1?.sent}`,
   )
-  check('events kanal: rtt mediana < 50 ms (loopback)', lan1 && med(lan1.rtts) < 50, lan1 ? med(lan1.rtts).toFixed(2) + ' ms' : '—')
+  check('events channel: rtt median < 50 ms (loopback)', lan1 && med(lan1.rtts) < 50, lan1 ? med(lan1.rtts).toFixed(2) + ' ms' : '—')
   phone1.chrome.kill('SIGKILL')
   await sleep(1500)
 
-  // --- kanal 2: ctrl (ordered, reliable) ---
+  // --- channel 2: ctrl (ordered, reliable) ---
   const phone2 = await openPage(
     `${BASE}/lan?role=phone&room=${ROOM}&channel=ctrl&rate=50&duration=5&autostart=1`,
     9223,
@@ -156,21 +156,21 @@ try {
     lan2 = await phone2.evalJs('window.__lan ?? null')
   }
   console.log(
-    `brojke (ctrl):   poslato ${lan2?.sent} · primljeno ${lan2?.received} · izgubljeno ${lan2?.loss} · mediana rtt ${lan2 ? med(lan2.rtts).toFixed(2) : '—'} ms`,
+    `numbers (ctrl):   sent ${lan2?.sent} · received ${lan2?.received} · lost ${lan2?.loss} · rtt median ${lan2 ? med(lan2.rtts).toFixed(2) : '—'} ms`,
   )
-  check('ctrl kanal: ping protok radio (sent>100)', (lan2?.sent ?? 0) > 100, JSON.stringify(lan2?.sent))
+  check('ctrl channel: ping flow ran (sent>100)', (lan2?.sent ?? 0) > 100, JSON.stringify(lan2?.sent))
   check(
-    'ctrl kanal (reliable): gubitak 0 na loopback-u',
+    'ctrl channel (reliable): zero loss on loopback',
     lan2 && lan2.received === lan2.sent && lan2.sent > 100,
-    `primljeno ${lan2?.received}/${lan2?.sent}`,
+    `received ${lan2?.received}/${lan2?.sent}`,
   )
-  check('ctrl kanal: rtt mediana < 50 ms (loopback)', lan2 && med(lan2.rtts) < 50, lan2 ? med(lan2.rtts).toFixed(2) + ' ms' : '—')
+  check('ctrl channel: rtt median < 50 ms (loopback)', lan2 && med(lan2.rtts) < 50, lan2 ? med(lan2.rtts).toFixed(2) + ' ms' : '—')
 
-  // --- ICE kandidati: bez STUN-a samo host tip (loopback interfejs) ---
+  // --- ICE candidates: without STUN only the host type (loopback interface) ---
   const cands = [...new Set([...(lan1?.candidates ?? []), ...(lan2?.candidates ?? [])])]
-  console.log('ICE kandidati (bez STUN):', cands.join(' | ') || '(nema)')
+  console.log('ICE candidates (no STUN):', cands.join(' | ') || '(none)')
   check(
-    'ICE bez STUN: ima host kandidata, nema srflx/relay',
+    'ICE without STUN: host candidates present, no srflx/relay',
     cands.some((c) => c.startsWith('ICE host')) && !cands.some((c) => /srflx|relay/.test(c)),
     cands.join(' | '),
   )
@@ -182,5 +182,5 @@ try {
   vite.kill('SIGKILL')
 }
 
-console.log(fail.length === 0 ? `\nPASS ${pass}/${pass}` : `\nFAIL: ${fail.join('; ')} (prošlo ${pass})`)
+console.log(fail.length === 0 ? `\nPASS ${pass}/${pass}` : `\nFAIL: ${fail.join('; ')} (${pass} passed)`)
 process.exit(fail.length === 0 ? 0 : 1)

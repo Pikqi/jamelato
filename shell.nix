@@ -1,17 +1,17 @@
 { pkgs ? import <nixpkgs> { } }:
 
-# Okruženje za Jam Elato RTC. Node 22 je runtime (server se pokreće sa
-# --experimental-strip-types, TS bez build koraka), pnpm za pakete.
-# WebSocket je ručno na node:http, pa server nema zavisnosti.
+# Jam Elato RTC environment. Node 22 is the runtime (the server runs with
+# --experimental-strip-types, TS without a build step), pnpm for packages.
+# WebSocket is hand-rolled on node:http, so the server has no dependencies.
 pkgs.mkShell {
   packages = with pkgs; [
     nodejs_22
     pnpm
   ];
   shellHook = ''
-    echo "jam-elato-rtc okruženje spremno"
+    echo "jam-elato-rtc environment ready"
     echo "  pnpm install"
-    echo "  pnpm run dev     # signalizacija + vite (dev način)"
-    echo "  pnpm start       # signalizacija (prod način, servira dist/)"
+    echo "  pnpm run dev     # signaling + vite (dev mode)"
+    echo "  pnpm start       # signaling (prod mode, serves dist/)"
   '';
 }
