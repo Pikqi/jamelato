@@ -255,10 +255,17 @@ try {
   })()`)
   const p2Instrument = await pollJs(phone2, 'window.__elato.instrument', 'pad', 10000)
   check('phone2: welcome forces the default instrument (pad)', p2Instrument === 'pad', JSON.stringify(String(p2Instrument)))
-  const p2Sel = await phone2.evalJs('document.querySelector("#instrument").value')
-  check('phone2: the dropdown follows the confirmed instrument (pad)', p2Sel === 'pad', JSON.stringify(String(p2Sel)))
   const p2Note = await phone2.evalJs('document.querySelector("#note").textContent')
   check('phone2: status line explains the switch', /pedal taken — playing XY pad/.test(String(p2Note)), JSON.stringify(String(p2Note)))
+  // re-picking clears the note line — so the picker check comes last
+  await phone2.evalJs(`(function () {
+    document.querySelector('#back').click()
+    const current = document.querySelector('.picker-card.picker-current')
+    window.__p2Current = current ? current.dataset.instrument : null
+    document.querySelector('.picker-card[data-instrument="pad"]').click()
+  })()`)
+  const p2Current = await phone2.evalJs('window.__p2Current')
+  check('phone2: the picker marks the confirmed instrument (pad)', p2Current === 'pad', JSON.stringify(String(p2Current)))
   playersDom = ''
   for (let i = 0; i < 60; i++) {
     await sleep(300)

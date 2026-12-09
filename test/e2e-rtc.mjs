@@ -161,6 +161,8 @@ try {
       count: cards.length,
       labels: cards.map((c) => c.querySelector('.picker-name').textContent),
       hints: cards.every((c) => c.querySelector('.picker-hint').textContent !== ''),
+      icons: cards.every((c) => c.querySelector('svg.picker-icon') !== null),
+      accents: cards.map((c) => getComputedStyle(c).getPropertyValue('--accent').trim()),
     }
   })()`)
   check(
@@ -172,6 +174,17 @@ try {
     'phone: every instrument has a card',
     pickerInfo.labels.join(',') === 'XY pad,Drums,Pedal,Bass',
     JSON.stringify(pickerInfo.labels),
+  )
+  check(
+    'phone: each card has its own icon and accent color',
+    pickerInfo.icons === true && new Set(pickerInfo.accents).size === 4,
+    JSON.stringify(pickerInfo),
+  )
+  const currentOnFirstVisit = await phone.evalJs('document.querySelector(".picker-card.picker-current")?.dataset.instrument ?? null')
+  check(
+    'phone: the default instrument is marked in the first-visit picker',
+    currentOnFirstVisit === 'pad',
+    JSON.stringify(String(currentOnFirstVisit)),
   )
   await phone.evalJs(`document.querySelector('.picker-card[data-instrument="pad"]').click()`)
   await sleep(500)
@@ -356,23 +369,35 @@ try {
   const droneOff = await host.evalJs('document.querySelector("#audioState").textContent')
   check('drone: touchEnd → voice released', /active voices: 0/.test(droneOff), JSON.stringify(droneOff))
 
-  // --- instrument dropdown: present, and switching remounts cleanly ---
-  const selOk = await phone.evalJs(`(() => {
-    const sel = document.querySelector('#instrument')
-    return !!sel && sel.options.length === 4 && sel.value === 'pad'
-      && sel.options[0].textContent === 'XY pad'
-      && sel.options[1].textContent === 'Drums'
-      && sel.options[2].textContent === 'Pedal'
-      && sel.options[3].textContent === 'Bass'
-  })()`)
-  check('phone: instrument dropdown with XY pad selected, Drums, Pedal and Bass listed', selOk === true)
+  // --- back button: reopens the picker over the page (the dropdown is gone) ---
+  const backOk = await phone.evalJs(`(() => ({
+    back: document.querySelector('#back') !== null,
+    noDropdown: document.querySelector('#instrument') === null,
+  }))()`)
+  check(
+    'phone: back button in the header, the dropdown is gone',
+    backOk.back === true && backOk.noDropdown === true,
+    JSON.stringify(backOk),
+  )
 
-  // a finger is down while the change event fires (the dropdown stays on
-  // the pad, so the handler still remounts) — the switch must release
-  // the held note itself and the remounted pad must keep playing
+  // a finger is down while the switch happens (the back button reopens
+  // the picker and re-picking the same pad card still remounts) — the
+  // switch must release the held note itself and the remounted pad must
+  // keep playing
   await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] })
   await sleep(400)
-  await phone.evalJs(`document.querySelector('#instrument').dispatchEvent(new Event('change'))`)
+  await phone.evalJs('document.querySelector("#back").click()')
+  const reopened = await phone.evalJs(`(() => ({
+    shown: document.querySelector('.picker') !== null,
+    current: document.querySelector('.picker-card.picker-current')?.dataset.instrument ?? null,
+    nowPlaying: document.querySelector('.picker-card.picker-current .picker-now')?.textContent ?? '',
+  }))()`)
+  check(
+    'phone: back button reopens the picker (current instrument marked)',
+    reopened.shown === true && reopened.current === 'pad' && reopened.nowPlaying === 'now playing',
+    JSON.stringify(reopened),
+  )
+  await phone.evalJs(`document.querySelector('.picker-card[data-instrument="pad"]').click()`)
   await sleep(400)
   const switchState = await host.evalJs('document.querySelector("#audioState").textContent')
   const switchHeld = await phone.evalJs('document.querySelector("#held").textContent')
@@ -510,9 +535,8 @@ try {
     const el = document.querySelector('#name')
     el.value = 'Pera'
     el.dispatchEvent(new Event('change'))
-    const sel = document.querySelector('#instrument')
-    sel.value = 'drums'
-    sel.dispatchEvent(new Event('change'))
+    document.querySelector('#back').click()
+    document.querySelector('.picker-card[data-instrument="drums"]').click()
   })()`)
   let renamed2 = ''
   for (let i = 0; i < 20; i++) {
@@ -539,11 +563,12 @@ try {
   )
   const keptInstrument = await phone.evalJs(`(() => ({
     id: window.__elato.instrument,
-    sel: document.querySelector('#instrument').value,
+    picker: document.querySelector('.picker') !== null,
+    back: document.querySelector('#back') !== null,
   }))()`)
   check(
-    'phone reload: the remembered instrument comes back (drums selected)',
-    keptInstrument.id === 'drums' && keptInstrument.sel === 'drums',
+    'phone reload: the remembered instrument comes back (drums, no picker)',
+    keptInstrument.id === 'drums' && keptInstrument.picker === false && keptInstrument.back === true,
     JSON.stringify(keptInstrument),
   )
 

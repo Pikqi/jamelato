@@ -1,8 +1,9 @@
-// Phone: instruments reach the player two ways — a first-visit picker
-// (cards for every instrument, shown when the URL carries no ?instrument=
-// and nothing is remembered) and a mid-jam dropdown (?instrument= in the
-// URL preselects, the last choice is remembered in localStorage). The
-// chosen one mounts on the whole screen and keeps the transport alive.
+// Phone: instruments reach the player through a card picker — shown on a
+// first visit (when the URL carries no ?instrument= and nothing is
+// remembered) and reopened any time via the back button in the header
+// (?instrument= in the URL preselects, the last choice is remembered in
+// localStorage). The chosen one mounts on the whole screen and keeps the
+// transport alive.
 // hello + first ping on connect, heartbeat ping every ~150 ms (keeps
 // the WiFi radio awake — the main countermeasure against power-save
 // spikes), vibration on every touch as a local acknowledge.
@@ -30,7 +31,7 @@ const heldEl = $("#held");
 const bpmEl = $("#bpm");
 const noteEl = $("#note");
 const nameEl = $<HTMLInputElement>("#name");
-const instrumentSel = $<HTMLSelectElement>("#instrument");
+const backEl = $<HTMLButtonElement>("#back");
 const padEl = $("#pad");
 
 /** Instrument selection key — the last choice survives a page reload. */
@@ -71,7 +72,8 @@ const firstVisit = urlChoice === null && savedChoice === null;
 let instrumentId: InstrumentId = urlChoice ?? savedChoice ?? DEFAULT_INSTRUMENT;
 if (urlChoice !== null) rememberInstrument(instrumentId);
 
-/** The first-visit picker overlay — removed on any instrument switch. */
+/** The picker overlay (first visit or the back button) — removed on any
+ *  instrument switch. */
 let pickerEl: HTMLElement | null = null;
 
 // Host−phone clock offset (Cristian) from our own pings/pongs: the drums
@@ -164,16 +166,6 @@ const io: InstrumentIO = {
 let mount = phoneInstruments[instrumentId].mount(padEl, io);
 let mounted: MountedInstrument = mount.instance;
 
-// Instrument dropdown: every instrument of this build, the resolved
-// choice (URL, remembered, or the default) preselected.
-for (const id of INSTRUMENT_IDS) {
-  const opt = document.createElement("option");
-  opt.value = id;
-  opt.textContent = INSTRUMENT_LABELS[id];
-  instrumentSel.append(opt);
-}
-instrumentSel.value = instrumentId;
-
 // One ping for everything: the queue pairs every ping with its pong
 // (both ride the ordered ctrl channel, so FIFO matches exactly) — the
 // Cristian offset from these pairs aligns the phone's local grid with
@@ -223,7 +215,7 @@ nameEl.addEventListener("change", () => {
   sendHello();
 });
 
-/** Remounts the instrument in place — used by the dropdown switch and by a
+/** Remounts the instrument in place — used by a picker pick and by a
  *  welcome that confirms a different instrument (the pedal is exclusive).
  *  Held notes are released FIRST: their offs must still route to the OLD
  *  engine (all three steps ride the ordered ctrl channel). */
@@ -234,7 +226,6 @@ const switchInstrument = (next: InstrumentId, note?: string): void => {
   mount.destroy();
   instrumentId = next;
   rememberInstrument(instrumentId);
-  instrumentSel.value = instrumentId;
   mount = phoneInstruments[instrumentId].mount(padEl, io);
   mounted = mount.instance;
   noteEl.textContent = note ?? "";
@@ -243,9 +234,9 @@ const switchInstrument = (next: InstrumentId, note?: string): void => {
   pickerEl = null;
 };
 
-/** A pick (first-visit card or mid-jam dropdown) rides the same ordered
- *  ctrl sequence: offs for the held notes while they still route to the
- *  OLD engine, then hello to re-route the player, then the new engine's
+/** A pick (first visit or the back button) rides the same ordered ctrl
+ *  sequence: offs for the held notes while they still route to the OLD
+ *  engine, then hello to re-route the player, then the new engine's
  *  snapshot. */
 const pickInstrument = (next: InstrumentId): void => {
   switchInstrument(next);
@@ -253,12 +244,7 @@ const pickInstrument = (next: InstrumentId): void => {
   for (const m of mounted.snapshot?.() ?? []) bus.send(m);
 };
 
-instrumentSel.addEventListener("change", () => {
-  const next = isInstrumentId(instrumentSel.value) ? instrumentSel.value : DEFAULT_INSTRUMENT;
-  pickInstrument(next);
-});
-
-// --- first visit: every instrument as a card to pick from ---
+// --- the instrument picker: every instrument as a card to pick from ---
 const PICKER_HINTS: Record<InstrumentId, string> = {
   pad: "drag the pad to play",
   drums: "tap the pads, loop the beat",
@@ -266,25 +252,20 @@ const PICKER_HINTS: Record<InstrumentId, string> = {
   bass: "play the low line, loop it",
 };
 
-if (firstVisit) {
-  const style = document.createElement("style");
-  style.textContent = `
-    .picker { position: fixed; inset: 0; z-index: 1; background: #111;
-      display: flex; flex-direction: column; gap: 18px; align-items: center;
-      justify-content: center; padding: 56px 24px 24px; }
-    .picker-title { font-size: 20px; color: #eee; }
-    .picker-cards { display: flex; flex-wrap: wrap; gap: 14px;
-      justify-content: center; }
-    .picker-card { width: 150px; padding: 22px 12px; background: #1d1d1d;
-      color: #eee; border: 1px solid #3a3a3a; border-radius: 14px;
-      text-align: center; font: inherit; }
-    .picker-card:active { background: #2c2c2c; }
-    .picker-name { font-size: 17px; }
-    .picker-hint { font-size: 12px; color: #999; margin-top: 6px; }
-  `;
+// One inline icon per card, drawn in the card's accent color — each
+// instrument gets its own visual identity.
+const PICKER_ICONS: Record<InstrumentId, string> = {
+  pad: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="36" height="28" rx="5"/><path d="M6 16h36M24 2v28"/><circle cx="31" cy="9" r="4" fill="currentColor" stroke="none"/></svg>',
+  drums: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="4" width="15" height="10" rx="3"/><rect x="26" y="4" width="15" height="10" rx="3"/><rect x="7" y="18" width="15" height="10" rx="3"/><rect x="26" y="18" width="15" height="10" rx="3"/></svg>',
+  pedal: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><circle cx="15" cy="16" r="10"/><path d="M15 16l6-7"/><circle cx="34" cy="16" r="10"/><path d="M34 16l-6 7"/></svg>',
+  bass: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 9h32M8 16h32M8 23h32"/><path d="M17 4v24M31 4v24"/></svg>',
+};
+
+/** Opens the picker overlay — the card of the instrument currently
+ *  mounted is marked, so the player sees what they play. */
+const openPicker = (): void => {
   const picker = document.createElement("div");
   picker.className = "picker";
-  picker.append(style);
   const title = document.createElement("div");
   title.className = "picker-title";
   title.textContent = "pick your instrument";
@@ -295,6 +276,7 @@ if (firstVisit) {
     const card = document.createElement("button");
     card.className = "picker-card";
     card.dataset.instrument = id;
+    card.insertAdjacentHTML("afterbegin", PICKER_ICONS[id]);
     const name = document.createElement("div");
     name.className = "picker-name";
     name.textContent = INSTRUMENT_LABELS[id];
@@ -302,13 +284,27 @@ if (firstVisit) {
     hint.className = "picker-hint";
     hint.textContent = PICKER_HINTS[id];
     card.append(name, hint);
+    if (id === instrumentId) {
+      card.classList.add("picker-current");
+      const now = document.createElement("div");
+      now.className = "picker-now";
+      now.textContent = "now playing";
+      card.append(now);
+    }
     card.addEventListener("click", () => pickInstrument(id));
     cards.append(card);
   }
   picker.append(cards);
   document.body.append(picker);
   pickerEl = picker;
-}
+};
+
+if (firstVisit) openPicker();
+
+// The back button is the mid-jam way back into the picker.
+backEl.addEventListener("click", () => {
+  if (pickerEl === null) openPicker();
+});
 
 // Heartbeat ping every ~150 ms: keeps the WiFi radio awake and carries the
 // list of held notes — the host releases a voice whose off got lost. The

@@ -410,12 +410,11 @@ try {
 
   // --- mid-jam instrument switch: the loop KEEPS playing while the
   // player is on another instrument (the phone caches the pattern for
-  // the way back) — the switch rides the same path as the dropdown.
+  // the way back) — the switch rides the same path as a first-visit pick.
   const switchTo = async (id) => {
     await phone.evalJs(`(function () {
-      const sel = document.querySelector('#instrument')
-      sel.value = '${id}'
-      sel.dispatchEvent(new Event('change'))
+      document.querySelector('#back').click()
+      document.querySelector('.picker-card[data-instrument="${id}"]').click()
     })()`)
   }
   await switchTo('pad')

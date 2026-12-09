@@ -15,7 +15,7 @@ export function isInstrumentId(v: unknown): v is InstrumentId {
 }
 
 /** Display names for rendered UI on both ends (host dashboard row, phone
- *  instrument dropdown) — Record over InstrumentId so the compiler demands
+ *  picker cards) — Record over InstrumentId so the compiler demands
  *  a label when the union grows. */
 export const INSTRUMENT_LABELS: Record<InstrumentId, string> = {
   pad: 'XY pad',

@@ -30,7 +30,7 @@ export interface InstrumentIO {
 }
 
 /** What mount returns: the live instrument plus the wiring teardown for an
- *  in-session switch (phone.ts dropdown). */
+ *  in-session switch (phone.ts picker). */
 export interface MountedHandle {
   instance: MountedInstrument
   /** Remove every DOM listener mount added — a listener left behind keeps

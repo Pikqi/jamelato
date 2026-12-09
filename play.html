@@ -22,11 +22,32 @@
       background: rgba(20,20,20,.8); color: #eee; border: 1px solid #444;
       border-radius: 6px; padding: 6px 8px; font-size: 16px; width: 10em;
     }
-    #instrument {
+    #back {
       pointer-events: auto;
       background: rgba(20,20,20,.8); color: #eee; border: 1px solid #444;
-      border-radius: 6px; padding: 6px 8px; font-size: 16px;
+      border-radius: 6px; padding: 6px 10px; font-size: 16px;
     }
+    .picker { position: fixed; inset: 0; z-index: 1; background: #111;
+      display: flex; flex-direction: column; gap: 18px; align-items: center;
+      justify-content: center; padding: 56px 24px 24px; }
+    .picker-title { font-size: 20px; color: #eee; }
+    .picker-cards { display: flex; flex-wrap: wrap; gap: 14px;
+      justify-content: center; }
+    .picker-card { --accent: #999; width: 150px; padding: 18px 12px;
+      background: #1d1d1d; color: #eee; border: 1px solid #3a3a3a;
+      border-top: 3px solid var(--accent); border-radius: 14px;
+      text-align: center; font: inherit; }
+    .picker-card:active { background: #2c2c2c; }
+    .picker-card[data-instrument="pad"] { --accent: #35d0dd; }
+    .picker-card[data-instrument="drums"] { --accent: #e8913c; }
+    .picker-card[data-instrument="pedal"] { --accent: #b18cf5; }
+    .picker-card[data-instrument="bass"] { --accent: #8fd15f; }
+    .picker-icon { display: block; width: 48px; height: 32px; margin: 0 auto 10px;
+      color: var(--accent); }
+    .picker-name { font-size: 17px; }
+    .picker-hint { font-size: 12px; color: #999; margin-top: 6px; }
+    .picker-card.picker-current { border-color: var(--accent); background: #232323; }
+    .picker-now { font-size: 11px; color: var(--accent); margin-top: 6px; }
     #status { margin-left: auto; font-size: 12px; color: #8f8; }
     #bpm { font-size: 12px; color: #8cf; white-space: nowrap; }
     #held { font-size: 12px; color: #ff8; white-space: nowrap; }
@@ -37,7 +58,7 @@
   <div id="pad"></div>
   <header>
     <input id="name" value="Mika" autocomplete="off">
-    <select id="instrument"></select>
+    <button id="back">← instruments</button>
     <span id="status">connecting…</span>
     <span id="bpm"></span>
     <span id="held"></span>
