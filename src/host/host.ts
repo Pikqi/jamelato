@@ -151,7 +151,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r27: big-screen host page — visualizer capped at 80% width, amp-style pedal knobs on the host panel'
+const REV = 'r28: 6-character room codes; signaling hardening (receive buffer cap, join deadline)'
 
 const bus = new Bus(
   true,

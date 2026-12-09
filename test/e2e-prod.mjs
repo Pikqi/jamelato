@@ -154,7 +154,7 @@ try {
   // --- host tab (served from dist/ by the signaling server) ---
   const host = await openPage(`${BASE}/host`, 9222)
   const room = await host.evalJs('document.querySelector("#roomCode").textContent')
-  check('host: room code shown (4 chars)', /^[A-Z0-9]{4}$/.test(String(room)), String(room))
+  check('host: room code shown (6 chars)', /^[A-Z0-9]{6}$/.test(String(room)), String(room))
   const joinUrl = await host.evalJs('document.querySelector("#joinUrl").textContent')
   check('host: join URL with #hash', String(joinUrl).endsWith(`#${room}`), String(joinUrl))
 

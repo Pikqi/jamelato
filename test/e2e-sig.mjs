@@ -4,6 +4,8 @@
 // Run: node test/e2e-sig.mjs
 
 import { spawn } from 'node:child_process'
+import net from 'node:net'
+import { randomBytes } from 'node:crypto'
 
 const PORT = 3001
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -129,6 +131,32 @@ try {
   bad.ws.send(JSON.stringify({ type: 'join', room: 'X', role: 'phone' }))
   const badErr = await waitFor(bad.inbox, (m) => m.type === 'error')
   check('invalid room code: error', /invalid room code/.test(String(badErr?.reason)), JSON.stringify(badErr))
+
+  // --- 6-character room codes (the host generates them now) ---
+  const host6 = wsOpen('host6')
+  await host6.opened
+  host6.ws.send(JSON.stringify({ type: 'join', room: 'abc123', role: 'host' }))
+  const j6 = await waitFor(host6.inbox, (m) => m.type === 'joined')
+  check('6-char room code: accepted (normalized)', j6?.room === 'ABC123', JSON.stringify(j6))
+  host6.ws.close()
+
+  // --- buffer cap: a client dribbling data into a never-completing frame
+  //     (the memory-DoS pattern) is destroyed once the buffer passes 1 MB ---
+  const sock = net.connect(PORT, 'localhost')
+  const closed = new Promise((r) => sock.once('close', r))
+  sock.on('error', () => {}) // destroy can surface ECONNRESET — irrelevant here
+  const handshake = new Promise((r) => sock.once('data', r))
+  sock.write(
+    'GET /sig HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+      `Sec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+  )
+  await handshake
+  // FIN + text opcode, len marker 126 → claims a 65535-byte frame, then
+  // sends far more than the cap (the server must drop, not buffer, it)
+  sock.write(Buffer.concat([Buffer.from([0x81, 0x7e, 0xff, 0xff]), Buffer.alloc(1024 * 1024 + 4096)]))
+  const closedFast = await Promise.race([closed.then(() => true), sleep(3000).then(() => false)])
+  check('oversized buffer: server destroys the socket', closedFast)
+  sock.destroy()
 } finally {
   server.kill('SIGTERM')
   await sleep(200)
