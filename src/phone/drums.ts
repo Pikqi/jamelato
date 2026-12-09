@@ -10,15 +10,15 @@
 // (quantized to 16ths at the true touch time — more accurate than
 // arrival-time quantization on the host), the live preview and the
 // playhead. The host only learns the RESULT: a drumloop message when
-// the recording finishes, on LOOP/OBRIŠI, and in the snapshot.
+// the recording finishes, on LOOP/CLEAR, and in the snapshot.
 //
 // The phase state machine (advance() is called by the UI timer, ~50 ms):
-//   idle → wait (SNIMI: armed, waiting for the bar boundary)
+//   idle → wait (REC: armed, waiting for the bar boundary)
 //        → rec (window open, hits recorded)
 //        → loop (window closed: pattern sent, host plays it back from
 //                the very grid step the window ended on — seamless)
 //   loop ↔ hold (LOOP button: stop/start; the pattern stays)
-//   hold/idle ← clear (OBRIŠI: empty pattern + off)
+//   hold/idle ← clear (CLEAR: empty pattern + off)
 
 import type { DrumLoopMsg, NoteMsg } from '../shared/protocol.ts'
 import { BAR_STEPS, DEFAULT_BPM, STEPS_PER_BEAT } from '../shared/tempo.ts'
@@ -69,14 +69,14 @@ export const DRUM_COUNT = 8
 
 /** Must match the host drum order (src/host/drums.ts playAt cases). */
 export const DRUM_LABELS = [
-  'bum',
-  'snara',
+  'kick',
+  'snare',
   'hihat',
-  'hihat otvoren',
-  'pljesak',
-  'tom visok',
-  'tom nizak',
-  'činela',
+  'open hihat',
+  'clap',
+  'high tom',
+  'low tom',
+  'cymbal',
 ] as const
 
 /** First bar-boundary grid step at or after the fractional step g. */
@@ -198,7 +198,7 @@ export class DrumPads {
 
   // --- phase machine (drive from the UI timer) ---
 
-  /** SNIMI: arm at the next bar boundary — instant, local. A playing
+  /** REC: arm at the next bar boundary — instant, local. A playing
    *  loop from THIS phone is stopped on the host right away: the new
    *  take replaces it (cancel afterwards leaves it in hold — press LOOP
    *  to bring it back). */
@@ -216,7 +216,7 @@ export class DrumPads {
     this.phase = 'wait'
   }
 
-  /** SNIMI while recording: cancel — the old pattern is untouched. */
+  /** REC while recording: cancel — the old pattern is untouched. */
   cancelRec(): void {
     if (this.phase !== 'wait' && this.phase !== 'rec') return
     this.recPattern = null
@@ -255,7 +255,7 @@ export class DrumPads {
     this.sendLoop()
   }
 
-  /** OBRIŠI: cancel any recording, drop the pattern and tell the host. */
+  /** CLEAR: cancel any recording, drop the pattern and tell the host. */
   clear(): void {
     this.recPattern = null
     this.pattern = new Map()

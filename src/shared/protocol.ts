@@ -106,7 +106,7 @@ export interface TransportMsg {
  *  locally and sends the finished pattern; the host validates it, stores
  *  it and schedules playback on the AudioContext clock. `on: false`
  *  keeps the pattern but stops playback; empty hits drop the loop.
- *  Sent when a recording finishes, on LOOP/OBRIŠI, and in the
+ *  Sent when a recording finishes, on LOOP/CLEAR, and in the
  *  instrument's snapshot (a reconnect or a host reload restores the
  *  loop, phase included). */
 export interface DrumLoopMsg {

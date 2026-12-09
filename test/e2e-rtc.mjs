@@ -205,7 +205,7 @@ try {
   check('ping/pong on ctrl: one-way delay stats alive (n>5)', delayLine !== '', JSON.stringify(hostDom.slice(0, 120)))
   check(
     'Cristian offset measured (rtt/offset in the row)',
-    /rtt: \d+ ms, ofset: [-\d.]+ ms/.test(hostDom),
+    /rtt: \d+ ms, offset: [-\d.]+ ms/.test(hostDom),
     JSON.stringify(hostDom.slice(0, 120)),
   )
 
@@ -222,7 +222,7 @@ try {
   let rtcOk = false
   for (let i = 0; i < 20; i++) {
     hostDom = await host.evalJs('document.querySelector("#players").textContent')
-    if (/rtc: ice connected\s+·\s+rtt [\d.—]+ ms\s+·\s+poruke \d+↑\/\d+↓/.test(hostDom)) {
+    if (/rtc: ice connected\s+·\s+rtt [\d.—]+ ms\s+·\s+msgs \d+↑\/\d+↓/.test(hostDom)) {
       rtcOk = true
       break
     }
@@ -242,13 +242,13 @@ try {
   await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] })
   await sleep(400)
   const audioHold = await host.evalJs('document.querySelector("#audioState").textContent')
-  check('note on: an active voice in the engine (audio state)', /aktivni glasovi: [1-9]/.test(audioHold), JSON.stringify(audioHold))
+  check('note on: an active voice in the engine (audio state)', /active voices: [1-9]/.test(audioHold), JSON.stringify(audioHold))
   await phone.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 250, y: 450 }] })
   await sleep(300)
   await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await sleep(400)
   const audioRel = await host.evalJs('document.querySelector("#audioState").textContent')
-  check('note off: voice released (0 active)', /aktivni glasovi: 0/.test(audioRel), JSON.stringify(audioRel))
+  check('note off: voice released (0 active)', /active voices: 0/.test(audioRel), JSON.stringify(audioRel))
 
   // --- channel race (fast tap): off arrives BEFORE on → no stuck tone ---
   // note on goes over events (unordered), off over ctrl (reliable) —
@@ -264,7 +264,7 @@ try {
   const raceState = await host.evalJs('document.querySelector("#audioState").textContent')
   check(
     'channel race: off before on → no stuck tone (0 active)',
-    /aktivni glasovi: 0/.test(raceState),
+    /active voices: 0/.test(raceState),
     JSON.stringify(raceState),
   )
 
@@ -275,16 +275,16 @@ try {
   await phone.evalJs('window.__elato.bus.send({ type: "note", id: "ghost", on: true, x: 0.3, y: 0.3, t: Date.now() })')
   await sleep(400)
   const ghostOn = await host.evalJs('document.querySelector("#audioState").textContent')
-  check('held heartbeat: voice up (the off never arrived)', /aktivni glasovi: 1/.test(ghostOn), JSON.stringify(ghostOn))
+  check('held heartbeat: voice up (the off never arrived)', /active voices: 1/.test(ghostOn), JSON.stringify(ghostOn))
   let healed = ''
   for (let i = 0; i < 20; i++) {
     await sleep(500)
     healed = await host.evalJs('document.querySelector("#audioState").textContent')
-    if (/aktivni glasovi: 0/.test(healed)) break
+    if (/active voices: 0/.test(healed)) break
   }
   check(
     'held heartbeat: lost off → the host releases the voice itself (≤ ~2.5 s)',
-    /aktivni glasovi: 0/.test(healed),
+    /active voices: 0/.test(healed),
     JSON.stringify(healed),
   )
 
@@ -292,29 +292,29 @@ try {
   await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] })
   await sleep(300)
   const heldOn = await phone.evalJs('document.querySelector("#held").textContent')
-  check('phone: held-notes indicator sees the finger down', /držane note: 1/.test(heldOn), JSON.stringify(heldOn))
+  check('phone: held-notes indicator sees the finger down', /held notes: 1/.test(heldOn), JSON.stringify(heldOn))
   await sleep(2700)
   const droneState = await host.evalJs('document.querySelector("#audioState").textContent')
   check(
     'held heartbeat: drone (finger down 3 s) still playing',
-    /aktivni glasovi: 1/.test(droneState),
+    /active voices: 1/.test(droneState),
     JSON.stringify(droneState),
   )
   await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await sleep(400)
   const heldOff = await phone.evalJs('document.querySelector("#held").textContent')
-  check('phone: held-notes indicator empty after touchEnd', /držane note: 0/.test(heldOff), JSON.stringify(heldOff))
+  check('phone: held-notes indicator empty after touchEnd', /held notes: 0/.test(heldOff), JSON.stringify(heldOff))
   const droneOff = await host.evalJs('document.querySelector("#audioState").textContent')
-  check('drone: touchEnd → voice released', /aktivni glasovi: 0/.test(droneOff), JSON.stringify(droneOff))
+  check('drone: touchEnd → voice released', /active voices: 0/.test(droneOff), JSON.stringify(droneOff))
 
   // --- instrument dropdown: present, and switching remounts cleanly ---
   const selOk = await phone.evalJs(`(() => {
     const sel = document.querySelector('#instrument')
     return !!sel && sel.options.length === 2 && sel.value === 'pad'
       && sel.options[0].textContent === 'XY pad'
-      && sel.options[1].textContent === 'Bubnjevi'
+      && sel.options[1].textContent === 'Drums'
   })()`)
-  check('phone: instrument dropdown with XY pad selected, Bubnjevi listed', selOk === true)
+  check('phone: instrument dropdown with XY pad selected, Drums listed', selOk === true)
 
   // a finger is down while the change event fires (only one instrument
   // exists, so the handler still remounts) — the switch must release the
@@ -327,7 +327,7 @@ try {
   const switchHeld = await phone.evalJs('document.querySelector("#held").textContent')
   check(
     'instrument switch: held notes released, none stuck (0 active)',
-    /aktivni glasovi: 0/.test(switchState) && /držane note: 0/.test(switchHeld),
+    /active voices: 0/.test(switchState) && /held notes: 0/.test(switchHeld),
     JSON.stringify([switchState, switchHeld]),
   )
   await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
@@ -335,11 +335,11 @@ try {
   await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 120, y: 320 }] })
   await sleep(400)
   const afterSwitch = await host.evalJs('document.querySelector("#audioState").textContent')
-  check('instrument switch: the remounted pad still plays (voice up)', /aktivni glasovi: [1-9]/.test(afterSwitch), JSON.stringify(afterSwitch))
+  check('instrument switch: the remounted pad still plays (voice up)', /active voices: [1-9]/.test(afterSwitch), JSON.stringify(afterSwitch))
   await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await sleep(400)
   const afterSwitchOff = await host.evalJs('document.querySelector("#audioState").textContent')
-  check('instrument switch: the remounted pad releases on touchEnd (0 active)', /aktivni glasovi: 0/.test(afterSwitchOff), JSON.stringify(afterSwitchOff))
+  check('instrument switch: the remounted pad releases on touchEnd (0 active)', /active voices: 0/.test(afterSwitchOff), JSON.stringify(afterSwitchOff))
 
   // --- reconnect probe: ONLY signaling drops while P2P is alive ---
   // The phone's signaling WS is killed; the P2P channels stay. The host
@@ -352,12 +352,12 @@ try {
     await sleep(300)
     const hostLog = await host.evalJs('document.querySelector("#log").textContent')
     dedupDom = await host.evalJs('document.querySelector("#players").textContent')
-    if (hostLog.includes('ponovo kroz signalizaciju') && /p1 — Mika/.test(dedupDom)) break
+    if (hostLog.includes('back through signaling') && /p1 — Mika/.test(dedupDom)) break
   }
   const hostLogDedup = await host.evalJs('document.querySelector("#log").textContent')
   check(
     'signaling drop: dedup by sid — no duplicate peer on the host (p1 stays)',
-    hostLogDedup.includes('ponovo kroz signalizaciju') &&
+    hostLogDedup.includes('back through signaling') &&
       /p1 — Mika/.test(dedupDom) &&
       !/p2 —/.test(dedupDom),
     JSON.stringify(dedupDom.slice(0, 80)),
@@ -384,11 +384,11 @@ try {
   for (let i = 0; i < 40; i++) {
     await sleep(300)
     silent = await host.evalJs('document.querySelector("#players").textContent')
-    if (silent.includes('(još niko)')) break
+    if (silent.includes('(nobody yet)')) break
   }
   check(
     'watchdog: 3 s of silence → the host breaks the connection (bye, dashboard empty)',
-    silent.includes('(još niko)'),
+    silent.includes('(nobody yet)'),
     JSON.stringify(silent.slice(0, 60)),
   )
   await phone.evalJs('delete window.__elato.bus.send')
@@ -431,14 +431,17 @@ try {
     JSON.stringify(rejoined.slice(0, 80)),
   )
 
-  // --- phone reload: the remembered name survives, reconnect as a new peer ---
+  // --- phone reload: the remembered name + instrument survive, reconnect as a new peer ---
   // The reload drops the P2P connection (new sid on the fresh page) — the
-  // host must clean up the old peer and accept the new one; the name
-  // comes back from localStorage.
+  // host must clean up the old peer and accept the new one; the name and
+  // the instrument choice come back from localStorage.
   await phone.evalJs(`(function () {
     const el = document.querySelector('#name')
     el.value = 'Pera'
     el.dispatchEvent(new Event('change'))
+    const sel = document.querySelector('#instrument')
+    sel.value = 'drums'
+    sel.dispatchEvent(new Event('change'))
   })()`)
   let renamed2 = ''
   for (let i = 0; i < 20; i++) {
@@ -463,6 +466,15 @@ try {
     /p2 — Pera/.test(reloaded) && !/p1 —/.test(reloaded),
     JSON.stringify(reloaded.slice(0, 80)),
   )
+  const keptInstrument = await phone.evalJs(`(() => ({
+    id: window.__elato.instrument,
+    sel: document.querySelector('#instrument').value,
+  }))()`)
+  check(
+    'phone reload: the remembered instrument comes back (drums selected)',
+    keptInstrument.id === 'drums' && keptInstrument.sel === 'drums',
+    JSON.stringify(keptInstrument),
+  )
 
   // --- bye: the phone disappears → the host removes the player and releases voices ---
   phone.chrome.kill('SIGKILL')
@@ -470,9 +482,9 @@ try {
   for (let i = 0; i < 40; i++) {
     await sleep(300)
     gone = await host.evalJs('document.querySelector("#players").textContent')
-    if (gone.includes('(još niko)')) break
+    if (gone.includes('(nobody yet)')) break
   }
-  check('phone drop: the host got bye, player removed', gone.includes('(još niko)'), JSON.stringify(gone.slice(0, 60)))
+  check('phone drop: the host got bye, player removed', gone.includes('(nobody yet)'), JSON.stringify(gone.slice(0, 60)))
 
   host.chrome.kill('SIGKILL')
 } finally {

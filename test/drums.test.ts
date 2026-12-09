@@ -76,7 +76,7 @@ eq('grid step compensates the host output latency', pads.gridStep(), 8.5 + (40 -
 io.transport!.outMs = 0
 t = 1000
 
-// --- the phase machine: SNIMI → wait → rec → loop, all local ---
+// --- the phase machine: REC → wait → rec → loop, all local ---
 
 const notesBefore = sent.length
 pads.setBars(1)
@@ -84,7 +84,7 @@ pads.setBars(3) // invalid — ignored
 eq('bars setting is local and validated', pads.bars, 1)
 
 pads.startRec()
-eq('SNIMI arms instantly (no message)', sent.length, notesBefore)
+eq('REC arms instantly (no message)', sent.length, notesBefore)
 eq('armed phase', pads.phase, 'wait')
 eq('window starts at the next bar boundary', [pads.pos()], [0])
 // gridStep = 8 → next boundary 16; window = 16 steps at 120 bpm = 2 s
@@ -127,7 +127,7 @@ eq('LOOP on restarts at the next bar boundary', [pads.phase, onMsg.on, onMsg.sta
 pads.setLoop(true) // already on — idempotent absolute command
 eq('loop idempotent', (sent.at(-1) as DrumLoopMsg).on, true)
 
-// --- cancel: SNIMI while recording keeps the old pattern ---
+// --- cancel: REC while recording keeps the old pattern ---
 
 pads.setLoop(false) // hold
 const holdPattern = pads.patternHits().length
@@ -138,7 +138,7 @@ pads.hit(20, 3)
 pads.cancelRec()
 eq('cancel returns to hold, the old pattern survives', [pads.phase, pads.patternHits().length], ['hold', holdPattern])
 
-// --- SNIMI over a PLAYING loop stops it on the host (re-record) ---
+// --- REC over a PLAYING loop stops it on the host (re-record) ---
 
 {
   const m2: (NoteMsg | DrumLoopMsg)[] = []
@@ -148,7 +148,7 @@ eq('cancel returns to hold, the old pattern survives', [pads.phase, pads.pattern
   )
   eq('hydrated loop is playing', [p.phase, p.loopOn], ['loop', true])
   p.startRec()
-  eq('SNIMI over a playing loop stops it on the host', [(m2.at(-1) as DrumLoopMsg).on, p.loopOn, p.phase], [false, false, 'wait'])
+  eq('REC over a playing loop stops it on the host', [(m2.at(-1) as DrumLoopMsg).on, p.loopOn, p.phase], [false, false, 'wait'])
   p.cancelRec()
   eq('cancel after a stopped re-record → hold, pattern intact', [p.phase, p.loopOn, p.patternHits()], ['hold', false, [[0, 0]]])
 }

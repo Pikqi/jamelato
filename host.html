@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="sr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Jam Elato — host</title>
   <style>
     :root { color-scheme: dark; }
     body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #111; color: #eee; }
-    /* visualizer: preko celog ekrana, linija niz sredinu — ne smeta klikovima */
+    /* visualizer: fullscreen, a line down the middle — does not block clicks */
     #visualizer {
       position: fixed; inset: 0; width: 100vw; height: 100vh;
       pointer-events: none; z-index: 3;
@@ -38,10 +38,10 @@
   <canvas id="visualizer"></canvas>
   <header>
     <h1>Jam Elato — host tab</h1>
-    <span id="status">povezujem se…</span>
+    <span id="status">connecting…</span>
   </header>
   <section>
-    <h2>Soba (telefoni skeniraju QR — ista WiFi mreža)</h2>
+    <h2>Room (phones scan the QR — same WiFi network)</h2>
     <div style="display: flex; gap: 14px; align-items: center;">
       <div id="qr"></div>
       <div>
@@ -53,19 +53,19 @@
   <section>
     <h2>Audio</h2>
     <pre id="audioState">context: —</pre>
-    <button id="audioBtn">uključi zvuk</button>
+    <button id="audioBtn">enable sound</button>
   </section>
   <section>
-    <h2>Tempo (zajednički za sve — bubnjevi se poravnaju na njega)</h2>
+    <h2>Tempo (shared by everyone — the drums align to it)</h2>
     <label for="bpm" style="font-size: 14px;">BPM:</label>
     <input id="bpm" type="number" min="60" max="180" step="1" value="100"
       style="background: #1a1a1a; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 6px 8px; font: 14px monospace;">
   </section>
   <section>
-    <h2>Telefoni (instrumentacija)</h2>
-    <div id="players">(još niko)</div>
+    <h2>Phones (instrumentation)</h2>
+    <div id="players">(nobody yet)</div>
   </section>
-  <h2 style="padding: 0 14px; font-size: 13px; color: #aaa; margin: 10px 0 4px;">Protok poruka</h2>
+  <h2 style="padding: 0 14px; font-size: 13px; color: #aaa; margin: 10px 0 4px;">Message flow</h2>
   <pre id="log"></pre>
   <script type="module" src="/src/host/host.ts"></script>
 </body>

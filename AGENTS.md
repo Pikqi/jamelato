@@ -6,9 +6,9 @@ hub logic lives in the host tab, NOT on the server.
 
 ## Code conventions
 
-- All code and comments are in English. UI strings (rendered page text,
-  dashboard, `#log` diagnostics shown in the browser) stay in Serbian —
-  e2e tests assert on the rendered DOM.
+- All code, comments and UI strings (rendered page text, dashboard,
+  `#log` diagnostics shown in the browser) are in English — e2e tests
+  assert on the rendered DOM.
 - Keep comments sparse: only where the code needs an explanation the code
   itself cannot give (invariants, non-obvious decisions, protocol rules).
   No narration of implementation phases, plans or history.
@@ -150,7 +150,7 @@ stays in the POC repo as a reference.
   `drumloop` (ctrl, reliable — losing it loses the recording) with bars,
   start step (loop phase on the grid) and hits; it validates, stores and
   schedules playback on the AudioContext clock (per-tick grid→ctx
-  conversion, late-grace for the transport delay). SNIMI over a playing
+  conversion, late-grace for the transport delay). REC over a playing
   loop stops it on the host first (the new take replaces it; cancel
   leaves the old pattern in hold). A `bye` drops the player's loop; the
   pattern survives an instrument switch through a page-level phone

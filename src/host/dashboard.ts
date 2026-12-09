@@ -52,12 +52,12 @@ export class Dashboard {
   render(): void {
     const a = this.getAudioState()
     this.audioEl.textContent =
-      `context: ${a.ctx}  ·  aktivni glasovi: ${a.voices}  ·  outputLatency: ${
+      `context: ${a.ctx}  ·  active voices: ${a.voices}  ·  outputLatency: ${
         Number.isFinite(a.latencyMs) ? a.latencyMs.toFixed(1) + ' ms' : '—'
       }`
 
     if (this.players.size === 0) {
-      this.playersEl.textContent = '(još niko)'
+      this.playersEl.textContent = '(nobody yet)'
       return
     }
     const svgNS = 'http://www.w3.org/2000/svg'
@@ -79,7 +79,7 @@ export class Dashboard {
       stats.className = 'pstats'
       stats.textContent = `  (ping: ${p.pings}${
         p.offset.ready
-          ? `, rtt: ${p.offset.rttMs.toFixed(0)} ms, ofset: ${p.offset.offset.toFixed(1)} ms`
+          ? `, rtt: ${p.offset.rttMs.toFixed(0)} ms, offset: ${p.offset.offset.toFixed(1)} ms`
           : ''
       })`
       head.append(stats)
@@ -88,7 +88,7 @@ export class Dashboard {
       nums.className = 'pnums'
       nums.textContent = s
         ? `one-way delay (n=${s.n}):  min ${fmt(s.min)}  ·  med ${fmt(s.med)}  ·  p95 ${fmt(s.p95)}  ·  max ${fmt(s.max)}`
-        : 'one-way delay: čekam prvi pong…'
+        : 'one-way delay: waiting for the first pong…'
       row.append(nums)
       const rtc = this.getRtcLine?.(p.id)
       if (rtc) {

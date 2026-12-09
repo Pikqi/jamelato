@@ -1,8 +1,9 @@
-// Phone: an instrument dropdown (default pad, ?instrument= in the URL
-// preselects), mounts the chosen one on the whole screen and keeps the
-// transport alive. hello + first ping on connect, heartbeat ping every
-// ~150 ms (keeps the WiFi radio awake — the main countermeasure against
-// power-save spikes), vibration on every touch as a local acknowledge.
+// Phone: an instrument dropdown (?instrument= in the URL preselects, the
+// last choice is remembered in localStorage), mounts the chosen one on
+// the whole screen and keeps the transport alive. hello + first ping on
+// connect, heartbeat ping every ~150 ms (keeps the WiFi radio awake —
+// the main countermeasure against power-save spikes), vibration on every
+// touch as a local acknowledge.
 
 import { Bus } from "../shared/bus";
 import { phoneInstruments } from "./instruments";
@@ -29,13 +30,35 @@ const nameEl = $<HTMLInputElement>("#name");
 const instrumentSel = $<HTMLSelectElement>("#instrument");
 const padEl = $("#pad");
 
-/** Instrument from ?instrument= in the URL (unknown/missing → default). */
-function instrumentFromUrl(): InstrumentId {
-  const v = new URLSearchParams(location.search).get("instrument");
-  return isInstrumentId(v) ? v : DEFAULT_INSTRUMENT;
+/** Instrument selection key — the last choice survives a page reload. */
+const INSTRUMENT_KEY = "elato-instrument";
+
+/** Remember the choice (localStorage) — see instrumentAtStart. */
+function rememberInstrument(id: InstrumentId): void {
+  try {
+    localStorage.setItem(INSTRUMENT_KEY, id);
+  } catch {
+    // localStorage unavailable — the choice just won't survive a reload
+  }
 }
 
-let instrumentId = instrumentFromUrl();
+/** Instrument for this page load: ?instrument= in the URL wins (an
+ *  explicit link intent), then the remembered choice from localStorage,
+ *  else the default. */
+function instrumentAtStart(): InstrumentId {
+  const fromUrl = new URLSearchParams(location.search).get("instrument");
+  if (isInstrumentId(fromUrl)) return fromUrl;
+  try {
+    const saved = localStorage.getItem(INSTRUMENT_KEY);
+    if (isInstrumentId(saved)) return saved;
+  } catch {
+    // localStorage unavailable — fall through to the default
+  }
+  return DEFAULT_INSTRUMENT;
+}
+
+let instrumentId = instrumentAtStart();
+rememberInstrument(instrumentId);
 
 function log(dir: string, msg: unknown): void {
   const line = `${new Date().toLocaleTimeString()} ${dir} ${JSON.stringify(msg)}\n`;
@@ -83,8 +106,8 @@ const bus = new Bus(
   },
   (up) => {
     statusEl.textContent = up
-      ? "povezan"
-      : "veza prekinuta — pokušavam ponovo…";
+      ? "connected"
+      : "connection lost — reconnecting…";
   },
 );
 
@@ -115,8 +138,8 @@ const io: InstrumentIO = {
 let mount = phoneInstruments[instrumentId].mount(padEl, io);
 let mounted: MountedInstrument = mount.instance;
 
-// Instrument dropdown: every instrument of this build, the URL choice
-// (or the default) preselected.
+// Instrument dropdown: every instrument of this build, the resolved
+// choice (URL, remembered, or the default) preselected.
 for (const id of INSTRUMENT_IDS) {
   const opt = document.createElement("option");
   opt.value = id;
@@ -187,6 +210,7 @@ instrumentSel.addEventListener("change", () => {
   }
   mount.destroy();
   instrumentId = next;
+  rememberInstrument(instrumentId);
   mount = phoneInstruments[instrumentId].mount(padEl, io);
   mounted = mount.instance;
   sendHello();
@@ -201,7 +225,7 @@ instrumentSel.addEventListener("change", () => {
 setInterval(() => {
   const ids = mounted.activeIds();
   sendPing(ids);
-  heldEl.textContent = `držane note: ${ids.length}${ids.length > 0 ? ` (${ids.join(", ")})` : ""}`;
+  heldEl.textContent = `held notes: ${ids.length}${ids.length > 0 ? ` (${ids.join(", ")})` : ""}`;
 }, 150);
 
 // Handle for e2e tests (headless access to the mounted instrument).

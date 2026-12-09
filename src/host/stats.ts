@@ -44,7 +44,7 @@ export class Window {
   }
 }
 
-/** Estimator ofseta satova po klijentu (Cristian, mediana pre prozora). */
+/** Per-client clock offset estimator (Cristian, median over a window). */
 export class OffsetEstimator {
   private readonly win: Window
   private lastRtt = NaN
@@ -81,7 +81,7 @@ export interface DelaySummary {
   max: number
 }
 
-/** One-way delay statistika po klijentu: min/mediana/p95/max + sparkline. */
+/** Per-client one-way delay stats: min/median/p95/max + sparkline. */
 export class DelayStats {
   private readonly win: Window
   private readonly spark: number[] = []

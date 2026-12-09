@@ -101,10 +101,10 @@ const padInstrument: PhoneInstrument = {
 }
 
 /** Drum machine: a grid of one-shot pads (free play) + the looper
- *  controls (bars / SNIMI / LOOP / OBRIŠI) + a live timeline of the
+ *  controls (bars / REC / LOOP / CLEAR) + a live timeline of the
  *  recording. Everything looper-related is computed locally against the
  *  shared grid (reconstructed from the transport broadcast + the
- *  Cristian offset): SNIMI answers instantly, the preview blocks and
+ *  Cristian offset): REC answers instantly, the preview blocks and
  *  the playhead never wait for the host — the host only receives the
  *  finished pattern (drumloop) and plays it back. The pattern survives
  *  an instrument switch through a page-level cache (the host keeps
@@ -185,7 +185,7 @@ const drumsInstrument: PhoneInstrument = {
     for (const b of [1, 2, 4]) {
       const opt = document.createElement('option')
       opt.value = String(b)
-      opt.textContent = b === 1 ? '1 takt' : `${b} takta`
+      opt.textContent = b === 1 ? '1 bar' : `${b} bars`
       barsSel.append(opt)
     }
     barsSel.value = String(pads.bars)
@@ -195,7 +195,7 @@ const drumsInstrument: PhoneInstrument = {
     loopBtn.className = 'drum-loop'
     const clearBtn = document.createElement('button')
     clearBtn.className = 'drum-clear'
-    clearBtn.textContent = 'OBRIŠI'
+    clearBtn.textContent = 'CLEAR'
     controls.append(barsSel, recBtn, loopBtn, clearBtn)
 
     // live timeline: 8 lanes (one per drum), hit blocks as they are
@@ -209,7 +209,7 @@ const drumsInstrument: PhoneInstrument = {
     track.append(line)
     const phaseEl = document.createElement('div')
     phaseEl.className = 'drum-phase'
-    phaseEl.textContent = 'ništa nije snimljeno'
+    phaseEl.textContent = 'nothing recorded'
     timeline.append(track, phaseEl)
 
     const grid = document.createElement('div')
@@ -227,16 +227,16 @@ const drumsInstrument: PhoneInstrument = {
     root.append(ui)
 
     const PHASE_TEXT: Record<DrumPhase, string> = {
-      idle: 'ništa nije snimljeno',
-      wait: 'čeka početak takta…',
-      rec: 'SNIMANJE — sviraj!',
+      idle: 'nothing recorded',
+      wait: 'waiting for the bar…',
+      rec: 'RECORDING — play!',
       loop: 'LOOP',
-      hold: 'snimljeno — pritisni LOOP',
+      hold: 'recorded — press LOOP',
     }
     let blocksSig = '' // rebuild the hit blocks only when they change
 
     const render = () => {
-      recBtn.textContent = pads.phase === 'wait' || pads.phase === 'rec' ? 'SNIMAM…' : 'SNIMI'
+      recBtn.textContent = pads.phase === 'wait' || pads.phase === 'rec' ? 'RECORDING…' : 'REC'
       recBtn.classList.toggle('rec-on', pads.phase === 'wait' || pads.phase === 'rec')
       loopBtn.textContent = pads.loopOn ? 'LOOP ●' : 'LOOP'
       loopBtn.classList.toggle('loop-on', pads.loopOn)

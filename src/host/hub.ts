@@ -188,7 +188,7 @@ export class HostBus {
         this.status()
         return
       case 'error':
-        this.logSink?.(`signalizacija: ${String(m.reason)}`)
+        this.logSink?.(`signaling: ${String(m.reason)}`)
         return
       case 'peer':
         this.onPeer(String(m.id), String(m.sid))
@@ -233,7 +233,7 @@ export class HostBus {
       this.bySigId.delete(existing.sigId)
       existing.sigId = sigId
       this.bySigId.set(sigId, existing)
-      this.logSink?.(`${existing.playerId}: ponovo kroz signalizaciju (veza nije prekinuta)`)
+      this.logSink?.(`${existing.playerId}: back through signaling (connection was not dropped)`)
       return
     }
     if (existing) this.destroy(existing)
@@ -254,7 +254,7 @@ export class HostBus {
     this.peers.set(playerId, peer)
     this.bySid.set(sid, peer)
     this.bySigId.set(sigId, peer)
-    this.logSink?.(`${playerId}: telefon se javio (sid ${sid.slice(0, 8)}…) — pravim offer`)
+    this.logSink?.(`${playerId}: phone checked in (sid ${sid.slice(0, 8)}…) — creating the offer`)
 
     const onMsg = (raw: MessageEvent) => {
       peer.lastSeen = Date.now()
@@ -293,7 +293,7 @@ export class HostBus {
         this.sig.send({ type: 'offer', to: sigId, sdp: pc.localDescription?.sdp })
       })
       .catch((err) => {
-        this.logSink?.(`${playerId}: offer nije uspeo — ${String(err)}`)
+        this.logSink?.(`${playerId}: offer failed — ${String(err)}`)
         dead()
       })
     this.status()
@@ -322,7 +322,7 @@ export class HostBus {
     const now = Date.now()
     for (const peer of [...this.peers.values()]) {
       if (now - peer.lastSeen > PING_TIMEOUT_MS) {
-        this.logSink?.(`${peer.playerId}: heartbeat ćuti preko ${PING_TIMEOUT_MS} ms — prekidam`)
+        this.logSink?.(`${peer.playerId}: heartbeat silent for over ${PING_TIMEOUT_MS} ms — dropping it`)
         this.destroy(peer)
       }
     }

@@ -43,7 +43,7 @@ const dashboard = new Dashboard($('#players'), $('#audioState'), () => ({
 }), (id) => {
   const s = hubSlot?.stats(id)
   if (!s) return null
-  return `rtc: ice ${s.ice}  ·  rtt ${s.rttMs === null ? '—' : s.rttMs.toFixed(1) + ' ms'}  ·  poruke ${s.sent}↑/${s.received}↓`
+  return `rtc: ice ${s.ice}  ·  rtt ${s.rttMs === null ? '—' : s.rttMs.toFixed(1) + ' ms'}  ·  msgs ${s.sent}↑/${s.received}↓`
 })
 
 function log(msg: unknown): void {
@@ -91,7 +91,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r16: bubnjevi — snimanje stopira stari loop; grid sync (ofset bez skeja, outMs kompenzacija)'
+const REV = 'r17: English UI; the phone remembers name + instrument (localStorage)'
 
 const bus = new Bus(
   true,
@@ -158,7 +158,7 @@ const bus = new Bus(
               // not held, so release the voice ourselves
               heldSince.delete(`${msg.playerId}/${id}`)
               engine.noteOff(msg.playerId, id)
-              log(`${msg.playerId}/${id}: off nije stigao — sam puštam glas (held > ${HELD_TIMEOUT_MS} ms)`)
+              log(`${msg.playerId}/${id}: off never arrived — releasing the voice myself (held > ${HELD_TIMEOUT_MS} ms)`)
             }
           }
         }
@@ -221,7 +221,7 @@ const bus = new Bus(
     }
   },
   (up) => {
-    statusEl.textContent = up ? 'povezan (host)' : 'veza prekinuta — pokušavam ponovo…'
+    statusEl.textContent = up ? 'connected (host)' : 'connection lost — reconnecting…'
   },
 )
 
@@ -230,11 +230,11 @@ const bus = new Bus(
 const unlock = () => {
   audio.resume().then(
     () => {
-      audioBtn.textContent = 'zvuk: uključen'
+      audioBtn.textContent = 'sound: on'
       audioBtn.disabled = true
     },
     () => {
-      audioBtn.textContent = 'zvuk: nije uspelo — klik opet'
+      audioBtn.textContent = 'sound: failed — click again'
     },
   )
 }

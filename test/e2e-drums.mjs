@@ -4,7 +4,7 @@
 // broadcast (host BPM input → phone header), free play over the events
 // channel, and the looper — which runs ENTIRELY on the phone: it
 // reconstructs the grid from the transport broadcast + its Cristian
-// offset, answers SNIMI instantly, quantizes hits locally and shows the
+// offset, answers REC instantly, quantizes hits locally and shows the
 // live preview and the playhead without a single host round trip. The
 // host learns only the finished pattern (drumloop, ctrl) and plays it
 // back on the AudioContext clock — the host-side checks below prove the
@@ -187,7 +187,7 @@ try {
     hostDom = await host.evalJs('document.querySelector("#players").textContent')
     if (hostDom.includes('Mika')) break
   }
-  check('host: phone on the dashboard as Bubnjevi', /p1 — Mika · Bubnjevi/.test(hostDom), JSON.stringify(hostDom.slice(0, 80)))
+  check('host: phone on the dashboard as Drums', /p1 — Mika · Drums/.test(hostDom), JSON.stringify(hostDom.slice(0, 80)))
   const sawWelcome = await phone.evalJs('/"instrument":"drums"/.test(document.querySelector("#log").textContent)')
   check('phone ← welcome with the echoed instrument (drums)', sawWelcome === true)
 
@@ -244,13 +244,13 @@ try {
   const played1 = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
   check('free play: a hit plays on the host (one-shot fired)', played1 >= 1, `played=${played1}`)
   const heldShown = await phone.evalJs('document.querySelector("#held").textContent')
-  check('free play: held indicator sees the finger down', /držane note: 1/.test(heldShown), JSON.stringify(heldShown))
+  check('free play: held indicator sees the finger down', /held notes: 1/.test(heldShown), JSON.stringify(heldShown))
   await phone.evalJs('window.__elato.mounted.lift(101)')
   await sleep(400)
   const heldAfter = await phone.evalJs('document.querySelector("#held").textContent')
-  check('free play: lift → held indicator empty', /držane note: 0/.test(heldAfter), JSON.stringify(heldAfter))
+  check('free play: lift → held indicator empty', /held notes: 0/.test(heldAfter), JSON.stringify(heldAfter))
 
-  // --- looper: 1 takt via the UI select, SNIMI via the real button ---
+  // --- looper: 1 bar via the UI select, REC via the real button ---
   await phone.evalJs(`(function () {
     const sel = document.querySelector('.drum-bars')
     sel.value = '1'
@@ -265,10 +265,10 @@ try {
     phase: document.querySelector('.drum-phase').textContent,
   }))()`)
   check(
-    'SNIMI is instant and local (no host round trip)',
-    recLabel0 === 'SNIMI' &&
-      instant.label === 'SNIMAM…' &&
-      /^(čeka početak takta…|SNIMANJE — sviraj!)$/.test(instant.phase),
+    'REC is instant and local (no host round trip)',
+    recLabel0 === 'REC' &&
+      instant.label === 'RECORDING…' &&
+      /^(waiting for the bar…|RECORDING — play!)$/.test(instant.phase),
     JSON.stringify(instant),
   )
 
@@ -311,12 +311,12 @@ try {
   const replayed = await hostDrums(host, `window.__elato.instruments.get("drums").debugState("p1").played >= ${playedBefore + recState.recorded}`, 6000)
   check(`host: the loop replays the recorded hits (played ${playedBefore} → grows by ${recState.recorded})`, replayed === true)
 
-  // --- re-record: SNIMI over a playing loop stops it on the host ---
+  // --- re-record: REC over a playing loop stops it on the host ---
   await phone.evalJs('document.querySelector(".drum-rec").click()')
   const recStopped = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === false', 3000)
-  check('SNIMI again stops the host loop from this phone', recStopped === true)
+  check('REC again stops the host loop from this phone', recStopped === true)
   await phone.evalJs('document.querySelector(".drum-rec").click()') // cancel
-  const holdBack = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "snimljeno — pritisni LOOP"', 3000)
+  const holdBack = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "recorded — press LOOP"', 3000)
   check('cancel returns to hold with the old pattern', holdBack === true)
   await phone.evalJs('document.querySelector(".drum-loop").click()') // LOOP back on
   const loopRestored = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === true', 3000)
@@ -326,7 +326,7 @@ try {
   await phone.evalJs('document.querySelector(".drum-loop").click()')
   const loopOff = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === false', 3000)
   check('LOOP button stops the loop on the host', loopOff === true)
-  const holdLabel = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "snimljeno — pritisni LOOP"', 3000)
+  const holdLabel = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "recorded — press LOOP"', 3000)
   check('phone: stopped loop shows hold (blocks stay, no line)', holdLabel === true)
   const playedStop = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
   await sleep(1200)
@@ -350,12 +350,12 @@ try {
   const uiKept = await pollJs(phone, 'document.querySelectorAll(".drum-hit").length > 0 && document.querySelector(".drum-phase").textContent === "LOOP"', 5000)
   check('phone reload: the cached pattern redraws the phone timeline', uiKept === true)
 
-  // --- OBRIŠI: the loop is dropped ---
+  // --- CLEAR: the loop is dropped ---
   await phone.evalJs('document.querySelector(".drum-clear").click()')
   const cleared = await hostDrums(host, '(() => { const s = window.__elato.instruments.get("drums").debugState("p2"); return s.loopOn === false && s.recorded === 0 })()', 3000)
-  check('OBRIŠI clears the recorded loop on the host', cleared === true)
-  const uiCleared = await pollJs(phone, 'document.querySelectorAll(".drum-hit").length === 0 && document.querySelector(".drum-phase").textContent === "ništa nije snimljeno"', 3000)
-  check('OBRIŠI empties the phone timeline too', uiCleared === true)
+  check('CLEAR clears the recorded loop on the host', cleared === true)
+  const uiCleared = await pollJs(phone, 'document.querySelectorAll(".drum-hit").length === 0 && document.querySelector(".drum-phase").textContent === "nothing recorded"', 3000)
+  check('CLEAR empties the phone timeline too', uiCleared === true)
 
   // --- phone drop → bye → the player's loop state is released ---
   phone.chrome.kill('SIGKILL')
@@ -363,9 +363,9 @@ try {
   for (let i = 0; i < 40; i++) {
     await sleep(300)
     gone = await host.evalJs('document.querySelector("#players").textContent')
-    if (gone.includes('(još niko)')) break
+    if (gone.includes('(nobody yet)')) break
   }
-  check('phone drop: bye → player removed from the dashboard', gone.includes('(još niko)'), JSON.stringify(gone.slice(0, 60)))
+  check('phone drop: bye → player removed from the dashboard', gone.includes('(nobody yet)'), JSON.stringify(gone.slice(0, 60)))
 
   host.chrome.kill('SIGKILL')
 } finally {
