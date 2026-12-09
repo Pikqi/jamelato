@@ -120,6 +120,11 @@ const bus = new Bus(
       ? "connected"
       : "connection lost — reconnecting…";
   },
+  // stage text from the bus (no room code, waiting for the host, ICE
+  // failed…) — where the connection actually is
+  (text) => {
+    statusEl.textContent = text;
+  },
 );
 
 // One seq counter for the whole page, shared by every instrument instance:

@@ -43,6 +43,7 @@ for (const [port, name] of [
   [5173, 'vite'],
   [9222, 'host CDP'],
   [9223, 'phone CDP'],
+  [9224, 'no-hash phone CDP'],
 ]) {
   if (!(await portFree(port))) {
     console.log(
@@ -524,6 +525,25 @@ try {
     if (gone.includes('(nobody yet)')) break
   }
   check('phone drop: the host got bye, player removed', gone.includes('(nobody yet)'), JSON.stringify(gone.slice(0, 60)))
+
+  // --- no room code in the URL: the status must name the problem ---
+  // Without a #CODE there is nothing to connect to — the status must say
+  // so (the old build claimed "connection lost", but it never connected)
+  // and must never reach "connected".
+  const noHash = await openPage(`${BASE}/play`, 9224)
+  await sleep(2500) // the waitRoom poll re-renders the hint every 2 s
+  const hint = await noHash.evalJs('document.querySelector("#status").textContent')
+  check(
+    'no-hash page: room-code hint in the status',
+    /no room code/.test(String(hint)),
+    JSON.stringify(hint),
+  )
+  check(
+    'no-hash page: never reaches "connected"',
+    String(hint) !== 'connected',
+    JSON.stringify(hint),
+  )
+  noHash.chrome.kill('SIGKILL')
 
   host.chrome.kill('SIGKILL')
 } finally {

@@ -40,10 +40,13 @@ export class Bus {
     isHost: boolean,
     onMessage: (msg: AnyMsg) => void,
     onStatus: (up: boolean) => void,
+    /** Phone only: stage text for the #status line (where the connection
+     *  actually is — a field report becomes a one-line diagnosis). */
+    onStage?: (text: string) => void,
   ) {
     this.impl = isHost
       ? new HostBus({ onMessage, onStatus })
-      : new PhoneBus(onMessage, onStatus)
+      : new PhoneBus(onMessage, onStatus, onStage ?? null)
   }
 
   get onOpen(): (() => void) | null {
@@ -117,6 +120,7 @@ export class PhoneBus implements BusImpl {
   constructor(
     private readonly onMessage: (msg: AnyMsg) => void,
     private readonly onStatus: (up: boolean) => void,
+    private readonly onStage: ((text: string) => void) | null = null,
   ) {
     this.sig = new SigClient(
       (m) => this.onSig(m),
@@ -182,12 +186,17 @@ export class PhoneBus implements BusImpl {
       return
     }
     this.onStatus(false)
-    this.onSigNote?.('nema koda sobe — otvori /play#KOD sa host QR-a')
+    this.onStage?.('no room code — rescan the host QR')
     this.roomTimer = setTimeout(() => this.waitRoom(), 2000)
   }
 
   private onSig(m: SigMsg): void {
     switch (m.type) {
+      case 'joined':
+        // in the room — the host's offer is next; with P2P already alive
+        // this is just a silent signaling reconnect, nothing to report
+        if (!this.up) this.onStage?.('waiting for the host…')
+        return
       case 'offer':
         this.startPeer(String(m.sdp))
         return
@@ -201,7 +210,8 @@ export class PhoneBus implements BusImpl {
         this.teardown()
         return
       case 'error':
-        this.onSigNote?.(`signalizacija: ${String(m.reason)}`)
+        this.onSigNote?.(`server: ${String(m.reason)}`)
+        this.onStage?.(`server error: ${String(m.reason)}`)
         return
       default:
         return
@@ -225,6 +235,7 @@ export class PhoneBus implements BusImpl {
     const peer: PeerChannels = { pc, ctrl: null, events: null, ice: new IceQueue(), setupTimer: null }
     this.peer = peer
     this.lastPong = 0
+    this.onStage?.('connecting to the host…')
     // ICE can hang forever without ever reaching 'failed' (no usable
     // candidate pair): the setup gets one deadline, then counts as failed
     peer.setupTimer = setTimeout(() => {
@@ -304,7 +315,14 @@ export class PhoneBus implements BusImpl {
     this.up = false
     this.onStatus(false)
     this.setupFails++
-    if (this.setupFails > MAX_SETUP_RETRIES || this.closed) return
+    if (this.setupFails > MAX_SETUP_RETRIES || this.closed) {
+      // out of retries — stay idle; the status line tells the user where
+      // it is stuck (a reload or another WiFi is the actual fix)
+      this.onStage?.(
+        'could not reach the host — check the WiFi (guest networks often block direct connections)',
+      )
+      return
+    }
     const delay = SETUP_RETRY_MS[Math.min(this.setupFails - 1, SETUP_RETRY_MS.length - 1)]
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null
