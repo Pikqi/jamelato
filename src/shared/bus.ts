@@ -132,10 +132,9 @@ export class PhoneBus implements BusImpl {
   send(msg: unknown): void {
     const peer = this.peer
     if (!peer) return
-    const ch =
-      channelFor((msg as { type?: unknown }).type as string) === CH_CTRL
-        ? peer.ctrl
-        : peer.events
+    const ch = channelFor(msg as Record<string, unknown>) === CH_CTRL
+      ? peer.ctrl
+      : peer.events
     trySend(ch, msg)
   }
 

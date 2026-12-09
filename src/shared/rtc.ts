@@ -12,14 +12,16 @@
 export const CH_CTRL = 'ctrl'
 export const CH_EVENTS = 'events'
 
-/** Kanal za poruku datog tipa. Nepoznato ide na ctrl (pouzdano). */
-export function channelFor(type: string): string {
-  switch (type) {
-    case 'note': // jedini events tip za sada (pad/step dolaze kasnije)
-      return CH_EVENTS
-    default:
-      return CH_CTRL
-  }
+/** Kanal za poruku datog tipa. Nepoznato ide na ctrl (pouzdano).
+ *
+ *  note on → events (latencija); ali note off (on: false) → ctrl: off koji
+ *  se izgubi na unreliable kanalu ostavlja glas zaglavljen ZAUVEK (host ga
+ *  nit watchdog nit bye ne skida — ping/pong i dalje teče), dok off na
+ *  reliable kanalu kasni samo za RTT retransmisije kad ctrl baš gubi
+ *  pakete. Zaglavljen ton je veće zlo od par ms odgođenog release-a. */
+export function channelFor(msg: Record<string, unknown> | null | undefined): string {
+  if (msg?.type === 'note' && msg.on !== false) return CH_EVENTS
+  return CH_CTRL
 }
 
 /** PC bez servera za pronalaženje adresa — samo LAN host kandidati. */
