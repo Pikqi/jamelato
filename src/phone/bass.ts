@@ -1,0 +1,334 @@
+// Bass line looper — the drums architecture (src/phone/drums.ts) plus the
+// two dimensions a pitched note needs: PITCH (a strip of pentatonic keys,
+// wire form x = index / (BASS_PITCH_COUNT - 1)) and LENGTH (the lift is
+// quantized to the same 16th grid as the touch, so a recorded note is
+// [step, pitch, lenSteps]).
+//
+// As with the drums, ALL looper timing is LOCAL: the grid comes from the
+// transport broadcast + the Cristian offset, the phase machine runs on the
+// UI timer and the host only ever learns the finished pattern (bassloop,
+// ctrl). The engine is MONO — a new note cuts the previous one — so one
+// recorded step holds one note; a later touch at the same quantized step
+// wins. A key still down when the recording window OPENS is part of the
+// take from step 0 (hold the first note, press REC).
+//
+// Phase machine (identical to DrumPads):
+//   idle → wait (REC armed at the next bar boundary)
+//        → rec (window open, touches and lifts recorded)
+//        → loop (window closed, pattern sent; the host takes over
+//                seamlessly from the grid step the window ended on)
+//   loop ↔ hold (LOOP button), hold/idle ← clear
+
+import type { BassLoopMsg, NoteMsg } from '../shared/protocol.ts'
+import { BASS_PITCH_COUNT } from '../shared/bass.ts'
+import { BAR_STEPS, DEFAULT_BPM, STEPS_PER_BEAT } from '../shared/tempo.ts'
+import { nextBarStep, type TransportInfo } from './drums.ts'
+
+export interface BassIO {
+  send: (msg: NoteMsg | BassLoopMsg) => void
+  /** Local acknowledge — vibration, does not wait for the host. */
+  vibrate?: () => void
+  now?: () => number
+  /** Page-level monotonic seq, shared across instrument switches. */
+  nextSeq?: () => number
+  /** Latest transport broadcast — live object, read on use. */
+  transport?: TransportInfo
+  /** Host−phone clock offset in ms (Cristian, from ping/pong). */
+  offset?: () => number
+}
+
+export type BassPhase = 'idle' | 'wait' | 'rec' | 'loop' | 'hold'
+
+/** Page-level cache so the line survives an instrument switch (the host
+ * keeps playing the loop meanwhile); pattern entries are the same
+ * [step, pitch, len] triples as the bassloop message. */
+export interface BassCache {
+  bars: number
+  pattern: [number, number, number][]
+  on: boolean
+  /** Phase anchor of the playing loop (grid step of the pattern start). */
+  startStep: number
+}
+
+export class Bass {
+  /** Length of the NEXT recording, in bars (1 | 2 | 4) — local only. */
+  bars = 2
+  /** Length of the recorded loop, in bars (fixed at recording start). */
+  patternBars = 2
+  phase: BassPhase = 'idle'
+  loopOn = false
+
+  private readonly io: BassIO
+  /** pointerId → { pitch, recorded loop step (null outside the window) }. */
+  private readonly active = new Map<number, { pitch: number; step: number | null }>()
+  private seqCounter = 0
+  private readonly now: () => number
+  /** The committed line: loop step → [pitch, lenSteps]. */
+  private pattern = new Map<number, [number, number]>()
+  /** The line being recorded (committed to `pattern` when the window
+   * closes; a cancel throws it away and keeps the old line). */
+  private recPattern: Map<number, [number, number]> | null = null
+  private recStartStep = 0
+  private recEndStep = 0
+  /** Grid step where the pattern's step 0 plays first (phase anchor). */
+  private startStep = 0
+
+  constructor(io: BassIO, cache?: BassCache) {
+    this.io = io
+    this.now = io.now ?? (() => Date.now())
+    if (cache && cache.pattern.length > 0) {
+      this.patternBars = cache.bars
+      for (const [step, pitch, len] of cache.pattern) {
+        this.pattern.set(step, [pitch, len])
+      }
+      this.loopOn = cache.on
+      this.startStep = cache.startStep
+      this.phase = cache.on ? 'loop' : 'hold'
+    }
+  }
+
+  private nextSeq(): number {
+    return this.io.nextSeq?.() ?? ++this.seqCounter
+  }
+
+  /** Ids of the currently held notes — the ping heartbeat (held). */
+  activeIds(): string[] {
+    return [...this.active.keys()].map(String)
+  }
+
+  isDown(pointerId: number): boolean {
+    return this.active.has(pointerId)
+  }
+
+  /** Key of a held pointer — for the UI flash cleanup on lift. */
+  pitchOf(pointerId: number): number | null {
+    return this.active.get(pointerId)?.pitch ?? null
+  }
+
+  // --- the shared grid, reconstructed locally (same math as DrumPads) ---
+
+  private stepMs(): number {
+    return 60000 / ((this.io.transport?.bpm ?? DEFAULT_BPM) * STEPS_PER_BEAT)
+  }
+
+  /** Fractional grid step at local now, evaluated at (now − outMs) so the
+   *  playhead tracks the host's AUDIBLE output. Null before the first
+   *  transport broadcast. */
+  gridStep(): number | null {
+    const tr = this.io.transport
+    if (!tr || !tr.ready) return null
+    const offset = this.io.offset?.() ?? 0
+    return tr.step + (this.now() + offset - tr.t - tr.outMs) / this.stepMs()
+  }
+
+  private loopSteps(): number {
+    return this.patternBars * BAR_STEPS
+  }
+
+  /** 0..1 position of the line in the current window, -1 when it does not
+   *  move. Fully local — no host round trip. */
+  pos(): number {
+    const g = this.gridStep()
+    if (g === null) return -1
+    if (this.phase === 'wait') return 0
+    if (this.phase === 'rec') {
+      const span = this.recEndStep - this.recStartStep
+      return Math.min(1, Math.max(0, (g - this.recStartStep) / span))
+    }
+    if (this.phase === 'loop') {
+      const span = this.loopSteps()
+      return (((g - this.startStep) % span) + span) % span / span
+    }
+    return -1
+  }
+
+  /** Seconds until the recording window opens, clamped at 0; null outside
+   *  the wait phase or without a grid. */
+  countdownSec(): number | null {
+    if (this.phase !== 'wait') return null
+    const g = this.gridStep()
+    if (g === null) return null
+    return Math.max(0, (this.recStartStep - g) * this.stepMs()) / 1000
+  }
+
+  /** The line for rendering (live: recPattern during recording). */
+  patternNotes(): [number, number, number][] {
+    const source = this.recPattern ?? this.pattern
+    const out: [number, number, number][] = []
+    for (const [step, [pitch, len]] of source) out.push([step, pitch, len])
+    return out
+  }
+
+  /** Snapshot of the state for the page-level cache (instrument switch). */
+  cache(): BassCache {
+    return { bars: this.patternBars, pattern: this.patternNotes(), on: this.loopOn, startStep: this.startStep }
+  }
+
+  // --- phase machine (drive from the UI timer) ---
+
+  /** REC: arm at the next bar boundary — instant, local. A playing loop
+   *  from THIS phone is stopped on the host right away (the new take
+   *  replaces it; cancel afterwards leaves it in hold). */
+  startRec(): void {
+    const g = this.gridStep()
+    if (g === null || this.phase === 'wait' || this.phase === 'rec') return
+    if (this.loopOn) {
+      this.loopOn = false
+      this.sendLoop()
+    }
+    this.patternBars = this.bars
+    this.recStartStep = nextBarStep(g)
+    this.recEndStep = this.recStartStep + this.bars * BAR_STEPS
+    this.recPattern = new Map()
+    this.phase = 'wait'
+  }
+
+  /** REC while recording: cancel — the old line is untouched. */
+  cancelRec(): void {
+    if (this.phase !== 'wait' && this.phase !== 'rec') return
+    this.recPattern = null
+    this.phase = this.pattern.size > 0 ? (this.loopOn ? 'loop' : 'hold') : 'idle'
+  }
+
+  /** Phase transitions on the local clock; called by the UI timer. */
+  advance(): void {
+    const g = this.gridStep()
+    if (g === null) return
+    if (this.phase === 'wait' && g >= this.recStartStep) {
+      // keys already down when the window opens are part of the take from
+      // step 0 (hold the first note, press REC, the pattern starts right
+      // on the bar) — this also re-pins any stale step a still-held
+      // pointer carries from a cancelled take
+      for (const entry of this.active.values()) {
+        this.recPattern?.set(0, [entry.pitch, 1])
+        entry.step = 0
+      }
+      this.phase = 'rec'
+    }
+    if (this.phase === 'rec' && g >= this.recEndStep) this.finishRec()
+  }
+
+  /** Window closed: notes still held run to the end of the loop, the
+   *  pattern is committed and the host is told to start it at the exact
+   *  grid step the window ended on — seamless takeover. */
+  private finishRec(): void {
+    const rec = this.recPattern
+    if (rec) {
+      for (const entry of this.active.values()) {
+        if (entry.step !== null) rec.set(entry.step, [entry.pitch, this.loopSteps() - entry.step])
+      }
+    }
+    this.pattern = rec ?? new Map()
+    this.recPattern = null
+    this.loopOn = true
+    this.phase = 'loop'
+    this.startStep = this.recEndStep
+    this.sendLoop()
+  }
+
+  /** LOOP button: stop (pattern kept, `hold`) / start (at the next bar
+   *  boundary). No pattern — nothing to send. */
+  setLoop(on: boolean): void {
+    if (this.pattern.size === 0 || this.phase === 'wait' || this.phase === 'rec') return
+    const g = this.gridStep()
+    if (g === null) return
+    this.loopOn = on
+    this.phase = on ? 'loop' : 'hold'
+    if (on) this.startStep = nextBarStep(g)
+    this.sendLoop()
+  }
+
+  /** CLEAR: cancel any recording, drop the pattern and tell the host. */
+  clear(): void {
+    this.recPattern = null
+    this.pattern = new Map()
+    this.loopOn = false
+    this.phase = 'idle'
+    this.sendLoop()
+  }
+
+  /** Length of the NEXT recording (1 | 2 | 4 bars) — local only. */
+  setBars(bars: number): void {
+    if (bars !== 1 && bars !== 2 && bars !== 4) return
+    this.bars = bars
+  }
+
+  // --- notes & the loop message ---
+
+  /** Key down: free-play note on + (during the window) the note's step
+   *  recorded at the true touch time. The length is provisional (1 step)
+   *  until the lift quantizes the gate. */
+  hit(pointerId: number, pitch: number): void {
+    if (this.active.has(pointerId)) return
+    const p = Math.min(BASS_PITCH_COUNT - 1, Math.max(0, Math.round(pitch)))
+    this.active.set(pointerId, { pitch: p, step: null })
+    this.io.vibrate?.()
+    this.io.send({
+      type: 'note',
+      id: String(pointerId),
+      on: true,
+      x: p / (BASS_PITCH_COUNT - 1),
+      y: 0.5,
+      t: this.now(),
+      seq: this.nextSeq(),
+    })
+    if (this.phase !== 'rec') return
+    const g = this.gridStep()
+    if (g === null) return
+    const step = Math.round(g - this.recStartStep)
+    if (step < 0 || step >= this.loopSteps()) return
+    this.recPattern?.set(step, [p, 1])
+    this.active.get(pointerId)!.step = step
+  }
+
+  /** Key up: note off (ctrl — the invariant) + the gate length finalized
+   *  from the quantized lift. After the window closed (finishRec already
+   *  clamped a still-held note) only the off is sent. */
+  lift(pointerId: number): void {
+    const entry = this.active.get(pointerId)
+    if (entry === undefined) return
+    this.active.delete(pointerId)
+    this.io.send({ type: 'note', id: String(pointerId), on: false, t: this.now(), seq: this.nextSeq() })
+    if (entry.step === null || this.phase !== 'rec') return
+    const g = this.gridStep()
+    if (g === null) return
+    const len = Math.round(g - this.recStartStep) - entry.step
+    const maxLen = this.loopSteps() - entry.step
+    this.recPattern?.set(entry.step, [entry.pitch, Math.min(maxLen, Math.max(1, len))])
+  }
+
+  private sendLoop(): void {
+    this.io.send({
+      type: 'bassloop',
+      bars: this.patternBars,
+      startStep: this.startStep,
+      hits: this.patternNotes(),
+      on: this.loopOn,
+      t: this.now(),
+    })
+  }
+
+  /** The full looper state for a link-up — one bassloop message
+   *  re-declares pattern + phase + on/off, so a silent reconnect or a
+   *  host reload restores the line, phase included (same anchor math as
+   *  the drums snapshot). */
+  snapshot(): BassLoopMsg[] {
+    if (this.pattern.size === 0) return []
+    const g = this.gridStep()
+    const span = this.loopSteps()
+    const startStep =
+      g === null
+        ? this.startStep
+        : g - ((((g - this.startStep) % span) + span) % span)
+    return [
+      {
+        type: 'bassloop',
+        bars: this.patternBars,
+        startStep,
+        hits: this.patternNotes(),
+        on: this.loopOn,
+        t: this.now(),
+      },
+    ]
+  }
+}

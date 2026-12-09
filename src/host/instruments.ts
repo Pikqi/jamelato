@@ -6,8 +6,9 @@
 // an engine only owns the sound.
 
 import { DEFAULT_INSTRUMENT, type InstrumentId } from '../shared/instruments.ts'
-import type { DrumLoopMsg, ParamMsg } from '../shared/protocol.ts'
+import type { BassLoopMsg, DrumLoopMsg, ParamMsg } from '../shared/protocol.ts'
 import { AudioHost } from './audio.ts'
+import { Bass } from './bass.ts'
 import { Drums, type LoopView } from './drums.ts'
 import { Engine } from './engine.ts'
 import { Pedal } from './pedal.ts'
@@ -27,10 +28,11 @@ export interface InstrumentEngine {
   /** Optional: absolute parameter updates (stateful instruments — pedals,
    *  mixers). Only messages that pass newerParam() arrive here, in order. */
   setParam?(playerId: string, msg: ParamMsg): void
-  /** Optional: a phone-recorded loop pattern (drums) — the phone records
-   *  against the shared grid locally and sends the finished pattern over
-   *  ctrl; the engine stores it and schedules playback itself. */
-  setLoop?(playerId: string, msg: DrumLoopMsg): void
+  /** Optional: a phone-recorded loop pattern (drums, bass) — the phone
+   *  records against the shared grid locally and sends the finished
+   *  pattern over ctrl; the engine stores it and schedules playback
+   *  itself. An engine only handles its own message type. */
+  setLoop?(playerId: string, msg: DrumLoopMsg | BassLoopMsg): void
   /** Optional: the player's recorded loop for the dashboard card (drums)
    *  — the live pattern + the currently audible step. */
   loopView?(playerId: string): LoopView | null
@@ -81,5 +83,6 @@ export function createInstruments(audio: AudioHost, transport: Transport): Instr
     ['pad', new Engine(audio)],
     ['drums', new Drums(audio, transport)],
     ['pedal', new Pedal(audio)],
+    ['bass', new Bass(audio, transport)],
   ])
 }

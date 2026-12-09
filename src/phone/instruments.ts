@@ -5,14 +5,16 @@
 // one and feeds it the bus — adding an instrument means: new module + one
 // entry in `phoneInstruments`.
 
-import type { ClientMsg, DrumLoopMsg, NoteMsg, ParamMsg } from '../shared/protocol'
+import type { BassLoopMsg, ClientMsg, DrumLoopMsg, NoteMsg, ParamMsg } from '../shared/protocol'
 import type { InstrumentId } from '../shared/instruments'
+import { BASS_KEY_LABELS } from '../shared/bass'
 import { Pad } from './pad'
 import { DrumPads, DRUM_LABELS, type DrumCache, type DrumPhase, type TransportInfo } from './drums'
+import { Bass, type BassCache, type BassPhase } from './bass'
 import { mountPedal } from './pedal.ts'
 
 export interface InstrumentIO {
-  send: (msg: NoteMsg | ParamMsg | DrumLoopMsg) => void
+  send: (msg: NoteMsg | ParamMsg | DrumLoopMsg | BassLoopMsg) => void
   /** Local acknowledge — vibration, does not wait for the host. */
   vibrate?: () => void
   now?: () => number
@@ -387,10 +389,275 @@ const drumsInstrument: PhoneInstrument = {
   },
 }
 
+/** Bass line looper: a strip of pentatonic keys (free play = mono synth
+ *  notes on the host) + the same REC/LOOP/CLEAR looper as the drums. The
+ *  timeline shows note blocks whose WIDTH is the gate length (the lift is
+ *  quantized too). Everything looper-related is computed locally against
+ *  the shared grid; the host only receives the finished line (bassloop).
+ *  The pattern survives switches and reloads through the same localStorage
+ *  cache pattern as the drums. */
+const BASS_CACHE_KEY = 'elato-bass-cache'
+
+const bassCache: { state: BassCache | null } = { state: loadBassCache() }
+
+function loadBassCache(): BassCache | null {
+  try {
+    const raw = localStorage.getItem(BASS_CACHE_KEY)
+    if (raw === null) return null
+    const c = JSON.parse(raw) as BassCache
+    return Array.isArray(c.pattern) ? c : null
+  } catch {
+    return null
+  }
+}
+
+function saveBassCache(cache: BassCache): void {
+  try {
+    localStorage.setItem(BASS_CACHE_KEY, JSON.stringify(cache))
+  } catch {
+    // storage unavailable — the line just won't survive a reload
+  }
+}
+
+const bassInstrument: PhoneInstrument = {
+  id: 'bass',
+  mount(root, io) {
+    const bass = new Bass(io, bassCache.state ?? undefined)
+
+    const style = document.createElement('style')
+    style.textContent = `
+      .bass { position: absolute; inset: 0; display: flex; flex-direction: column;
+        padding-top: 56px; z-index: 1; }
+      .bass-controls { display: flex; gap: 8px; padding: 8px 12px; }
+      .bass-controls button, .bass-controls select {
+        background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
+        padding: 10px 14px; font-size: 14px; }
+      .bass-controls button.rec-on { background: #c33; color: #fff; }
+      .bass-controls button.loop-on { background: #2a5; color: #111; }
+      .bass-timeline { padding: 0 12px; }
+      .bass-track { position: relative; height: 56px; background: #161616;
+        border: 1px solid #333; border-radius: 8px; overflow: hidden; }
+      .bass-note { position: absolute; top: 8px; bottom: 8px; border-radius: 3px;
+        background: #d84; }
+      .bass-beat { position: absolute; top: 0; bottom: 0; width: 1px;
+        background: #262626; }
+      .bass-barline { position: absolute; top: 0; bottom: 0; width: 2px;
+        background: #3a3a3a; }
+      .bass-line { position: absolute; top: 0; bottom: 0; width: 2px;
+        background: #fff; z-index: 2; display: none; }
+      .bass-phase { font-size: 12px; color: #8cf; padding: 4px 2px; min-height: 20px; }
+      .bass-countdown { position: absolute; top: 50%; left: 50%;
+        transform: translate(-50%, -50%); font-size: 96px; font-weight: bold;
+        color: #fff; z-index: 3; display: none; pointer-events: none;
+        font-variant-numeric: tabular-nums; text-shadow: 0 2px 16px rgba(0,0,0,0.8); }
+      .bass-keys { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr);
+        grid-auto-rows: 1fr; gap: 6px; padding: 0 12px 12px; }
+      .bass-key { background: #1e1e1e; border: 1px solid #333; border-radius: 10px;
+        display: flex; align-items: center; justify-content: center;
+        font-size: 15px; color: #bbb; touch-action: none; user-select: none;
+        -webkit-user-select: none; }
+      .bass-key.hit { background: #d84; color: #111; }
+    `
+    document.head.append(style)
+
+    const ui = document.createElement('div')
+    ui.className = 'bass'
+
+    const controls = document.createElement('div')
+    controls.className = 'bass-controls'
+    const barsSel = document.createElement('select')
+    barsSel.className = 'bass-bars'
+    for (const b of [1, 2, 4]) {
+      const opt = document.createElement('option')
+      opt.value = String(b)
+      opt.textContent = b === 1 ? '1 bar' : `${b} bars`
+      barsSel.append(opt)
+    }
+    barsSel.value = String(bass.bars)
+    const recBtn = document.createElement('button')
+    recBtn.className = 'bass-rec'
+    const loopBtn = document.createElement('button')
+    loopBtn.className = 'bass-loop'
+    const clearBtn = document.createElement('button')
+    clearBtn.className = 'bass-clear'
+    clearBtn.textContent = 'CLEAR'
+    controls.append(barsSel, recBtn, loopBtn, clearBtn)
+
+    const timeline = document.createElement('div')
+    timeline.className = 'bass-timeline'
+    const track = document.createElement('div')
+    track.className = 'bass-track'
+    const line = document.createElement('div')
+    line.className = 'bass-line'
+    track.append(line)
+    const phaseEl = document.createElement('div')
+    phaseEl.className = 'bass-phase'
+    phaseEl.textContent = 'nothing recorded'
+    timeline.append(track, phaseEl)
+
+    // keyboard: high octave on the top row, low on the bottom (E1 at the
+    // lower left — the natural playing position for a thumb)
+    const keys = document.createElement('div')
+    keys.className = 'bass-keys'
+    const keyEls: HTMLElement[] = []
+    const order = [...Array(BASS_KEY_LABELS.length).keys()]
+    for (const i of [...order.slice(5), ...order.slice(0, 5)]) {
+      const key = document.createElement('div')
+      key.className = 'bass-key'
+      key.textContent = BASS_KEY_LABELS[i]
+      key.dataset.pitch = String(i)
+      keys.append(key)
+      keyEls[i] = key
+    }
+    const countdownEl = document.createElement('div')
+    countdownEl.className = 'bass-countdown'
+    ui.append(controls, timeline, keys, countdownEl)
+    root.append(ui)
+
+    const PHASE_TEXT: Record<BassPhase, string> = {
+      idle: 'nothing recorded',
+      wait: 'waiting for the bar…',
+      rec: 'RECORDING — play!',
+      loop: 'LOOP',
+      hold: 'recorded — press LOOP',
+    }
+    let blocksSig = ''
+
+    const render = () => {
+      recBtn.textContent = bass.phase === 'wait' || bass.phase === 'rec' ? 'RECORDING…' : 'REC'
+      recBtn.classList.toggle('rec-on', bass.phase === 'wait' || bass.phase === 'rec')
+      loopBtn.textContent = bass.loopOn ? 'LOOP ●' : 'LOOP'
+      loopBtn.classList.toggle('loop-on', bass.loopOn)
+      phaseEl.textContent = PHASE_TEXT[bass.phase]
+    }
+
+    const rebuildBlocks = (sig: string) => {
+      blocksSig = sig
+      for (const el of [...track.querySelectorAll('.bass-note, .bass-beat, .bass-barline')]) {
+        el.remove()
+      }
+      const bars = bass.patternBars
+      const steps = bars * 16
+      for (let b = 1; b < bars; b++) {
+        const el = document.createElement('div')
+        el.className = 'bass-barline'
+        el.style.left = `${(b / bars) * 100}%`
+        track.append(el)
+      }
+      for (let b = 1; b < steps; b++) {
+        if (b % 16 === 0) continue // bar lines are stronger
+        const el = document.createElement('div')
+        el.className = 'bass-beat'
+        el.style.left = `${(b / steps) * 100}%`
+        track.append(el)
+      }
+      for (const [step, , len] of bass.patternNotes()) {
+        const el = document.createElement('div')
+        el.className = 'bass-note'
+        el.style.left = `calc(${(step / steps) * 100}% + 1px)`
+        el.style.width = `calc(${(len / steps) * 100}% - 2px)`
+        track.append(el)
+      }
+    }
+
+    let cacheSig = ''
+    const syncCache = () => {
+      bassCache.state = bass.cache()
+      const raw = JSON.stringify(bassCache.state)
+      if (raw !== cacheSig) {
+        cacheSig = raw
+        saveBassCache(bassCache.state as BassCache)
+      }
+    }
+    const lineTimer = setInterval(() => {
+      bass.advance()
+      syncCache()
+      render()
+      const notes = bass.patternNotes()
+      const sig = `${bass.phase}:${bass.patternBars}:${notes.length}`
+      if (sig !== blocksSig) rebuildBlocks(sig)
+      const pos = bass.pos()
+      if (pos >= 0) {
+        line.style.display = 'block'
+        line.style.left = `${pos * 100}%`
+      } else {
+        line.style.display = 'none'
+      }
+      const cd = bass.countdownSec()
+      if (cd === null) {
+        countdownEl.style.display = 'none'
+      } else {
+        countdownEl.style.display = 'block'
+        countdownEl.textContent = cd.toFixed(2)
+      }
+    }, 50)
+
+    const down = (e: PointerEvent) => {
+      const el = (e.target as HTMLElement | null)?.closest('.bass-key')
+      if (!el) return
+      e.preventDefault()
+      const pitch = Number((el as HTMLElement).dataset.pitch)
+      bass.hit(e.pointerId, pitch)
+      el.classList.add('hit')
+    }
+    const up = (e: PointerEvent) => {
+      const p = bass.pitchOf(e.pointerId)
+      bass.lift(e.pointerId)
+      if (p !== null) keyEls[p].classList.remove('hit')
+    }
+    const onRec = () => {
+      if (bass.phase === 'wait' || bass.phase === 'rec') bass.cancelRec()
+      else bass.startRec()
+      syncCache()
+      render()
+    }
+    const onLoop = () => {
+      bass.setLoop(!bass.loopOn)
+      syncCache()
+      render()
+    }
+    const onClear = () => {
+      bass.clear()
+      syncCache()
+      render()
+    }
+    const onBars = () => {
+      bass.setBars(Number(barsSel.value))
+    }
+
+    keys.addEventListener('pointerdown', down)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    recBtn.addEventListener('click', onRec)
+    loopBtn.addEventListener('click', onLoop)
+    clearBtn.addEventListener('click', onClear)
+    barsSel.addEventListener('change', onBars)
+    render()
+
+    return {
+      instance: bass,
+      destroy() {
+        clearInterval(lineTimer)
+        syncCache()
+        keys.removeEventListener('pointerdown', down)
+        window.removeEventListener('pointerup', up)
+        window.removeEventListener('pointercancel', up)
+        recBtn.removeEventListener('click', onRec)
+        loopBtn.removeEventListener('click', onLoop)
+        clearBtn.removeEventListener('click', onClear)
+        barsSel.removeEventListener('change', onBars)
+        style.remove()
+        ui.remove()
+      },
+    }
+  },
+}
+
 /** Every phone instrument of this build — Record over InstrumentId makes
  *  the compiler demand an entry when the union grows. */
 export const phoneInstruments: Record<InstrumentId, PhoneInstrument> = {
   pad: padInstrument,
   drums: drumsInstrument,
   pedal: { id: 'pedal', mount: mountPedal },
+  bass: bassInstrument,
 }

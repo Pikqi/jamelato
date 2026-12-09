@@ -151,7 +151,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r24: public STUN fallback, bounded phone-side ICE retry, ICE failures logged on the host'
+const REV = 'r25: bass line looper — pentatonic keys, mono engine, phone-local recording (bassloop)'
 
 const bus = new Bus(
   true,
@@ -285,6 +285,13 @@ const bus = new Bus(
         break
       }
       case 'drumloop': {
+        const p = dashboard.get(msg.playerId)
+        p?.delay.push(oneWayDelay(msg.playerId, msg.t))
+        // rides the ordered ctrl channel — last message wins by arrival
+        engineFor(msg.playerId).setLoop?.(msg.playerId, msg)
+        break
+      }
+      case 'bassloop': {
         const p = dashboard.get(msg.playerId)
         p?.delay.push(oneWayDelay(msg.playerId, msg.t))
         // rides the ordered ctrl channel — last message wins by arrival

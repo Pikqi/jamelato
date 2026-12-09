@@ -1,0 +1,289 @@
+// Unit tests for the bass instrument: the phone-side local looper
+// (Bass — grid reconstruction, phase machine, gate lengths, bassloop
+// messages) and the host engine's pattern validation.
+// Run: node --experimental-strip-types test/bass.test.ts
+import { Bass } from '../src/phone/bass.ts'
+import type { BassIO } from '../src/phone/bass.ts'
+import { Bass as HostBass } from '../src/host/bass.ts'
+import { AudioHost } from '../src/host/audio.ts'
+import { Transport } from '../src/host/transport.ts'
+import { xToPitch, BASS_PITCH_COUNT } from '../src/shared/bass.ts'
+import type { BassLoopMsg, NoteMsg } from '../src/shared/protocol.ts'
+
+let pass = 0
+const fail: string[] = []
+
+function eq(name: string, actual: unknown, expected: unknown): void {
+  const a = JSON.stringify(actual)
+  const e = JSON.stringify(expected)
+  if (a === e) pass++
+  else fail.push(`${name}\n  expected: ${e}\n  actual:   ${a}`)
+}
+
+// The grid: at phone wall time t the (audible) grid step is
+// g(t) = 8 + (t + 40 − 1000)/125 — 120 bpm (stepMs = 125), the sample at
+// {t: 1000, step: 8}, the phone clock 40 ms behind the host, outMs = 0.
+
+// --- shared pitch mapping ---
+
+eq('xToPitch round-trips the phone mapping', [xToPitch(0), xToPitch(0.5), xToPitch(1)], [0, 5, 9])
+eq('xToPitch clamps', [xToPitch(-1), xToPitch(2)], [0, 9])
+eq('pitch count is 10 (two pentatonic octaves)', BASS_PITCH_COUNT, 10)
+
+// --- Bass: free play (notes only, no pattern) ---
+
+const sent: (NoteMsg | BassLoopMsg)[] = []
+let vibes = 0
+let t = 1000
+const io: BassIO = {
+  send: (m) => sent.push(m),
+  vibrate: () => vibes++,
+  now: () => t,
+  transport: { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true },
+  offset: () => 40,
+}
+const bass = new Bass(io)
+
+bass.hit(1, 0)
+eq('hit sends note on (pitch 0 → x = 0)', sent.at(-1), {
+  type: 'note', id: '1', on: true, x: 0, y: 0.5, t: 1000, seq: 1,
+})
+eq('hit vibrates', vibes, 1)
+bass.hit(2, 99)
+eq('pitch clamped from above', (sent.at(-1) as NoteMsg).x, 1)
+bass.hit(3, -5)
+eq('pitch clamped from below', (sent.at(-1) as NoteMsg).x, 0)
+bass.hit(1, 4)
+eq('duplicate pointer does not send', sent.length, 3)
+eq('activeIds lists held pointers', bass.activeIds(), ['1', '2', '3'])
+eq('pitchOf maps pointer to key', bass.pitchOf(2), 9)
+t = 1050
+bass.lift(2)
+eq('lift sends note off', sent.at(-1), { type: 'note', id: '2', on: false, t: 1050, seq: 4 })
+bass.lift(2)
+eq('duplicate lift does not send', sent.length, 4)
+bass.lift(1)
+bass.lift(3)
+eq('all lifted', bass.activeIds(), [])
+eq('free play records no pattern', bass.patternNotes(), [])
+eq('no countdown while idle', bass.countdownSec(), null)
+
+// --- Bass: the local grid (same math as DrumPads) ---
+
+t = 1000
+eq('grid step at the sample time (+ Cristian offset)', bass.gridStep(), 8 + 40 / 125)
+io.transport!.outMs = 125
+eq('grid step compensates the host output latency', bass.gridStep(), 8 + (40 - 125) / 125)
+io.transport!.outMs = 0
+
+// --- the phase machine: REC → wait → rec → loop, gate lengths included ---
+
+const notesBefore = sent.length
+bass.setBars(1)
+bass.setBars(3) // invalid — ignored
+eq('bars setting is local and validated', bass.bars, 1)
+
+bass.startRec() // g = 8.32 → window [16, 32)
+eq('REC arms instantly (no message)', sent.length, notesBefore)
+eq('armed phase', bass.phase, 'wait')
+eq('countdown: seconds until the window opens', bass.countdownSec(), 0.96)
+t = 1000 + 4 * 125 // g = 12.32
+eq('countdown ticks down on the local grid', Math.round(bass.countdownSec()! * 1000) / 1000, 0.46)
+
+// a key held while the window opens is part of the take from step 0 —
+// hold the first note, press REC, and the pattern starts right on the bar
+bass.hit(5, 3)
+eq('wait-phase touch sends its note', (sent.at(-1) as NoteMsg).on, true)
+t = 2010 // g = 16.4 — past the boundary
+bass.advance()
+eq('window opens on the local clock', bass.phase, 'rec')
+eq('countdown is over once the window opens', bass.countdownSec(), null)
+eq('a key held into the window is recorded from step 0', bass.patternNotes(), [[0, 3, 1]])
+t = 2062.5 // g = 16.82
+bass.lift(5) // the lift quantizes onto step 0 → a one-step gate
+eq('the held note keeps its gate from the lift', bass.patternNotes(), [[0, 3, 1]])
+
+t = 2000 // g = 16.32 → loop step 0
+bass.hit(10, 0)
+t = 2250 // g = 18.32
+bass.lift(10) // the quantized lift lands two steps after the touch
+eq('gate length from the quantized lift', bass.patternNotes(), [[0, 0, 2]])
+
+t = 2250 // g = 18.32 → loop step 2
+bass.hit(11, 2)
+t = 2062.5 // g = 16.82 — the lift quantizes back onto the touch step
+bass.lift(11)
+eq('a tap shorter than a step rounds up to 1', bass.patternNotes(), [[0, 0, 2], [2, 2, 1]])
+
+t = 2500 // g = 20.32 → loop step 4 — held across the close
+bass.hit(12, 9)
+eq('live preview grows locally', bass.patternNotes().length, 3)
+t = 3050 // g = 24.72 — still inside the window
+eq('still recording mid-window', bass.phase, 'rec')
+eq('rec position sweeps the window', Math.round(bass.pos() * 100), 54)
+
+t = 4050 // g = 32.72 — the window closes
+bass.advance()
+eq('window closes on the local clock', bass.phase, 'loop')
+const loopMsg = sent.at(-1) as BassLoopMsg
+eq('bassloop sent when the window closes', loopMsg.type, 'bassloop')
+eq('loop starts at the window end (seamless phase)', loopMsg.startStep, 32)
+eq('a note held across the close runs to the loop end', loopMsg.hits, [[0, 0, 2], [2, 2, 1], [4, 9, 12]])
+eq('loop is on', loopMsg.on, true)
+eq('loop bars follow the recording length', loopMsg.bars, 1)
+// the held pointer lifts AFTER the commit — only its off goes out, the
+// pattern is untouched
+bass.lift(12)
+eq('late lift only releases the voice', (sent.at(-1) as NoteMsg).on, false)
+eq('late lift does not touch the committed pattern', bass.patternNotes(), [[0, 0, 2], [2, 2, 1], [4, 9, 12]])
+
+// --- LOOP button: hold ↔ loop ---
+
+t = 4250 // g = 34.32
+bass.setLoop(false)
+eq('LOOP off → hold, pattern kept', [bass.phase, (sent.at(-1) as BassLoopMsg).on], ['hold', false])
+eq('hold shows no line', bass.pos(), -1)
+bass.setLoop(true)
+const onMsg = sent.at(-1) as BassLoopMsg
+eq('LOOP on restarts at the next bar boundary', [bass.phase, onMsg.on, onMsg.startStep >= 35], ['loop', true, true])
+bass.setLoop(true) // already on — idempotent absolute command
+eq('loop idempotent', (sent.at(-1) as BassLoopMsg).on, true)
+
+// --- cancel: REC while recording keeps the old pattern ---
+
+bass.setLoop(false) // hold
+const holdPattern = bass.patternNotes()
+bass.startRec() // g = 34.32 → window [48, 64)
+eq('re-recording armed over a held pattern', bass.phase, 'wait')
+t = 7000 // g = 56.32 — the window is open
+bass.advance()
+eq('second window opens', bass.phase, 'rec')
+bass.hit(20, 3) // loop step 8 — the pointer stays DOWN through the cancel
+bass.cancelRec()
+eq('cancel returns to hold, the old pattern survives', [bass.phase, bass.patternNotes()], ['hold', holdPattern])
+// the still-held pointer carries a stale step from the cancelled take —
+// the next window must re-pin it to step 0 (part of the new take), not
+// resurrect it at the old position
+bass.startRec() // g = 56.32 → window [64, 80)
+t = 7960 // g = 64.32 — the window opens, pointer 20 still down
+bass.advance()
+eq('a pointer held through a cancel starts the next take at step 0', bass.patternNotes(), [[0, 3, 1]])
+bass.cancelRec()
+bass.lift(20)
+eq('the pointer lifts clean', bass.activeIds(), [])
+
+// --- REC over a PLAYING loop stops it on the host (re-record) ---
+
+{
+  const m2: (NoteMsg | BassLoopMsg)[] = []
+  const p = new Bass(
+    { send: (m) => m2.push(m), now: () => 1000, transport: { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true } },
+    { bars: 1, pattern: [[0, 0, 1]], on: true, startStep: 32 },
+  )
+  eq('hydrated loop is playing', [p.phase, p.loopOn], ['loop', true])
+  p.startRec()
+  eq('REC over a playing loop stops it on the host', [(m2.at(-1) as BassLoopMsg).on, p.loopOn, p.phase], [false, false, 'wait'])
+  p.cancelRec()
+  eq('cancel after a stopped re-record → hold, pattern intact', [p.phase, p.loopOn, p.patternNotes()], ['hold', false, [[0, 0, 1]]])
+}
+
+// --- clear ---
+
+bass.clear()
+const clearMsg = sent.at(-1) as BassLoopMsg
+eq('clear drops the pattern and tells the host', [bass.phase, clearMsg.on, clearMsg.hits], ['idle', false, []])
+
+// --- cache: the pattern survives an instrument switch ---
+// Pointer 20 is STILL held from the cancelled window — its stale step
+// must not leak into the new take (startRec resets it).
+
+t = 4050 // g = 32.72
+bass.startRec() // window [48, 64)
+t = 6250 // g = 50.32 — the window opens
+bass.advance()
+eq('window opens on the local clock', bass.phase, 'rec')
+bass.hit(30, 5) // loop step 2
+t = 6500 // g = 52.32
+bass.lift(30) // len = 2
+t = 8000 // g = 64.32 — closes (pointer 20 held: resurrected only if buggy)
+bass.advance()
+const cached = bass.cache()
+eq('cache carries pattern + phase anchor', [cached.bars, cached.on, cached.pattern], [1, true, [[2, 5, 2]]])
+const bass2 = new Bass(io, cached)
+eq('a fresh instance hydrates into loop', [bass2.phase, bass2.loopOn], ['loop', true])
+bass2.setLoop(false)
+eq('hydrated instance can stop the host loop', (sent.at(-1) as BassLoopMsg).on, false)
+
+// --- snapshot: restores pattern + phase after a reconnect/host reload ---
+
+t = 38500 // g = 308.32 — deep into a loop whose cycle is 16 steps
+const g = bass2.gridStep()!
+const snap = bass2.snapshot()
+const snapMsg = snap[0]
+const span = 16
+eq('snapshot keeps the loop phase (start ≡ original, at/just before now)', ((snapMsg.startStep - 64) % span + span) % span, 0)
+eq('snapshot start is not in the future', snapMsg.startStep <= g, true)
+eq('snapshot carries pattern and state', [snapMsg.on, snapMsg.hits], [false, [[2, 5, 2]]])
+bass2.clear()
+eq('empty pattern → empty snapshot', bass2.snapshot(), [])
+
+// --- seq via io.nextSeq: page-level, shared with notes ---
+
+{
+  const sw: (NoteMsg | BassLoopMsg)[] = []
+  let sharedSeq = 0
+  const mk = () =>
+    new Bass({
+      send: (m) => sw.push(m),
+      now: () => 5000,
+      nextSeq: () => ++sharedSeq,
+      transport: { bpm: 120, t: 5000, step: 8, outMs: 0, ready: true },
+    })
+  const a = mk()
+  a.hit(1, 0)
+  a.lift(1)
+  const b = mk() // the switch: fresh instance, same page
+  b.hit(1, 1)
+  eq('switched instance keeps the page-level seq', sw.map((m) => (m as NoteMsg).seq), [1, 2, 3])
+}
+
+// --- host Bass: pattern validation + held contract (no AudioContext
+// under node — the voice is a no-op, the bookkeeping must still hold) ---
+
+{
+  let wall = 1000
+  const transport = new Transport(() => wall)
+  const engine = new HostBass(new AudioHost(), transport)
+
+  eq('debugState: empty without a pattern', engine.debugState('p1').recorded, 0)
+  engine.setLoop('p1', {
+    type: 'bassloop', bars: 3, startStep: 16,
+    hits: [[0, 0, 2], [18, 99, -5], [1, 0, 99], [-4, 1, 1]],
+    on: true, t: 0,
+  })
+  {
+    const s = engine.debugState('p1')
+    // bars 3 invalid → 2 (32 steps); pitch 99 → 9, len -5 → 1; len 99
+    // clamped to the loop end; step -4 clamps to 0 and (last write wins)
+    // replaces the first note there
+    eq('bars clamped to 2, three steps stored', [s.bars, s.recorded, s.loopOn, s.played], [2, 3, true, 0])
+    eq('pitch/length/step clamped into the pattern', s.notes, [[0, 1, 1], [18, 9, 1], [1, 0, 31]])
+  }
+  engine.setLoop('p1', { type: 'bassloop', bars: 1, startStep: 16, hits: [[0, 0, 1]], on: false, t: 0 })
+  eq('on: false keeps the pattern, stops playback', [engine.debugState('p1').loopOn, engine.debugState('p1').recorded], [false, 1])
+  engine.setLoop('p1', { type: 'bassloop', bars: 1, startStep: 16, hits: [], on: true, t: 0 })
+  eq('empty pattern drops the loop', engine.debugState('p1').recorded, 0)
+  engine.setLoop('p1', { type: 'bassloop', bars: 1, startStep: 16, hits: [[0, 0, 1]], on: true, t: 0 })
+  engine.releaseAll('p1')
+  eq('bye drops the loop state', engine.debugState('p1').recorded, 0)
+
+  // the held contract (hasVoice/activeIds) must hold even without a
+  // context — the heartbeat relies on it
+  engine.noteOn('p1', '7', 0.3, 0.5)
+  eq('noteOn without ctx still registers the held id', [engine.hasVoice('p1', '7'), engine.activeIds('p1')], [true, ['7']])
+  engine.noteOff('p1', '7')
+  eq('noteOff clears the held id', engine.hasVoice('p1', '7'), false)
+}
+
+console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)
+process.exit(fail.length === 0 ? 0 : 1)

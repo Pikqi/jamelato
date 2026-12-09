@@ -25,19 +25,22 @@ hub logic lives in the host tab, NOT on the server.
   `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade),
   `instruments.ts` (instrument ids), `pedal.ts` (pedal knob registry —
   defined once, iterated by the phone UI, the host engine and the host
-  mirror), `tempo.ts` (DEFAULT_BPM)
+  mirror), `bass.ts` (bass pitch strip — pentatonic table shared by the
+  phone looper and the host engine), `tempo.ts` (DEFAULT_BPM)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
   `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext,
   instrument bus + FX insert), `instruments.ts` (InstrumentEngine +
   registry + newerParam), `engine.ts` (pad synth),
   `transport.ts` (shared tempo grid — one BPM, bar-aligned loops),
   `drums.ts` (drum machine: synth one-shots + the host-side looper),
+  `bass.ts` (mono bass synth + the host-side bassline looper),
   `pedal.ts` (shared FX chain engine + the exclusive-owner decision),
   `pedalPanel.ts` (host-side pedal mirror + controls),
   `dashboard.ts`, `stats.ts`, `visualizer.ts` (master-output
   oscilloscope on an AnalyserNode)
 - `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
   `drums.ts` (drum pads logic + looper commands),
+  `bass.ts` (bass keys logic + looper commands),
   `pedal.ts` (pedal knob UI + logic),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
@@ -71,7 +74,7 @@ put it first on the PATH in front of `nix-shell --run`.
 ```sh
 # unit (pure logic, run from plain node):
 nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
-# likewise: stats, pad, rtc, transport, drums tests
+# likewise: stats, pad, rtc, transport, drums, bass tests
 
 # e2e (standalone — they start signaling + vite themselves):
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 15 checks

@@ -58,7 +58,7 @@ export interface ParamMsg {
   commit?: boolean
 }
 
-export type ClientMsg = HelloMsg | NoteMsg | PingMsg | ParamMsg | DrumLoopMsg
+export type ClientMsg = HelloMsg | NoteMsg | PingMsg | ParamMsg | DrumLoopMsg | BassLoopMsg
 
 /** What the host receives: everything from a phone, with playerId attached. */
 export type ToHostMsg = (ClientMsg & { playerId: string }) | ByeMsg
@@ -119,6 +119,26 @@ export interface DrumLoopMsg {
   startStep: number
   /** [loopStep, drumIndex] pairs. */
   hits: [number, number][]
+  on: boolean
+  t: number
+}
+
+/** The phone-recorded bass line, phone → host (ctrl, ordered — the final
+ * pattern must not get lost). Same contract as `drumloop`, with two extra
+ * dimensions a pitched note needs: the pitch (strip index into
+ * BASS_NOTES, src/shared/bass.ts) and the gate length in grid steps — the
+ * phone quantizes the touch AND the lift to the shared grid, so a recorded
+ * note is [step, pitchIndex, lenSteps]. `on: false` keeps the pattern but
+ * stops playback; empty hits drop the loop. Sent when a recording
+ * finishes, on LOOP/CLEAR, and in the instrument's snapshot. */
+export interface BassLoopMsg {
+  type: 'bassloop'
+  /** Loop length in bars. */
+  bars: number
+  /** Grid step (bar boundary) where the pattern's step 0 plays first. */
+  startStep: number
+  /** [loopStep, pitchIndex, lengthSteps] triples. */
+  hits: [number, number, number][]
   on: boolean
   t: number
 }
