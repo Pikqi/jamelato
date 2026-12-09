@@ -270,7 +270,6 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
   let pathname = decodeURIComponent(url.pathname)
   if (pathname === '/' || pathname === '/host') pathname = '/host.html'
   if (pathname === '/play') pathname = '/play.html'
-  if (pathname === '/lan') pathname = '/lan.html'
 
   const file = normalize(join(DIST, pathname))
   if (file !== DIST && !file.startsWith(DIST + sep)) {

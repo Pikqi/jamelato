@@ -4,7 +4,6 @@
 // not cause 7 reflows per second.
 
 import { DelayStats, OffsetEstimator, sparklinePath } from './stats.ts'
-import { TapStats, tapHistogram } from './tap.ts'
 
 export interface PlayerInfo {
   id: string
@@ -12,7 +11,6 @@ export interface PlayerInfo {
   pings: number
   offset: OffsetEstimator
   delay: DelayStats
-  taps: TapStats
 }
 
 export class Dashboard {
@@ -29,7 +27,7 @@ export class Dashboard {
   upsert(id: string, name: string): PlayerInfo {
     let p = this.players.get(id)
     if (!p) {
-      p = { id, name, pings: 0, offset: new OffsetEstimator(), delay: new DelayStats(), taps: new TapStats() }
+      p = { id, name, pings: 0, offset: new OffsetEstimator(), delay: new DelayStats() }
       this.players.set(id, p)
     }
     p.name = name
@@ -100,55 +98,9 @@ export class Dashboard {
         svg.append(poly)
         row.append(svg)
       }
-      // tap test: numbers + a histogram of the error distribution
-      const ts = p.taps.summary
-      if (ts) {
-        const tnums = document.createElement('div')
-        tnums.className = 'pnums ptaps'
-        tnums.textContent =
-          `tap-test (n=${ts.n}):  med ${fmt(ts.med)}  ·  |greška| p95 ${fmt(ts.p95abs)}`
-        row.append(tnums)
-        row.append(tapHistogramSvg(p.taps.values))
-      }
       this.playersEl.append(row)
     }
   }
-}
-
-/** Tap error histogram as an SVG bar chart (±300 ms, 25 ms bins). */
-function tapHistogramSvg(values: readonly number[]): SVGSVGElement {
-  const svgNS = 'http://www.w3.org/2000/svg'
-  const W = 160
-  const H = 36
-  const h = tapHistogram(values)
-  const svg = document.createElementNS(svgNS, 'svg')
-  svg.classList.add('tapHist')
-  svg.setAttribute('width', String(W))
-  svg.setAttribute('height', String(H))
-  svg.setAttribute('viewBox', `0 0 ${W} ${H}`)
-  const max = Math.max(...h.bins, 1)
-  const bw = W / h.bins.length
-  h.bins.forEach((c, i) => {
-    if (c === 0) return
-    const rect = document.createElementNS(svgNS, 'rect')
-    const bh = (c / max) * (H - 2)
-    rect.setAttribute('x', (i * bw).toFixed(1))
-    rect.setAttribute('y', (H - bh).toFixed(1))
-    rect.setAttribute('width', Math.max(bw - 0.5, 0.5).toFixed(1))
-    rect.setAttribute('height', bh.toFixed(1))
-    rect.setAttribute('fill', '#8df')
-    svg.append(rect)
-  })
-  // vertical line at zero (the beat) — the error distribution centers on it
-  const zero = document.createElementNS(svgNS, 'line')
-  zero.setAttribute('x1', String(W / 2))
-  zero.setAttribute('x2', String(W / 2))
-  zero.setAttribute('y1', '0')
-  zero.setAttribute('y2', String(H))
-  zero.setAttribute('stroke', '#555')
-  zero.setAttribute('stroke-width', '0.5')
-  svg.append(zero)
-  return svg
 }
 
 function fmt(ms: number): string {

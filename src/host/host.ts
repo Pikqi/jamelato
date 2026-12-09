@@ -10,8 +10,6 @@ import type { HostBus } from './hub'
 import type { AnyMsg, ToHostMsg } from '../shared/protocol'
 import { Engine } from './engine.ts'
 import { Dashboard } from './dashboard.ts'
-import { Metronome } from './metronome.ts'
-import { tapError } from './tap.ts'
 import qrcode from 'qrcode-generator'
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!
@@ -19,7 +17,6 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)
 const statusEl = $('#status')
 const logEl = $('#log')
 const audioBtn = $<HTMLButtonElement>('#audioBtn')
-const metroBtn = $<HTMLButtonElement>('#metroBtn')
 
 const engine = new Engine()
 // the hub is attached after `new Bus` (the dashboard must exist before the
@@ -70,16 +67,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r6: note off→ctrl · tombstone (t/seq) · held sweep · room in sessionStorage'
-
-// Metronome: clicks are scheduled through the engine's lookahead window;
-// beat0WallMs/intervalMs feed the wall-clock tap error.
-const metronome = new Metronome({
-  getAudioNowMs: () => (engine.ensure()?.currentTime ?? 0) * 1000,
-  getWallNowMs: () => Date.now(),
-  onBeat: (audioMs, accent) => engine.click(audioMs / 1000, accent),
-})
-engine.onScheduleWindow = (from, to) => metronome.scheduleWindow(from, to)
+const REV = 'r7: metronom i tap-test uklonjeni'
 
 const bus = new Bus(
   true,
@@ -135,14 +123,6 @@ const bus = new Bus(
       case 'note': {
         const p = dashboard.get(msg.playerId)
         p?.delay.push(oneWayDelay(msg.playerId, msg.t))
-        // tap test: every note-on while the metronome runs is a tap;
-        // error = finger moment (host clock) − nearest beat.
-        if (msg.on && p && metronome.running) {
-          const tapWall = onHostClock(msg.playerId, msg.t)
-          if (tapWall !== null) {
-            p.taps.push(tapError(tapWall, metronome.beat0WallMs, metronome.intervalMs))
-          }
-        }
         if (msg.on) {
           if (msg.x === undefined || msg.y === undefined) break
           // channel race: note on goes over events (unordered), off over
@@ -198,18 +178,6 @@ const unlock = () => {
 audioBtn.addEventListener('click', unlock)
 document.addEventListener('pointerdown', () => engine.resume(), { once: true })
 
-// Metronome toggle: 4/4 at 100 BPM; audio must be awake, so resume first
-// and only then start (beats begin at the moment of enabling).
-metroBtn.addEventListener('click', () => {
-  engine.resume().then(() => {
-    if (metronome.running) metronome.stop()
-    else metronome.start()
-    metroBtn.textContent = metronome.running
-      ? 'metronom: 100 BPM — uključen'
-      : 'metronom: isključen'
-  })
-})
-
 bus.connect()
 
 // --- room: code + QR ---
@@ -232,5 +200,5 @@ dashboard.render()
 log(REV)
 
 // Handle for e2e tests (headless access to engine state and stats).
-export const __elato = { engine, dashboard, bus, hub, metronome }
+export const __elato = { engine, dashboard, bus, hub }
 ;(window as unknown as { __elato?: typeof __elato }).__elato = __elato

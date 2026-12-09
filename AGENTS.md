@@ -17,8 +17,8 @@ hub logic lives in the host tab, NOT on the server.
 
 ## Project layout
 
-- `host.html`, `play.html`, `lan.html` — vite entry pages (root, kept there
-  for clean `/host`, `/play`, `/lan` URLs)
+- `host.html`, `play.html` — vite entry pages (root, kept there for clean
+  `/host`, `/play` URLs)
 - `src/server/signaling.ts` — stateless signaling server; also serves
   `dist/` in production
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
@@ -26,7 +26,6 @@ hub logic lives in the host tab, NOT on the server.
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats), `host.ts`
   (engine + dashboard + QR), audio engine modules
 - `src/phone/` — phone page and XY pad
-- `src/lan/` — LAN measurement tool (`?role=host|phone&room=…&channel=…`)
 - `scripts/dev.mjs` — runs signaling + vite together for development
 - `test/` — unit tests (`*.test.ts`) and standalone e2e tests (`e2e-*.mjs`)
 
@@ -38,7 +37,7 @@ nix-shell:
 ```sh
 nix-shell shell.nix --run 'pnpm install'
 nix-shell shell.nix --run 'pnpm check'    # tsc --noEmit, must be clean
-nix-shell shell.nix --run 'pnpm build'    # vite → dist/ (inputs host/play/lan)
+nix-shell shell.nix --run 'pnpm build'    # vite → dist/ (inputs host/play)
 nix-shell shell.nix --run 'pnpm run dev'  # signaling (3001) + vite --host (5173)
 nix-shell shell.nix --run 'pnpm start'    # signaling serves dist/ on :3001 (prod)
 ```
@@ -52,12 +51,11 @@ put it first on the PATH in front of `nix-shell --run`.
 ```sh
 # unit (pure logic, run from plain node):
 nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
-# likewise: stats, tap, pad, rtc tests
+# likewise: stats, pad, rtc tests
 
 # e2e (standalone — they start signaling + vite themselves):
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 15 checks
 nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 26 checks (2 chromiums)
-nix-shell shell.nix --run 'node test/e2e-lan.mjs'    # 7 checks
 ```
 
 - E2E requires ports **3001/5173/9222/9223 to be free** — the tests check
@@ -87,14 +85,14 @@ nix-shell shell.nix --run 'node test/e2e-lan.mjs'    # 7 checks
 ## What is copied, what is new
 
 Modules copied unchanged from the POC repo (`../jam-elato`):
-`src/host/engine.ts`, `scheduler.ts`, `metronome.ts`, `tap.ts`, `stats.ts`,
-`dashboard.ts`, `src/phone/pad.ts`, `phone.ts` and their unit tests. Change
+`src/host/engine.ts`, `stats.ts`, `dashboard.ts`, `src/phone/pad.ts`,
+`phone.ts` and their unit tests. Change
 them only for a serious reason (so far: `pad.activeIds()`,
 `engine.activeIds()`, heartbeat/held in `phone.ts`) — every change must
 come with a test.
 
 New (WebRTC branch): `src/server/signaling.ts`,
-`src/shared/{protocol,sig,rtc,bus}.ts`, `src/host/hub.ts`, `src/lan/`, all
+`src/shared/{protocol,sig,rtc,bus}.ts`, `src/host/hub.ts`, all
 e2e tests. The old WS transport (`server.ts`) does NOT exist here — it
 stays in the POC repo as a reference.
 
@@ -125,8 +123,8 @@ stays in the POC repo as a reference.
 
 ## Debug handles (used by e2e tests — do not remove)
 
-- host: `window.__elato` = `{engine, dashboard, bus, hub, metronome}`;
+- host: `window.__elato` = `{engine, dashboard, bus, hub}`;
   the first line of `#log` is the host code revision (`REV` in host.ts)
 - phone: `window.__elato` = `{pad, bus}`, `window.__pongs` counter,
-  `#held` shows held notes, `window.__lan`/`__lanTest` on `/lan`
+  `#held` shows held notes
 - when changing host behavior, bump `REV` in `src/host/host.ts`

@@ -96,15 +96,6 @@ const release = (e: PointerEvent) => pad.up(e.pointerId);
 window.addEventListener("pointerup", release);
 window.addEventListener("pointercancel", release);
 
-// Tap-test toggle: the whole screen becomes one button — down/up sends
-// a note on/off pair, move is ignored (in the pad).
-const tapBtn = $<HTMLButtonElement>("#tapBtn");
-tapBtn.addEventListener("click", () => {
-  const on = pad.toggleTapMode();
-  tapBtn.textContent = on ? "tap test: uključen" : "tap test: isključen";
-  tapBtn.classList.toggle("on", on);
-});
-
 // Handle for e2e tests (headless access to pad state).
 export const __elato = { pad, bus };
 (window as unknown as { __elato?: typeof __elato }).__elato = __elato;

@@ -1,10 +1,6 @@
 // Audio engine. One AudioContext in the host tab, a polyphonic
 // subtractive synth: saw → lowpass → ADSR, one voice per note id per
 // player. x → pitch over two octaves, y → filter cutoff.
-// The lookahead scheduler starts with the context; the metronome hooks
-// into onScheduleWindow, and its click is synthesized by Engine.click().
-
-import { LookaheadScheduler, type SchedulerIO } from './scheduler.ts'
 
 // --- pure mappings (testable from node) ---
 
@@ -39,13 +35,10 @@ export class Engine {
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
   private compressor: DynamicsCompressorNode | null = null
-  private scheduler: LookaheadScheduler | null = null
   /** playerId:noteId → voice; the Map keeps insertion order (oldest is sacrificed). */
   private readonly voices = new Map<string, Voice>()
-  /** Hook: schedule what is needed within [fromMs, toMs) on the audio clock. */
-  onScheduleWindow: ((fromMs: number, toMs: number) => void) | null = null
 
-  /** Creates the AudioContext only when needed (first note / gesture) and starts the scheduler. */
+  /** Creates the AudioContext only when needed (first note / gesture). */
   ensure(): AudioContext | null {
     if (this.ctx) return this.ctx
     try {
@@ -60,19 +53,6 @@ export class Engine {
     this.master = ctx.createGain()
     this.master.gain.value = 0.8
     this.compressor.connect(this.master).connect(ctx.destination)
-    const io: SchedulerIO = {
-      now: () => ctx.currentTime * 1000,
-      setTick: (ms, fn) => {
-        const h = setInterval(fn, ms)
-        return () => clearInterval(h)
-      },
-    }
-    this.scheduler = new LookaheadScheduler(io, {
-      lookaheadMs: 100,
-      tickMs: 25,
-      onWindow: (from, to) => this.onScheduleWindow?.(from, to),
-    })
-    this.scheduler.start()
     return ctx
   }
 
@@ -157,23 +137,6 @@ export class Engine {
     for (const key of [...this.voices.keys()]) {
       if (playerId === undefined || key.startsWith(`${playerId}:`)) this.killVoice(key)
     }
-  }
-
-  /** Metronome click: a short square blip at audio time atSec (in s);
-   *  the accent (first in the bar) is higher and louder. */
-  click(atSec: number, accent = false): void {
-    const ctx = this.ensure()
-    if (!ctx || !this.compressor) return
-    const t = Math.max(atSec, ctx.currentTime + 0.001)
-    const osc = ctx.createOscillator()
-    osc.type = 'square'
-    osc.frequency.value = accent ? 1500 : 1000
-    const gain = ctx.createGain()
-    gain.gain.setValueAtTime(accent ? 0.4 : 0.25, t)
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05)
-    osc.connect(gain).connect(this.compressor)
-    osc.start(t)
-    osc.stop(t + 0.06)
   }
 
   private killVoice(key: string): void {

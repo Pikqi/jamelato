@@ -10,7 +10,6 @@ export default defineConfig({
       input: {
         host: 'host.html',
         play: 'play.html',
-        lan: 'lan.html',
       },
     },
   },
