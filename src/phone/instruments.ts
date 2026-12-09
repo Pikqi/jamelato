@@ -5,16 +5,17 @@
 // one and feeds it the bus — adding an instrument means: new module + one
 // entry in `phoneInstruments`.
 
-import type { BassLoopMsg, ClientMsg, DrumLoopMsg, NoteMsg, ParamMsg } from '../shared/protocol'
+import type { BassLoopMsg, ClientMsg, DrumLoopMsg, NoteMsg, ParamMsg, ShakeLoopMsg } from '../shared/protocol'
 import type { InstrumentId } from '../shared/instruments'
 import { BASS_KEY_LABELS } from '../shared/bass'
 import { Pad } from './pad'
 import { DrumPads, DRUM_LABELS, type DrumCache, type DrumPhase, type TransportInfo } from './drums'
 import { Bass, type BassCache, type BassPhase } from './bass'
+import { Shaker, type ShakerCache, type ShakerPhase } from './shaker'
 import { mountPedal } from './pedal.ts'
 
 export interface InstrumentIO {
-  send: (msg: NoteMsg | ParamMsg | DrumLoopMsg | BassLoopMsg) => void
+  send: (msg: NoteMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg) => void
   /** Local acknowledge — vibration, does not wait for the host. */
   vibrate?: () => void
   now?: () => number
@@ -653,6 +654,342 @@ const bassInstrument: PhoneInstrument = {
   },
 }
 
+/** Shaker: the accelerometer is the interface — a full-screen surface
+ *  showing the live energy trace (canvas) with REC/LOOP/CLEAR looper
+ *  controls, exactly the drums contract. Two inputs feed the same
+ *  envelope pipeline: `devicemotion` samples and a tap (the fallback —
+ *  first-class, not an afterthought: it is what works before the motion
+ *  permission is granted, on devices without sensors, and what e2e
+ *  drives). On iOS the motion permission must be requested inside a
+ *  user gesture — the first pointerdown asks; both inputs stay live
+ *  simultaneously, the permission only widens the palette. The envelope
+ *  survives switches and reloads through the same localStorage cache
+ *  pattern as the drums. */
+const SHAKER_CACHE_KEY = 'elato-shaker-cache'
+
+const shakerCache: { state: ShakerCache | null } = { state: loadShakerCache() }
+
+function loadShakerCache(): ShakerCache | null {
+  try {
+    const raw = localStorage.getItem(SHAKER_CACHE_KEY)
+    if (raw === null) return null
+    const c = JSON.parse(raw) as ShakerCache
+    return Array.isArray(c.env) ? c : null
+  } catch {
+    return null
+  }
+}
+
+function saveShakerCache(cache: ShakerCache): void {
+  try {
+    localStorage.setItem(SHAKER_CACHE_KEY, JSON.stringify(cache))
+  } catch {
+    // storage unavailable — the envelope just won't survive a reload
+  }
+}
+
+const shakerInstrument: PhoneInstrument = {
+  id: 'shaker',
+  mount(root, io) {
+    const shaker = new Shaker(io, shakerCache.state ?? undefined)
+
+    const style = document.createElement('style')
+    style.textContent = `
+      .shaker { position: absolute; inset: 0; display: flex; flex-direction: column;
+        padding-top: 56px; z-index: 1; touch-action: none; user-select: none;
+        -webkit-user-select: none; transition: background 90ms linear; }
+      .shaker.flash { background: #314159; }
+      .shaker-controls { display: flex; gap: 8px; padding: 8px 12px; }
+      .shaker-controls button, .shaker-controls select {
+        background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
+        padding: 10px 14px; font-size: 14px; }
+      .shaker-controls button.rec-on { background: #c33; color: #fff; }
+      .shaker-controls button.loop-on { background: #2a5; color: #111; }
+      .shaker-timeline { padding: 0 12px; }
+      .shaker-track { position: relative; height: 64px; background: #161616;
+        border: 1px solid #333; border-radius: 8px; overflow: hidden; }
+      .shaker-envbar { position: absolute; bottom: 0; background: #8bd; }
+      .shaker-beat { position: absolute; top: 0; bottom: 0; width: 1px;
+        background: #262626; }
+      .shaker-barline { position: absolute; top: 0; bottom: 0; width: 2px;
+        background: #3a3a3a; }
+      .shaker-line { position: absolute; top: 0; bottom: 0; width: 2px;
+        background: #fff; z-index: 2; display: none; }
+      .shaker-phase { font-size: 12px; color: #8cf; padding: 4px 2px; min-height: 20px; }
+      .shaker-countdown { position: absolute; top: 50%; left: 50%;
+        transform: translate(-50%, -50%); font-size: 96px; font-weight: bold;
+        color: #fff; z-index: 3; display: none; pointer-events: none;
+        font-variant-numeric: tabular-nums; text-shadow: 0 2px 16px rgba(0,0,0,0.8); }
+      .shaker-trace { flex: 1; margin: 0 12px 12px; background: #161616;
+        border: 1px solid #333; border-radius: 8px; width: calc(100% - 24px); }
+    `
+    document.head.append(style)
+
+    const ui = document.createElement('div')
+    ui.className = 'shaker'
+
+    const controls = document.createElement('div')
+    controls.className = 'shaker-controls'
+    const barsSel = document.createElement('select')
+    barsSel.className = 'shaker-bars'
+    for (const b of [1, 2, 4]) {
+      const opt = document.createElement('option')
+      opt.value = String(b)
+      opt.textContent = b === 1 ? '1 bar' : `${b} bars`
+      barsSel.append(opt)
+    }
+    barsSel.value = String(shaker.bars)
+    const recBtn = document.createElement('button')
+    recBtn.className = 'shaker-rec'
+    const loopBtn = document.createElement('button')
+    loopBtn.className = 'shaker-loop'
+    const clearBtn = document.createElement('button')
+    clearBtn.className = 'shaker-clear'
+    clearBtn.textContent = 'CLEAR'
+    controls.append(barsSel, recBtn, loopBtn, clearBtn)
+
+    // loop envelope strip: one bar per 16th step (height = the recorded
+    // energy), the playhead sweeping the window during rec/loop
+    const timeline = document.createElement('div')
+    timeline.className = 'shaker-timeline'
+    const track = document.createElement('div')
+    track.className = 'shaker-track'
+    const line = document.createElement('div')
+    line.className = 'shaker-line'
+    track.append(line)
+    const phaseEl = document.createElement('div')
+    phaseEl.className = 'shaker-phase'
+    phaseEl.textContent = 'nothing recorded'
+    timeline.append(track, phaseEl)
+
+    // scrolling live energy trace, ~2 s window
+    const canvas = document.createElement('canvas')
+    canvas.className = 'shaker-trace'
+    const countdownEl = document.createElement('div')
+    countdownEl.className = 'shaker-countdown'
+    ui.append(controls, timeline, canvas, countdownEl)
+    root.append(ui)
+
+    const PHASE_TEXT: Record<ShakerPhase, string> = {
+      idle: 'nothing recorded',
+      wait: 'waiting for the bar…',
+      rec: 'RECORDING — play!',
+      loop: 'LOOP',
+      hold: 'recorded — press LOOP',
+    }
+
+    const render = () => {
+      recBtn.textContent = shaker.phase === 'wait' || shaker.phase === 'rec' ? 'RECORDING…' : 'REC'
+      recBtn.classList.toggle('rec-on', shaker.phase === 'wait' || shaker.phase === 'rec')
+      loopBtn.textContent = shaker.loopOn ? 'LOOP ●' : 'LOOP'
+      loopBtn.classList.toggle('loop-on', shaker.loopOn)
+      phaseEl.textContent = PHASE_TEXT[shaker.phase]
+    }
+
+    // envelope bars: rebuilt when the step count changes, heights updated
+    // in place every tick (cheap style writes, no DOM churn)
+    let barEls: HTMLElement[] = []
+    let barsSig = ''
+    const rebuildBars = (steps: number) => {
+      for (const el of [...track.querySelectorAll('.shaker-envbar, .shaker-beat, .shaker-barline')]) {
+        el.remove()
+      }
+      barEls = []
+      for (let b = 1; b < steps / 16; b++) {
+        const el = document.createElement('div')
+        el.className = 'shaker-barline'
+        el.style.left = `${(b / (steps / 16)) * 100}%`
+        track.append(el)
+      }
+      for (let s = 1; s < steps; s++) {
+        if (s % 16 === 0) continue // bar lines are stronger
+        const el = document.createElement('div')
+        el.className = 'shaker-beat'
+        el.style.left = `${(s / steps) * 100}%`
+        track.append(el)
+      }
+      for (let s = 0; s < steps; s++) {
+        const el = document.createElement('div')
+        el.className = 'shaker-envbar'
+        el.style.left = `calc(${(s / steps) * 100}% + 1px)`
+        el.style.width = `calc(${100 / steps}% - 2px)`
+        track.append(el)
+        barEls.push(el)
+      }
+    }
+
+    // live trace ring: [t, energy] pairs, trimmed to the window
+    const TRACE_MS = 2000
+    const trace: [number, number][] = []
+    const drawTrace = () => {
+      const r = canvas.getBoundingClientRect()
+      const w = Math.max(1, Math.floor(r.width))
+      const h = Math.max(1, Math.floor(r.height))
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w
+        canvas.height = h
+      }
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.clearRect(0, 0, w, h)
+      if (trace.length < 2) return
+      const tEnd = trace[trace.length - 1][0]
+      const tStart = tEnd - TRACE_MS
+      ctx.beginPath()
+      ctx.lineWidth = 2
+      ctx.strokeStyle = '#8bd'
+      let started = false
+      for (const [t, e] of trace) {
+        const x = ((t - tStart) / TRACE_MS) * w
+        const y = h - e * (h - 4) - 2
+        if (!started) {
+          ctx.moveTo(x, y)
+          started = true
+        } else ctx.lineTo(x, y)
+      }
+      ctx.stroke()
+    }
+
+    let cacheSig = ''
+    const syncCache = () => {
+      shakerCache.state = shaker.cache()
+      if (shakerCache.state === null) {
+        if (cacheSig !== '') {
+          cacheSig = ''
+          try {
+            localStorage.removeItem(SHAKER_CACHE_KEY)
+          } catch {
+            // storage unavailable — nothing to clean up
+          }
+        }
+        return
+      }
+      const raw = JSON.stringify(shakerCache.state)
+      if (raw !== cacheSig) {
+        cacheSig = raw
+        saveShakerCache(shakerCache.state)
+      }
+    }
+
+    // the local clock: envelope steps, phase transitions, the live trace,
+    // the playhead and the cache all run on this timer — nothing asks the
+    // host (it doubles as the ~30 Hz live stream tick)
+    let lastE = 0
+    let flashTimer: ReturnType<typeof setTimeout> | null = null
+    const tickTimer = setInterval(() => {
+      shaker.advance()
+      syncCache()
+      render()
+      const e = shaker.energy
+      trace.push([Date.now(), e])
+      while (trace.length > 0 && trace[0][0] < Date.now() - TRACE_MS) trace.shift()
+      // transient flash on sharp rises — garnish, the curve is the feedback
+      if (e - lastE > 0.25 && flashTimer === null) {
+        ui.classList.add('flash')
+        flashTimer = setTimeout(() => {
+          ui.classList.remove('flash')
+          flashTimer = null
+        }, 120)
+      }
+      lastE = e
+      drawTrace()
+      const env = shaker.patternEnv()
+      const steps = env.length > 0 ? env.length : shaker.bars * 16
+      const sig = `${shaker.phase}:${steps}:${env.length > 0}`
+      if (sig !== barsSig) {
+        barsSig = sig
+        rebuildBars(steps)
+      }
+      for (let s = 0; s < env.length; s++) {
+        const v = Math.max(0, Math.min(1, env[s]))
+        barEls[s]?.style.setProperty('height', `${v * 100}%`)
+      }
+      const pos = shaker.pos()
+      if (pos >= 0) {
+        line.style.display = 'block'
+        line.style.left = `${pos * 100}%`
+      } else {
+        line.style.display = 'none'
+      }
+      const cd = shaker.countdownSec()
+      if (cd === null) {
+        countdownEl.style.display = 'none'
+      } else {
+        countdownEl.style.display = 'block'
+        countdownEl.textContent = cd.toFixed(2)
+      }
+    }, 33)
+
+    // both inputs feed the same pipeline: motion samples (when the
+    // permission allows them) and the tap fallback — always live
+    const onMotion = (e: DeviceMotionEvent) => {
+      const a = e.accelerationIncludingGravity
+      if (!a) return
+      shaker.pushSample(a.x ?? 0, a.y ?? 0, a.z ?? 0, Date.now())
+    }
+    let motionAsked = false
+    const requestMotion = () => {
+      if (motionAsked) return
+      motionAsked = true
+      const DME = (
+        window as unknown as { DeviceMotionEvent?: { requestPermission?: () => Promise<string> } }
+      ).DeviceMotionEvent
+      DME?.requestPermission?.().catch(() => {})
+    }
+    const down = (e: PointerEvent) => {
+      // the looper controls are buttons, not taps
+      if ((e.target as HTMLElement | null)?.closest('.shaker-controls')) return
+      e.preventDefault()
+      requestMotion()
+      shaker.tap(Date.now())
+    }
+    const onRec = () => {
+      if (shaker.phase === 'wait' || shaker.phase === 'rec') shaker.cancelRec()
+      else shaker.startRec()
+      syncCache()
+      render()
+    }
+    const onLoop = () => {
+      shaker.setLoop(!shaker.loopOn)
+      syncCache()
+      render()
+    }
+    const onClear = () => {
+      shaker.clear()
+      syncCache()
+      render()
+    }
+    const onBars = () => {
+      shaker.setBars(Number(barsSel.value))
+    }
+
+    root.addEventListener('pointerdown', down)
+    window.addEventListener('devicemotion', onMotion)
+    recBtn.addEventListener('click', onRec)
+    loopBtn.addEventListener('click', onLoop)
+    clearBtn.addEventListener('click', onClear)
+    barsSel.addEventListener('change', onBars)
+    render()
+
+    return {
+      instance: shaker,
+      destroy() {
+        clearInterval(tickTimer)
+        if (flashTimer !== null) clearTimeout(flashTimer)
+        syncCache()
+        root.removeEventListener('pointerdown', down)
+        window.removeEventListener('devicemotion', onMotion)
+        recBtn.removeEventListener('click', onRec)
+        loopBtn.removeEventListener('click', onLoop)
+        clearBtn.removeEventListener('click', onClear)
+        barsSel.removeEventListener('change', onBars)
+        style.remove()
+        ui.remove()
+      },
+    }
+  },
+}
+
 /** Every phone instrument of this build — Record over InstrumentId makes
  *  the compiler demand an entry when the union grows. */
 export const phoneInstruments: Record<InstrumentId, PhoneInstrument> = {
@@ -660,4 +997,5 @@ export const phoneInstruments: Record<InstrumentId, PhoneInstrument> = {
   drums: drumsInstrument,
   pedal: { id: 'pedal', mount: mountPedal },
   bass: bassInstrument,
+  shaker: shakerInstrument,
 }

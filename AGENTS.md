@@ -34,6 +34,8 @@ hub logic lives in the host tab, NOT on the server.
   `transport.ts` (shared tempo grid — one BPM, bar-aligned loops),
   `drums.ts` (drum machine: synth one-shots + the host-side looper),
   `bass.ts` (mono bass synth + the host-side bassline looper),
+  `shaker.ts` (analog motion shaker: energy-driven noise voice + the
+  host-side envelope looper),
   `pedal.ts` (shared FX chain engine + the exclusive-owner decision),
   `pedalPanel.ts` (host-side pedal mirror + controls),
   `dashboard.ts`, `stats.ts`, `visualizer.ts` (master-output
@@ -41,6 +43,8 @@ hub logic lives in the host tab, NOT on the server.
 - `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
   `drums.ts` (drum pads logic + looper commands),
   `bass.ts` (bass keys logic + looper commands),
+  `shaker.ts` (motion-energy envelope, live stream, looper commands,
+  tap fallback — no DOM),
   `pedal.ts` (pedal knob UI + logic),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
@@ -89,6 +93,8 @@ nix-shell shell.nix --run 'pnpm test:e2e'
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 17 checks
 nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 49 checks (3 chromiums: host + phone + no-hash page)
 nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 42 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
+nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 37 checks (2 chromiums; headless has no devicemotion — the
+                                                     #  tap fallback drives the envelope; host needs --autoplay-policy)
 nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 18 checks (3 chromiums: host + two phones)
 nix-shell shell.nix --run 'node test/e2e-prod.mjs'   # 8 checks (4 chromiums: host + two phones + no-hash page; the
                                                      #  PROD path — signaling serves dist/, no vite; `pnpm build` first)
@@ -198,6 +204,14 @@ stays in the POC repo as a reference.
   cache; the snapshot re-declares pattern + phase, so a reconnect or
   even a host reload restores the loop. Never add per-event host→phone
   looper feedback — the phone owns the timing.
+- The shaker (`shaker`) is ANALOG, not hit-based: the phone's smoothed
+  motion energy rides `NoteMsg` (id `shake`, x = energy 0–1, on while
+  above a floor — a still phone sends nothing, but a steady shake sends a
+  ~250 ms keepalive so the host's silence decay does not kill it). The
+  loop is a per-step envelope (`shakeloop`, ctrl) recorded on the phone
+  exactly like the drums; the host owns only playback (a separate loop
+  voice, so free shakes layer over it) plus a ~300 ms silence-decay
+  safety net on the live voice.
 - The ping heartbeat (150 ms) carries `held` (ids of fingers down). The
   host releases a voice unconfirmed for longer than 2 s
   (`HELD_TIMEOUT_MS`) — that is the safety net for every lost off. Pings
@@ -214,9 +228,7 @@ stays in the POC repo as a reference.
 
 ## Debug handles (used by e2e tests — do not remove)
 
-- host: `window.__elato` = `{audio, instruments, dashboard, bus, hub}`;
-  the first line of `#log` is the host code revision (`REV` in host.ts)
+- host: `window.__elato` = `{audio, instruments, dashboard, bus, hub}`
 - phone: `window.__elato` = `{instrument, mounted, bus}` (the mounted
   instrument instance — for pad that is the `Pad`), `window.__pongs`
   counter; held notes are read via `mounted.activeIds()`
-- when changing host behavior, bump `REV` in `src/host/host.ts`

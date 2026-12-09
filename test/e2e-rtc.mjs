@@ -174,18 +174,18 @@ try {
     }
   })()`)
   check(
-    'phone: first visit shows the instrument picker (4 cards with hints)',
-    pickerInfo.shown === true && pickerInfo.count === 4 && pickerInfo.hints === true,
+    'phone: first visit shows the instrument picker (5 cards with hints)',
+    pickerInfo.shown === true && pickerInfo.count === 5 && pickerInfo.hints === true,
     JSON.stringify(pickerInfo),
   )
   check(
     'phone: every instrument has a card',
-    pickerInfo.labels.join(',') === 'XY pad,Drums,Pedal,Bass',
+    pickerInfo.labels.join(',') === 'XY pad,Drums,Pedal,Bass,Shaker',
     JSON.stringify(pickerInfo.labels),
   )
   check(
     'phone: each card has its own icon and accent color',
-    pickerInfo.icons === true && new Set(pickerInfo.accents).size === 4,
+    pickerInfo.icons === true && new Set(pickerInfo.accents).size === 5,
     JSON.stringify(pickerInfo),
   )
   const currentOnFirstVisit = await phone.evalJs('document.querySelector(".picker-card.picker-current")?.dataset.instrument ?? null')
