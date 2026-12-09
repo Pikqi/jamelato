@@ -27,6 +27,13 @@ export class Dashboard {
   /** Mute/Solo buttons per player — cached so the 250 ms rebuilds never
    *  swap the element under a pending click (only their state is updated). */
   private readonly controls = new Map<string, { mute: HTMLButtonElement; solo: HTMLButtonElement }>()
+  /** Per-card oscilloscopes: the canvas is reused across renders (appending
+   *  the same element moves it), so the per-card rAF loop is created once
+   *  and cancelled only in remove(). */
+  private readonly scopes = new Map<
+    string,
+    { canvas: HTMLCanvasElement; buf: Float32Array | null; raf: number }
+  >()
   private raf = 0
 
   constructor(
@@ -37,6 +44,8 @@ export class Dashboard {
     private readonly getRtcLine: ((id: string) => string | null) | null = null,
     /** The player's recorded loop (drums) for the live card grid, or null. */
     private readonly getLoop: (id: string) => LoopView | null = () => null,
+    /** The player's post-gain analyser for the card oscilloscope, or null. */
+    private readonly getAnalyser: (id: string) => AnalyserNode | null = () => null,
     /** Per-card mute/solo controls, or null to render none. The buttons are
      *  host-side state only — the phones are never told. */
     private readonly mix: {
@@ -60,6 +69,11 @@ export class Dashboard {
   remove(id: string): void {
     this.players.delete(id)
     this.controls.delete(id)
+    const s = this.scopes.get(id)
+    if (s) {
+      cancelAnimationFrame(s.raf)
+      this.scopes.delete(id)
+    }
   }
 
   get(id: string): PlayerInfo | undefined {
@@ -138,12 +152,73 @@ export class Dashboard {
         svg.append(poly)
         card.append(svg)
       }
+      card.append(this.scope(p.id))
       const loop = this.getLoop(p.id)
       if (loop) card.append(this.loopGrid(p.id, loop))
       if (this.mix) card.append(this.mixControls(p.id))
       this.playersEl.append(card)
     }
     if (this.playheads.size > 0) this.raf = requestAnimationFrame(this.playheadFrame)
+  }
+
+  /** The card's oscilloscope strip: one rAF loop per card touching only
+   *  canvas pixels — render() reuses the element, remove() cancels the loop. */
+  private scope(id: string): HTMLCanvasElement {
+    let s = this.scopes.get(id)
+    if (!s) {
+      const canvas = document.createElement('canvas')
+      canvas.className = 'pscope'
+      s = { canvas, buf: null, raf: 0 }
+      this.scopes.set(id, s)
+      const frame = () => {
+        this.drawScope(id, s!)
+        s!.raf = requestAnimationFrame(frame)
+      }
+      s.raf = requestAnimationFrame(frame)
+    }
+    return s.canvas
+  }
+
+  /** Horizontal time-domain waveform of the player's own channel — the
+   *  post-gain tap means mute flattens it, doubling as mute feedback. */
+  private drawScope(id: string, s: { canvas: HTMLCanvasElement; buf: Float32Array | null }): void {
+    const g = s.canvas.getContext('2d')
+    if (!g) return
+    const wCss = s.canvas.clientWidth
+    if (!wCss) return // detached between renders — keep the last frame
+    const dpr = window.devicePixelRatio || 1
+    const w = Math.round(wCss * dpr)
+    const h = Math.round(s.canvas.clientHeight * dpr)
+    if (w !== s.canvas.width || h !== s.canvas.height) {
+      s.canvas.width = w
+      s.canvas.height = h
+    }
+    g.clearRect(0, 0, w, h)
+
+    // center axis — the line at rest
+    g.strokeStyle = '#333'
+    g.lineWidth = 1
+    g.beginPath()
+    g.moveTo(0, h / 2)
+    g.lineTo(w, h / 2)
+    g.stroke()
+
+    const an = this.getAnalyser(id)
+    if (!an) return // no channel yet — the axis alone is the idle state
+    if (!s.buf || s.buf.length !== an.fftSize) s.buf = new Float32Array(an.fftSize)
+    an.getFloatTimeDomainData(s.buf as Float32Array<ArrayBuffer>)
+    const n = s.buf.length
+    const half = h / 2 - 2
+    g.strokeStyle = '#8f8'
+    g.lineWidth = 1.5
+    g.beginPath()
+    for (let i = 0; i < n; i++) {
+      const x = (i / (n - 1)) * w
+      const y = h / 2 + s.buf[i] * half
+      if (i === 0) g.moveTo(x, y)
+      else g.lineTo(x, y)
+    }
+    g.stroke()
   }
 
   /** The player's Mute/Solo button pair — one pair per player, reused

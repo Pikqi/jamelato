@@ -18,6 +18,9 @@ export class AudioHost {
   private analyser: AnalyserNode | null = null
   /** Per-player gain nodes feeding busIn — the mute/solo point. */
   private readonly channels = new Map<string, GainNode>()
+  /** Per-player analysers tapped off the channel gain (post-mute) — the
+   *  card oscilloscopes on the dashboard. */
+  private readonly channelAnalysers = new Map<string, AnalyserNode>()
   /** Desired gain per player — remembered so a channel created later (a
    *  player muted before their first sound) is never born audible. */
   private readonly channelGains = new Map<string, number>()
@@ -68,9 +71,20 @@ export class AudioHost {
       ch = this.ctx.createGain()
       ch.gain.value = this.channelGains.get(playerId) ?? 1
       ch.connect(this.busIn)
+      // a post-gain sink: a muted (or soloed-out) player reads as a flat line
+      const an = this.ctx.createAnalyser()
+      an.fftSize = 1024
+      ch.connect(an)
+      this.channelAnalysers.set(playerId, an)
       this.channels.set(playerId, ch)
     }
     return ch
+  }
+
+  /** The player's post-gain analyser (dashboard card oscilloscope) —
+   *  exists once the channel does, i.e. from the first sound. */
+  playerAnalyser(playerId: string): AnalyserNode | null {
+    return this.channelAnalysers.get(playerId) ?? null
   }
 
   /** Sets the player's channel gain (0 = muted) — stored even when the
@@ -91,6 +105,15 @@ export class AudioHost {
         // already torn down — irrelevant
       }
       this.channels.delete(playerId)
+    }
+    const an = this.channelAnalysers.get(playerId)
+    if (an) {
+      try {
+        an.disconnect()
+      } catch {
+        // already torn down — irrelevant
+      }
+      this.channelAnalysers.delete(playerId)
     }
     this.channelGains.delete(playerId)
   }

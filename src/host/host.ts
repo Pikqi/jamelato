@@ -60,7 +60,7 @@ const dashboard = new Dashboard($('#players'), $('#audioState'), () => ({
   const s = hubSlot?.stats(id)
   if (!s) return null
   return `rtc: ice ${s.ice}  ·  rtt ${s.rttMs === null ? '—' : s.rttMs.toFixed(1) + ' ms'}  ·  msgs ${s.sent}↑/${s.received}↓`
-}, (id) => instruments.get('drums').loopView?.(id) ?? null, {
+}, (id) => instruments.get('drums').loopView?.(id) ?? null, (id) => audio.playerAnalyser(id), {
   state: (id) => ({ muted: muted.has(id), soloed: soloed.has(id) }),
   toggleMute: (id) => {
     if (muted.has(id)) muted.delete(id)
@@ -126,7 +126,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r20: per-player mute and solo on the dashboard cards'
+const REV = 'r21: per-card oscilloscope on the dashboard player cards'
 
 const bus = new Bus(
   true,

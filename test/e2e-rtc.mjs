@@ -168,6 +168,10 @@ try {
   check('host ← hello: phone on the dashboard with the name Mika', hostDom.includes('Mika'), JSON.stringify(hostDom.slice(0, 80)))
   check('playerId assigned in the hub (p1 — Mika)', /p1 — Mika/.test(hostDom), JSON.stringify(hostDom.slice(0, 80)))
   check('instrument shown next to the name (p1 — Mika · XY pad)', /p1 — Mika · XY pad/.test(hostDom), JSON.stringify(hostDom.slice(0, 80)))
+  check(
+    'card: oscilloscope canvas in the player card',
+    (await host.evalJs('!!document.querySelector(".pcard canvas.pscope")')) === true,
+  )
 
   // name edited after connecting → hello re-sent → the dashboard follows
   await phone.evalJs(`(function () {
@@ -257,6 +261,12 @@ try {
   await sleep(400)
   const audioRel = await host.evalJs('document.querySelector("#audioState").textContent')
   check('note off: voice released (0 active)', /active voices: 0/.test(audioRel), JSON.stringify(audioRel))
+  // a note has played → the channel exists → the card scope draws (rAF sized it)
+  const scopeOk = await host.evalJs(`(() => {
+    const c = document.querySelector('.pcard canvas.pscope')
+    return !!c && c.width > 0 && c.height > 0
+  })()`)
+  check('card: oscilloscope sized and drawing after a note (rAF loop alive)', scopeOk === true)
 
   // --- channel race (fast tap): off arrives BEFORE on → no stuck tone ---
   // note on goes over events (unordered), off over ctrl (reliable) —

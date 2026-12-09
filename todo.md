@@ -1,5 +1,4 @@
 When implemented delete the entry from here.  
 
 - Add the pedal instrument. It should have some effects like a guitar pedal. Only one player should be able to use the pedal at the time. On the hosts, all of the knobs are also shown. And host also has access to the pedal. Make it so that new knobs (effects) are easiy to add later on.
-- Add audio visualizer for each of the clients sounds in their cards.
 - 
