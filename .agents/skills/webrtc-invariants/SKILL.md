@@ -9,8 +9,8 @@ Why this transport looks the way it does: phones play live music over LAN WiFi. 
 
 ## Channels — `channelFor` (src/shared/rtc.ts)
 
-- Two data channels per connection: `ctrl` (ordered/reliable — hello/welcome, ping/pong, note **off**) and `events` (unordered, `maxRetransmits: 0` — note **on/move**).
-- Reasoning: TCP-style retransmission and head-of-line blocking kill latency; a lost note-on is the lesser evil vs delaying everything after it. A lost note-off would be a tone stuck forever (neither watchdog nor bye can guess it) — that is why off goes reliable.
+- Two data channels per connection: `ctrl` (ordered/reliable — hello/welcome, ping/pong, note **off**, param **commit**) and `events` (unordered, `maxRetransmits: 0` — note **on/move**, param **live updates**).
+- Reasoning: TCP-style retransmission and head-of-line blocking kill latency; a lost note-on is the lesser evil vs delaying everything after it. A lost note-off would be a tone stuck forever (neither watchdog nor bye can guess it) — that is why off goes reliable. Same for a param commit: a live update is corrected by the next move, a lost final value is a stale setting forever.
 - Routing is centralized in `channelFor`: `type === 'note' && on !== false` → events, everything else → ctrl. Unknown types go to ctrl (reliable, safe, slower). New latency-critical message types need an explicit rule + a `test/rtc.test.ts` case.
 - Never send on a raw `RTCDataChannel` outside `bus.send`/hub — the routing and the stats counters depend on it.
 
@@ -18,7 +18,8 @@ Why this transport looks the way it does: phones play live music over LAN WiFi. 
 
 - Every note-carrying message has: `id` (string), `on`, `t` (Date.now()), `seq` (monotonic per page load, incremented on every on/move/off). `x`/`y` only with `on: true`.
 - `seq` exists because `t` lies: fast taps can share the same millisecond and an NTP jump can move the clock backwards. Order by `seq` when both messages carry it, otherwise by `t`.
-- `hello` carries the phone's `instrument`; the hub echoes it (validated, unknown → default) in `welcome`.
+- `param` messages carry the same `seq` — latest-wins across channels, ordered by `newerParam()` (seq, fallback t; equal seq = duplicate, dropped).
+- `hello` carries the phone's `instrument`; the hub echoes it (validated, unknown → default) in `welcome`. `hello` + first ping + the instrument's `snapshot()` re-declare the phone on every link-up.
 - `ping` (every 150 ms) carries `held` — ids of notes the phone still holds.
 
 ## Host-side safety nets (src/host/host.ts)

@@ -25,8 +25,9 @@ hub logic lives in the host tab, NOT on the server.
   `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade),
   `instruments.ts` (instrument ids)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
-  `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext),
-  `instruments.ts` (InstrumentEngine + registry), `engine.ts` (pad synth),
+  `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext,
+  instrument bus + FX insert), `instruments.ts` (InstrumentEngine +
+  registry + newerParam), `engine.ts` (pad synth),
   `dashboard.ts`, `stats.ts`
 - `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
   `instruments.ts` (phone instrument contract + registry)
@@ -111,14 +112,20 @@ stays in the POC repo as a reference.
 ## Transport invariants — breaking them brings the bugs back
 
 - Two channels per connection: `ctrl` ordered/reliable, `events` unordered
-  `maxRetransmits: 0`. `channelFor` (rtc.ts): **note off goes on ctrl** —
-  a lost off means a tone stuck forever; note on/move go on events
-  (latency).
+  `maxRetransmits: 0`. `channelFor` (rtc.ts): **note off and param commit go
+  on ctrl** — a lost off means a tone stuck forever, a lost commit a stale
+  setting forever; note on/move and live param updates go on events
+  (latency; a lost live update is corrected by the next one).
 - on/off ordering across the two channels is NOT guaranteed (an off on
   ctrl can overtake an on from events): the host keeps a `lastOff`
   tombstone (compared by `seq` when present, otherwise by `t`; a tie
   favors the off). `seq` is a monotonic counter in the pad — do not touch
-  it without cause.
+  it without cause. `param` messages have the same problem and the mirror
+  guard: `newerParam()` (instruments.ts), latest-wins, equal seq = stale.
+- Stateful instruments (pedals, mixers) send absolute values via `param`
+  messages and re-declare their whole state in `MountedInstrument.snapshot()`
+  on every link-up — a silent reconnect or a host reload must restore the
+  settings.
 - The ping heartbeat (150 ms) carries `held` (ids of fingers down). The
   host releases a voice unconfirmed for longer than 2 s
   (`HELD_TIMEOUT_MS`) — that is the safety net for every lost off. Pings

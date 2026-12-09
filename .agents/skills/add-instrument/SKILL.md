@@ -21,7 +21,7 @@ Reference implementation: `pad` (`src/phone/pad.ts` + the `padInstrument` entry 
 2. **Phone logic** — `src/phone/<name>.ts`: a class in the `Pad` style — no DOM, takes an `InstrumentIO`-shaped object (`send`, optional `vibrate`, `now`), emits `NoteMsg`s, exposes `activeIds()`. Unit-test it from plain node (`test/<name>.test.ts`, copy the harness style from `test/pad.test.ts`).
 3. **Phone mount** — `src/phone/instruments.ts`: add a `PhoneInstrument` entry (id + `mount(root, io)`, returns the live instance whose `activeIds()` feeds the heartbeat) and register it in `phoneInstruments`. `Record<InstrumentId, PhoneInstrument>` makes the compiler demand the entry once the union grows.
 4. **Host engine** — implement `InstrumentEngine` (`src/host/instruments.ts`): `noteOn/noteMove/noteOff`, `releaseAll(playerId?)`, `hasVoice`, `activeIds`, `activeVoiceCount`. Connect audio nodes to `audio.output` from the shared `AudioHost` (`src/host/audio.ts`) — never straight to the destination. Register it in `createInstruments`.
-5. **Protocol** — `NoteMsg` (`src/shared/protocol.ts`) carries `id`, `on`, `x?`, `y?`, `t`, `seq`. Reuse these fields for XY-like instruments; add new optional fields only if the sound genuinely needs them. Keep `seq` on every note-carrying message.
+5. **Protocol** — `NoteMsg` (`src/shared/protocol.ts`) carries `id`, `on`, `x?`, `y?`, `t`, `seq`. Reuse these fields for XY-like instruments; add new optional fields only if the sound genuinely needs them. Keep `seq` on every note-carrying message. Stateful instruments use `ParamMsg` instead — see the next section.
 6. **Tests & checks** — everything goes through nix-shell (see AGENTS.md, commands are NOT on the global PATH):
    - `nix-shell shell.nix --run 'pnpm check'`
    - unit: `node --experimental-strip-types test/<name>.test.ts` — note: node strip-only mode forbids TypeScript parameter properties (`constructor(private x)`) in any node-imported file; declare fields explicitly
@@ -30,6 +30,26 @@ Reference implementation: `pad` (`src/phone/pad.ts` + the `padInstrument` entry 
 8. Update the layout list in AGENTS.md if you added files.
 
 Optional polish: show the instrument next to the player in the dashboard (`dashboard.ts` `upsert`/render), or let the host hand out per-instrument join URLs (the phone picks its instrument from `?instrument=` in the URL — `instrumentFromUrl()` in `phone.ts`).
+
+## Stateful instruments (pedals, mixers, effects)
+
+Two shapes of instrument exist:
+
+- **note-driven** (pad, drum pads, ribbon): touches start/modify/stop voices. Everything below the recipe applies.
+- **stateful** (a pedal board, a mixer): the player sets absolute values that outlive the gesture. Use `param` messages, not notes:
+
+  - `ParamMsg { type: 'param', id, values: Record<string, number>, t, seq?, commit? }` — `id` is the parameter path (e.g. `reverb`), `values` are named numeric fields (`wet`, `decay`, ...). Latest-wins, no on/off pairing.
+  - **Channel split**: live updates (`commit` unset) go on `events` — a lost one is corrected by the next move; the **commit** (`commit: true`, end of gesture) goes on `ctrl` — a lost final value means a stale setting forever. Send live updates during the drag, then a commit with the final value.
+  - Same monotonic `seq` counter as notes: the host orders a late move against an already-arrived commit with `newerParam()` (`src/host/instruments.ts`) and drops the stale one. **`snapshot()` must generate fresh `seq` values** — a cached old message is dropped as a duplicate.
+  - `InstrumentEngine.setParam(playerId, msg)` is optional — implement it to receive already-ordered updates; return `[]` from `activeIds()` (no voices → nothing for the held watchdog to release) and make `releaseAll` a no-op.
+  - **State survives reconnects via `snapshot()`**: `MountedInstrument.snapshot()` returns the full current state as commit messages; `phone.ts` re-sends it on every link-up (hello + first ping + snapshot), so a silent reconnect or a host reload restores the settings instead of leaving stale values.
+
+An FX engine that processes other players' audio (reverb over everything) does not own voices — it inserts itself into the shared chain with `AudioHost.insertFx(input, output)` (`src/host/audio.ts`):
+
+- `input` receives everything instrument engines play, your chain's `output` node feeds the master chain.
+- Call it **lazily** (from the first note/param, after `audio.ensure()`), never from the constructor — the AudioContext does not exist yet.
+- Dry/wet and bypass live inside your chain: bypass = unity dry path (wet gain to 0), no re-wiring needed.
+- One insert at a time — a later `insertFx` call replaces the previous chain. An engine that needs several effects builds them inside its own chain.
 
 ## WebRTC rules an instrument must not break
 
