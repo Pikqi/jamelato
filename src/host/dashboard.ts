@@ -1,9 +1,14 @@
-// Dashboard: list of clients with numeric instrumentation and a
+// Dashboard: per-player cards with numeric instrumentation and a
 // sparkline, visible without devtools. Rendering is called periodically
 // from host.ts (throttled), not on every message — a 150 ms ping must
-// not cause 7 reflows per second.
+// not cause 7 reflows per second. A recorded drum loop adds a pattern
+// grid with a playhead: one rAF loop moves only the playhead style
+// between renders, and every render() cancels and re-registers it, so a
+// DOM rebuild can neither leak nor duplicate the loop.
 
 import { DelayStats, OffsetEstimator, sparklinePath } from './stats.ts'
+import { DRUM_COUNT, type LoopView } from './drums.ts'
+import { BAR_STEPS } from '../shared/tempo.ts'
 import { INSTRUMENT_LABELS, type InstrumentId } from '../shared/instruments'
 
 export interface PlayerInfo {
@@ -17,6 +22,9 @@ export interface PlayerInfo {
 
 export class Dashboard {
   private readonly players = new Map<string, PlayerInfo>()
+  /** Playhead elements of the last render — the rAF loop moves only these. */
+  private readonly playheads = new Map<string, HTMLElement>()
+  private raf = 0
 
   constructor(
     private readonly playersEl: HTMLElement,
@@ -24,6 +32,8 @@ export class Dashboard {
     private readonly getAudioState: () => { voices: number; ctx: string; latencyMs: number },
     /** Extra per-player line (WebRTC getStats) or null. */
     private readonly getRtcLine: ((id: string) => string | null) | null = null,
+    /** The player's recorded loop (drums) for the live card grid, or null. */
+    private readonly getLoop: (id: string) => LoopView | null = () => null,
   ) {}
 
   upsert(id: string, name: string, instrument: InstrumentId): PlayerInfo {
@@ -50,6 +60,7 @@ export class Dashboard {
   }
 
   render(): void {
+    this.stopPlayhead()
     const a = this.getAudioState()
     this.audioEl.textContent =
       `context: ${a.ctx}  ·  active voices: ${a.voices}  ·  outputLatency: ${
@@ -63,8 +74,8 @@ export class Dashboard {
     const svgNS = 'http://www.w3.org/2000/svg'
     this.playersEl.replaceChildren()
     for (const p of this.players.values()) {
-      const row = document.createElement('div')
-      row.className = 'prow'
+      const card = document.createElement('div')
+      card.className = 'pcard'
       const s = p.delay.summary
       const head = document.createElement('div')
       head.className = 'phead'
@@ -83,19 +94,19 @@ export class Dashboard {
           : ''
       })`
       head.append(stats)
-      row.append(head)
+      card.append(head)
       const nums = document.createElement('div')
       nums.className = 'pnums'
       nums.textContent = s
         ? `one-way delay (n=${s.n}):  min ${fmt(s.min)}  ·  med ${fmt(s.med)}  ·  p95 ${fmt(s.p95)}  ·  max ${fmt(s.max)}`
         : 'one-way delay: waiting for the first pong…'
-      row.append(nums)
+      card.append(nums)
       const rtc = this.getRtcLine?.(p.id)
       if (rtc) {
         const r = document.createElement('div')
         r.className = 'pnums'
         r.textContent = rtc
-        row.append(r)
+        card.append(r)
       }
       const spark = sparklinePath(p.delay.sparkline)
       if (spark) {
@@ -109,10 +120,66 @@ export class Dashboard {
         poly.setAttribute('stroke', '#8f8')
         poly.setAttribute('stroke-width', '1.5')
         svg.append(poly)
-        row.append(svg)
+        card.append(svg)
       }
-      this.playersEl.append(row)
+      const loop = this.getLoop(p.id)
+      if (loop) card.append(this.loopGrid(p.id, loop))
+      this.playersEl.append(card)
     }
+    if (this.playheads.size > 0) this.raf = requestAnimationFrame(this.playheadFrame)
+  }
+
+  /** Loop lanes × 16th steps with hit cells; a playhead line rides on top
+   *  at the currently audible step. */
+  private loopGrid(playerId: string, loop: LoopView): HTMLElement {
+    const steps = loop.bars * BAR_STEPS
+    const wrap = document.createElement('div')
+    wrap.className = 'loopwrap'
+    const grid = document.createElement('div')
+    grid.className = 'loopgrid'
+    grid.style.gridTemplateColumns = `repeat(${steps}, 1fr)`
+    for (let lane = 0; lane < DRUM_COUNT; lane++) {
+      for (let step = 0; step < steps; step++) {
+        const cell = document.createElement('div')
+        cell.className = 'loopcell' + (loop.hits.get(step)?.includes(lane) ? ' hit' : '')
+        grid.append(cell)
+      }
+    }
+    wrap.append(grid)
+    if (loop.on) {
+      const line = document.createElement('div')
+      line.className = 'loopplay'
+      this.setPlayhead(line, loop)
+      wrap.append(line)
+      this.playheads.set(playerId, line)
+    }
+    return wrap
+  }
+
+  private setPlayhead(el: HTMLElement, loop: LoopView): void {
+    if (loop.currentStep === null) {
+      el.style.display = 'none'
+      return
+    }
+    el.style.display = 'block'
+    el.style.left = `${(loop.currentStep / (loop.bars * BAR_STEPS)) * 100}%`
+  }
+
+  /** Moves only the playhead style — no DOM rebuilds per frame. Stopped
+   *  and re-registered by render(); without a re-render it keeps moving
+   *  the same elements. */
+  private readonly playheadFrame = (): void => {
+    for (const [id, el] of this.playheads) {
+      const loop = this.getLoop(id)
+      if (loop) this.setPlayhead(el, loop)
+    }
+    this.raf = requestAnimationFrame(this.playheadFrame)
+  }
+
+  private stopPlayhead(): void {
+    if (this.raf) cancelAnimationFrame(this.raf)
+    this.raf = 0
+    this.playheads.clear()
   }
 }
 

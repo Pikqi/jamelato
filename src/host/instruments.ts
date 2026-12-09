@@ -8,7 +8,7 @@
 import { DEFAULT_INSTRUMENT, type InstrumentId } from '../shared/instruments.ts'
 import type { DrumLoopMsg, ParamMsg } from '../shared/protocol.ts'
 import { AudioHost } from './audio.ts'
-import { Drums } from './drums.ts'
+import { Drums, type LoopView } from './drums.ts'
 import { Engine } from './engine.ts'
 import { Transport } from './transport.ts'
 
@@ -30,6 +30,9 @@ export interface InstrumentEngine {
    *  against the shared grid locally and sends the finished pattern over
    *  ctrl; the engine stores it and schedules playback itself. */
   setLoop?(playerId: string, msg: DrumLoopMsg): void
+  /** Optional: the player's recorded loop for the dashboard card (drums)
+   *  — the live pattern + the currently audible step. */
+  loopView?(playerId: string): LoopView | null
 }
 
 /** Latest-wins ordering for param updates across the two channels: seq

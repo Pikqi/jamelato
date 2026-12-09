@@ -42,6 +42,19 @@ const LATE_GRACE_SEC = 0.05
 /** Sanity cap for a pattern — a buggy phone must not wedge the host. */
 const MAX_HITS = 4096
 
+/** A player's loop as the dashboard renders it (Drums.loopView). */
+export interface LoopView {
+  bars: number
+  /** Grid step (bar boundary) the pattern's step 0 plays first. */
+  startStep: number
+  /** Loop step → drum lanes hit there. */
+  hits: ReadonlyMap<number, readonly number[]>
+  on: boolean
+  /** Loop-relative step audible right now — null when nothing sounds
+   *  (loop off, or the start step is still in the future). */
+  currentStep: number | null
+}
+
 interface Loop {
   /** Loop length in grid steps (bars × 16). */
   loopSteps: number
@@ -146,6 +159,28 @@ export class Drums implements InstrumentEngine {
     if (lp.on) {
       lp.startStep = Math.max(0, Math.round(msg.startStep))
       lp.nextStep = lp.startStep
+    }
+  }
+
+  /** The player's loop for the dashboard card, or null without a pattern
+   *  (the card degrades to plain stats). currentStep uses the scheduler's
+   *  own mapping inverted — the tick re-pins ctx.currentTime to
+   *  transport.now() every 60 ms, so the step audible now is the grid at
+   *  (now − output latency): no second clock or timer behind it. */
+  loopView(playerId: string): LoopView | null {
+    const lp = this.loops.get(playerId)
+    if (!lp || lp.hits.size === 0) return null
+    const out = this.audio.outputLatencyMs
+    const step = Math.floor(this.transport.stepAt(this.transport.now() - (Number.isFinite(out) ? out : 0)))
+    return {
+      bars: lp.loopSteps / BAR_STEPS,
+      startStep: lp.startStep,
+      hits: lp.hits,
+      on: lp.on,
+      currentStep:
+        lp.on && step >= lp.startStep
+          ? ((step - lp.startStep) % lp.loopSteps + lp.loopSteps) % lp.loopSteps
+          : null,
     }
   }
 

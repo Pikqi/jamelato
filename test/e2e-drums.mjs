@@ -305,6 +305,38 @@ try {
   // the host now has the loop and plays it back
   const recState = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
   check('host: pattern stored, loop on', recState.loopOn === true && recState.recorded >= 3, JSON.stringify(recState))
+
+  // --- the host card shows the sequence live: a 16-step × 8-lane grid
+  // (1 bar) with one marked cell per recorded hit and a playhead ---
+  const card = await pollJs(host, `(() => {
+    const grid = document.querySelector('#players .loopgrid')
+    if (!grid) return null
+    return {
+      cells: grid.children.length,
+      hits: document.querySelectorAll('#players .loopcell.hit').length,
+      play: document.querySelector('#players .loopplay') !== null,
+      left: document.querySelector('#players .loopplay')?.style.left ?? null,
+    }
+  })()`, 3000)
+  const distinctCells = await host.evalJs(`(() => {
+    const s = new Set()
+    for (const [step, lanes] of window.__elato.instruments.get("drums").loopView("p1").hits)
+      for (const lane of lanes) s.add(step + ":" + lane)
+    return s.size
+  })()`)
+  check(
+    'host card: the recorded pattern renders as a live grid with hit cells',
+    card && card.cells === 16 * 8 && card.hits === distinctCells && card.play === true,
+    `cells=${card?.cells} hits=${card?.hits} distinct=${distinctCells}`,
+  )
+  await sleep(500)
+  const left2 = await host.evalJs('document.querySelector("#players .loopplay")?.style.left')
+  check(
+    'host card: the playhead tracks the audible step',
+    typeof card?.left === 'string' && typeof left2 === 'string' && card.left !== left2,
+    `${card?.left} → ${left2}`,
+  )
+
   const loopLabel = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "LOOP"', 3000)
   check('phone: phase label shows LOOP (local clock)', loopLabel === true)
   const pos1 = await pollJs(phone, 'document.querySelector(".drum-line").style.display === "block" ? document.querySelector(".drum-line").style.left : null', 3000)
@@ -395,6 +427,8 @@ try {
   check('CLEAR clears the recorded loop on the host', cleared === true)
   const uiCleared = await pollJs(phone, 'document.querySelectorAll(".drum-hit").length === 0 && document.querySelector(".drum-phase").textContent === "nothing recorded"', 3000)
   check('CLEAR empties the phone timeline too', uiCleared === true)
+  const gridGone = await pollJs(host, 'document.querySelector("#players .loopgrid") === null', 3000)
+  check('CLEAR removes the pattern grid from the host card', gridGone === true)
 
   // --- phone drop → bye → the player's loop state is released ---
   phone.chrome.kill('SIGKILL')

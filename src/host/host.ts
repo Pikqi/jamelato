@@ -43,7 +43,7 @@ const dashboard = new Dashboard($('#players'), $('#audioState'), () => ({
   const s = hubSlot?.stats(id)
   if (!s) return null
   return `rtc: ice ${s.ice}  ·  rtt ${s.rttMs === null ? '—' : s.rttMs.toFixed(1) + ' ms'}  ·  msgs ${s.sent}↑/${s.received}↓`
-})
+}, (id) => instruments.get('drums').loopView?.(id) ?? null)
 
 function log(msg: unknown): void {
   const line = `${new Date().toLocaleTimeString()} ${JSON.stringify(msg)}\n`
@@ -90,7 +90,7 @@ const HELD_TIMEOUT_MS = 2000
 
 /** Host behavior revision — logged at startup so it is clear which code a
  *  tab runs (stale dev tabs keep spinning the old bundle until reloaded). */
-const REV = 'r18: no enable-sound button — the AudioContext resumes on the first page gesture'
+const REV = 'r19: player cards with the live drum-loop grid and playhead'
 
 const bus = new Bus(
   true,

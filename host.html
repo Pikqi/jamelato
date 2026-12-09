@@ -17,12 +17,27 @@
     section { padding: 0 14px 10px; }
     h2 { font-size: 13px; color: #aaa; margin: 10px 0 4px; }
     #audioState { font: 13px/1.6 monospace; color: #cec; }
-    #players { font: 13px/1.6 monospace; }
-    .prow { padding: 6px 0; border-bottom: 1px solid #2a2a2a; }
+    #players {
+      font: 13px/1.6 monospace;
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 10px; align-items: start;
+    }
+    .pcard {
+      background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 10px;
+      padding: 10px 12px;
+    }
     .phead { color: #fff; }
     .pins { color: #ff8; margin-left: 6px; }
     .pstats { color: #8b8; margin-left: 6px; }
     .pnums { color: #ada; margin: 2px 0; }
+    .loopwrap { position: relative; margin-top: 8px; }
+    .loopgrid { display: grid; gap: 2px; }
+    .loopcell { height: 9px; border-radius: 2px; background: #2a2a2a; }
+    .loopcell.hit { background: #8f8; }
+    .loopplay {
+      position: absolute; top: -3px; bottom: -3px; width: 2px;
+      background: #fff; border-radius: 1px;
+    }
     #log {
       margin: 0 14px 14px; padding: 8px; background: #1a1a1a; border-radius: 8px;
       height: 45vh; overflow: auto; white-space: pre-wrap; font: 11px/1.5 monospace;

@@ -3,7 +3,9 @@
 // messages) and the host's pure helpers.
 // Run: node --experimental-strip-types test/drums.test.ts
 import { DrumPads, DRUM_COUNT, nextBarStep } from '../src/phone/drums.ts'
-import { xToDrum } from '../src/host/drums.ts'
+import { Drums, xToDrum } from '../src/host/drums.ts'
+import { AudioHost } from '../src/host/audio.ts'
+import { Transport } from '../src/host/transport.ts'
 import type { DrumLoopMsg, NoteMsg } from '../src/shared/protocol.ts'
 import type { DrumsIO } from '../src/phone/drums.ts'
 
@@ -215,6 +217,44 @@ eq('empty pattern → empty snapshot', pads2.snapshot(), [])
   b.hit(1, 1)
   eq('switched instance keeps the page-level seq', sw.map((m) => (m as NoteMsg).seq), [1, 2, 3])
   eq('drum count shared by both ends', DRUM_COUNT, 8)
+}
+
+// --- host Drums: loopView (the dashboard card source) ---
+// No AudioContext under node — loopView must not need one: it reads the
+// same wall-clock grid the scheduler re-pins the ctx to every tick.
+
+{
+  let wall = 1000
+  const transport = new Transport(() => wall)
+  const engine = new Drums(new AudioHost(), transport)
+  const anchor = 1100 // transport anchors step 0 at construction + 100 ms
+  const stepMs = 150 // 100 bpm, 16ths
+  const at = (step: number) => anchor + step * stepMs
+
+  eq('loopView: null without a pattern', engine.loopView('p1'), null)
+  engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 16, hits: [[0, 0], [3, 2]], on: true, t: 0 })
+  wall = at(16)
+  {
+    const v = engine.loopView('p1')!
+    eq('loopView: pattern, phase, on', [v.bars, v.startStep, [...v.hits], v.on, v.currentStep], [1, 16, [[0, [0]], [3, [2]]], true, 0])
+  }
+  wall = at(20.9)
+  eq('loopView: audible step follows the grid', engine.loopView('p1')!.currentStep, 4)
+  wall = at(33)
+  eq('loopView: step wraps the loop cycle', engine.loopView('p1')!.currentStep, 1)
+  wall = at(10)
+  eq('loopView: before the start step nothing sounds yet', engine.loopView('p1')!.currentStep, null)
+  engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 16, hits: [[0, 0]], on: false, t: 0 })
+  wall = at(20)
+  {
+    const v = engine.loopView('p1')!
+    eq('loopView: hold keeps the pattern, nothing audible', [v.bars, v.startStep, [...v.hits], v.on, v.currentStep], [1, 16, [[0, [0]]], false, null])
+  }
+  engine.setLoop('p1', { type: 'drumloop', bars: 2, startStep: 32, hits: [], on: true, t: 0 })
+  eq('loopView: empty pattern drops out of the card', engine.loopView('p1'), null)
+  engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 16, hits: [[0, 0]], on: true, t: 0 })
+  engine.releaseAll('p1')
+  eq('loopView: bye drops the card grid', engine.loopView('p1'), null)
 }
 
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)
