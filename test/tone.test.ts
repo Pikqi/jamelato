@@ -2,6 +2,7 @@
 // node --experimental-strip-types test/tone.test.ts
 import { Tone, type ToneCache, type ToneIO } from '../src/phone/tone.ts'
 import type { ParamMsg } from '../src/shared/protocol.ts'
+import { PAD_TONE } from '../src/shared/padsynth.ts'
 
 let pass = 0
 const fail: string[] = []
@@ -77,7 +78,7 @@ const mkIO = (): { io: ToneIO; sent: ParamMsg[] } => {
   const snap = tone.snapshot()
   eq('one snapshot message', snap.length, 1)
   ok('snapshot is a commit', snap[0].commit === true)
-  eq('snapshot carries every knob', Object.keys(snap[0].values).sort(), ['attack', 'detune', 'octaves', 'release', 'resonance', 'scale', 'wave'])
+  eq('snapshot carries every knob', Object.keys(snap[0].values).sort(), PAD_TONE.map((k) => k.id).sort())
   eq('snapshot carries the turned value', snap[0].values.resonance, 8)
   ok('snapshot seq is fresh', snap[0].seq! > sent[0].seq!)
   const snap2 = tone.snapshot()

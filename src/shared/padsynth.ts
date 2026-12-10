@@ -11,20 +11,47 @@ import type { PedalKnob } from './pedal.ts'
 /** Oscillator type by `wave` value — index into WAVE_OPTIONS. */
 export const WAVE_OSC_TYPES: readonly string[] = ['sawtooth', 'square', 'triangle', 'sine']
 
+/** Panel pages — the phone shows one group at a time. */
+export type ToneGroup = 'osc' | 'filter' | 'env' | 'lfo'
+
+export const TONE_GROUPS: readonly { id: ToneGroup; label: string }[] = [
+  { id: 'osc', label: 'OSC' },
+  { id: 'filter', label: 'FILTER' },
+  { id: 'env', label: 'ENV' },
+  { id: 'lfo', label: 'LFO' },
+]
+
 export interface ToneKnob extends PedalKnob {
   /** drag: continuous knob; select: stepped options; toggle: 0/1 switch. */
   kind: 'drag' | 'select' | 'toggle'
+  group: ToneGroup
   /** kind 'select' only: the stepped values with their UI labels. */
   options?: readonly { value: number; label: string }[]
 }
 
+/** What the pad's vertical axis drives (`yAxis` values). While Y owns a
+ *  parameter, Y replaces that parameter's knob for the player's voices. */
+export const Y_AXIS = {
+  cutoff: 0,
+  resonance: 1,
+  lfo: 2,
+  volume: 3,
+  env: 4,
+} as const
+
+/** LFO target (`lfoTarget` values). */
+export const LFO_TARGET = { pitch: 0, filter: 1, amp: 2 } as const
+
 const ms = (v: number) => `${Math.round(v * 1000)} ms`
+const pct = (v: number) => `${Math.round(v * 100)}%`
+const hz = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)} kHz` : `${Math.round(v)} Hz`)
 
 export const PAD_TONE: readonly ToneKnob[] = [
   {
     id: 'wave',
     label: 'WAVE',
     kind: 'select',
+    group: 'osc',
     min: 0,
     max: 3,
     default: 0,
@@ -39,17 +66,131 @@ export const PAD_TONE: readonly ToneKnob[] = [
     id: 'octaves',
     label: 'RANGE',
     kind: 'select',
+    group: 'osc',
     min: 1,
     max: 4,
     default: 2,
     options: [1, 2, 3, 4].map((o) => ({ value: o, label: `${o} OCT` })),
   },
-  { id: 'scale', label: 'SCALE', kind: 'toggle', min: 0, max: 1, default: 0 },
-  { id: 'detune', label: 'DETUNE', kind: 'drag', min: 0, max: 50, default: 0 },
-  { id: 'resonance', label: 'RESO', kind: 'drag', min: 0.5, max: 20, default: 2 },
-  { id: 'attack', label: 'ATTACK', kind: 'drag', min: 0.002, max: 1, default: 0.008, format: ms },
-  { id: 'release', label: 'RELEASE', kind: 'drag', min: 0.02, max: 2, default: 0.18, format: ms },
+  { id: 'scale', label: 'SCALE', kind: 'toggle', group: 'osc', min: 0, max: 1, default: 0 },
+  { id: 'detune', label: 'DETUNE', kind: 'drag', group: 'osc', min: 0, max: 50, default: 0 },
+  // pitch glide time constant between finger positions
+  { id: 'glide', label: 'GLIDE', kind: 'drag', group: 'osc', min: 0.005, max: 1, default: 0.03, format: ms },
+  {
+    id: 'yAxis',
+    label: 'Y AXIS',
+    kind: 'select',
+    group: 'filter',
+    min: 0,
+    max: 4,
+    default: Y_AXIS.cutoff,
+    options: [
+      { value: Y_AXIS.cutoff, label: 'Y: CUTOFF' },
+      { value: Y_AXIS.resonance, label: 'Y: RESO' },
+      { value: Y_AXIS.lfo, label: 'Y: LFO' },
+      { value: Y_AXIS.volume, label: 'Y: VOLUME' },
+      { value: Y_AXIS.env, label: 'Y: ENV' },
+    ],
+  },
+  // the filter cutoff when Y does not drive it
+  { id: 'cutoff', label: 'CUTOFF', kind: 'drag', group: 'filter', min: 200, max: 8000, default: 2000, format: hz },
+  { id: 'resonance', label: 'RESO', kind: 'drag', group: 'filter', min: 0.5, max: 20, default: 2 },
+  // filter envelope: how far each note-on sweeps the cutoff up, and how fast it falls back
+  { id: 'envAmt', label: 'ENV AMT', kind: 'drag', group: 'filter', min: 0, max: 1, default: 0, format: pct },
+  { id: 'envDecay', label: 'ENV DEC', kind: 'drag', group: 'filter', min: 0.02, max: 2, default: 0.3, format: ms },
+  { id: 'attack', label: 'ATTACK', kind: 'drag', group: 'env', min: 0.002, max: 1, default: 0.008, format: ms },
+  { id: 'decay', label: 'DECAY', kind: 'drag', group: 'env', min: 0.02, max: 2, default: 0.15, format: ms },
+  { id: 'sustain', label: 'SUSTAIN', kind: 'drag', group: 'env', min: 0, max: 1, default: 0.6, format: pct },
+  { id: 'release', label: 'RELEASE', kind: 'drag', group: 'env', min: 0.02, max: 2, default: 0.18, format: ms },
+  {
+    id: 'lfoTarget',
+    label: 'TARGET',
+    kind: 'select',
+    group: 'lfo',
+    min: 0,
+    max: 2,
+    default: LFO_TARGET.filter,
+    options: [
+      { value: LFO_TARGET.pitch, label: 'PITCH' },
+      { value: LFO_TARGET.filter, label: 'FILTER' },
+      { value: LFO_TARGET.amp, label: 'VOLUME' },
+    ],
+  },
+  {
+    // cycles per bar on the shared tempo grid — the wobble stays in time
+    id: 'lfoRate',
+    label: 'RATE',
+    kind: 'select',
+    group: 'lfo',
+    min: 1,
+    max: 24,
+    default: 4,
+    options: [
+      { value: 1, label: '1/1' },
+      { value: 2, label: '1/2' },
+      { value: 4, label: '1/4' },
+      { value: 6, label: '1/4T' },
+      { value: 8, label: '1/8' },
+      { value: 12, label: '1/8T' },
+      { value: 16, label: '1/16' },
+      { value: 24, label: '1/16T' },
+    ],
+  },
+  { id: 'lfoDepth', label: 'DEPTH', kind: 'drag', group: 'lfo', min: 0, max: 1, default: 0, format: pct },
 ]
+
+/** The knob Y replaces under each `yAxis` mode (volume has no knob). */
+export const Y_AXIS_KNOB: Record<number, string | undefined> = {
+  [Y_AXIS.cutoff]: 'cutoff',
+  [Y_AXIS.resonance]: 'resonance',
+  [Y_AXIS.lfo]: 'lfoDepth',
+  [Y_AXIS.env]: 'envAmt',
+}
+
+export interface TonePreset {
+  id: string
+  label: string
+  /** Applied over the defaults — a preset always yields a complete state. */
+  values: Partial<ToneState>
+}
+
+export const PAD_PRESETS: readonly TonePreset[] = [
+  { id: 'init', label: 'INIT', values: {} },
+  {
+    id: 'pluck',
+    label: 'PLUCK',
+    values: { wave: 0, attack: 0.003, decay: 0.25, sustain: 0, release: 0.3, envAmt: 0.7, envDecay: 0.2, resonance: 6, glide: 0.01 },
+  },
+  {
+    id: 'lead',
+    label: 'LEAD',
+    values: { wave: 1, detune: 12, scale: 1, attack: 0.005, decay: 0.2, sustain: 0.8, release: 0.15, glide: 0.12, lfoTarget: LFO_TARGET.pitch, lfoRate: 24, lfoDepth: 0.15 },
+  },
+  {
+    id: 'pad',
+    label: 'PAD',
+    values: { wave: 0, detune: 30, attack: 0.6, decay: 0.5, sustain: 0.9, release: 1.5, resonance: 1, glide: 0.2, lfoTarget: LFO_TARGET.filter, lfoRate: 1, lfoDepth: 0.3 },
+  },
+  {
+    id: 'wobble',
+    label: 'WOBBLE',
+    values: { wave: 0, octaves: 1, resonance: 12, cutoff: 600, yAxis: Y_AXIS.lfo, lfoTarget: LFO_TARGET.filter, lfoRate: 8, lfoDepth: 0.8, sustain: 0.9 },
+  },
+  {
+    id: 'keys',
+    label: 'KEYS',
+    values: { wave: 2, scale: 1, attack: 0.005, decay: 0.6, sustain: 0.3, release: 0.4, yAxis: Y_AXIS.volume, cutoff: 4000, lfoTarget: LFO_TARGET.amp, lfoRate: 8, lfoDepth: 0.3 },
+  },
+]
+
+/** A preset's complete tone state (defaults + the preset's values). */
+export function presetTone(id: string): ToneState | undefined {
+  const p = PAD_PRESETS.find((x) => x.id === id)
+  if (!p) return undefined
+  const state = defaultPadTone()
+  applyToneValues(state, p.values as Record<string, number>)
+  return state
+}
 
 export function padToneKnob(id: string): ToneKnob | undefined {
   return PAD_TONE.find((k) => k.id === id)

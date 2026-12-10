@@ -1,6 +1,17 @@
 // Unit tests for the pad tone registry (pure logic, no Web Audio):
 // node --experimental-strip-types test/padsynth.test.ts
-import { applyToneValues, defaultPadTone, padToneKnob, quantizeFreq } from '../src/shared/padsynth.ts'
+import {
+  PAD_PRESETS,
+  PAD_TONE,
+  TONE_GROUPS,
+  Y_AXIS_KNOB,
+  applyToneValues,
+  defaultPadTone,
+  padToneKnob,
+  presetTone,
+  quantizeFreq,
+} from '../src/shared/padsynth.ts'
+import { MAX_PARAMS } from '../src/shared/validate.ts'
 
 let pass = 0
 const fail: string[] = []
@@ -72,6 +83,23 @@ function ok(name: string, cond: boolean, detail = ''): void {
     }
     return true
   })())
+}
+
+// --- registry shape: groups, Y-axis mapping, presets ---
+{
+  ok('every knob sits on a panel page', PAD_TONE.every((k) => TONE_GROUPS.some((g) => g.id === k.group)))
+  ok('every page has a knob', TONE_GROUPS.every((g) => PAD_TONE.some((k) => k.group === g.id)))
+  ok('a full snapshot fits the validator cap', PAD_TONE.length <= MAX_PARAMS)
+  ok('Y-axis knobs exist', Object.values(Y_AXIS_KNOB).every((id) => id === undefined || padToneKnob(id) !== undefined))
+  ok('every yAxis option is mapped or volume', (padToneKnob('yAxis')?.options ?? []).every((o) => o.value === 3 || Y_AXIS_KNOB[o.value] !== undefined))
+  eq('init preset equals the defaults', presetTone('init'), defaultPadTone())
+  eq('unknown preset', presetTone('nope'), undefined)
+  for (const p of PAD_PRESETS) {
+    const t = presetTone(p.id)!
+    ok(`preset ${p.id} is complete`, PAD_TONE.every((k) => typeof t[k.id] === 'number'))
+    ok(`preset ${p.id} uses known ids`, Object.keys(p.values).every((id) => padToneKnob(id) !== undefined))
+    ok(`preset ${p.id} values survive clamping`, Object.entries(p.values).every(([id, v]) => t[id] === v))
+  }
 }
 
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)
