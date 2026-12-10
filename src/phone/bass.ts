@@ -22,9 +22,10 @@
 import type { BassLoopMsg, NoteMsg } from '../shared/protocol.ts'
 import { BASS_PITCH_COUNT } from '../shared/bass.ts'
 import { BAR_STEPS, DEFAULT_BPM, STEPS_PER_BEAT } from '../shared/tempo.ts'
+import type { HapticsIO } from './haptics.ts'
 import { nextBarStep, type TransportInfo } from './drums.ts'
 
-export interface BassIO {
+export interface BassIO extends HapticsIO {
   send: (msg: NoteMsg | BassLoopMsg) => void
   /** Local acknowledge — vibration, does not wait for the host. */
   vibrate?: () => void
@@ -72,6 +73,8 @@ export class Bass {
   private recEndStep = 0
   /** Grid step where the pattern's step 0 plays first (phase anchor). */
   private startStep = 0
+  /** Loop cycle index already ticked — the haptic fires once per wrap. */
+  private lastCycle: number | null = null
   /** The timeline gesture in progress: the note being drawn or resized
    *  (its start step), the pressed cell, and whether a release without a
    *  drag removes it. */
@@ -185,6 +188,7 @@ export class Bass {
     this.recEndStep = this.recStartStep + this.bars * BAR_STEPS
     this.recPattern = new Map()
     this.phase = 'wait'
+    this.io.haptic?.('rec')
   }
 
   /** REC while recording: cancel — the old line is untouched. */
@@ -210,6 +214,13 @@ export class Bass {
       this.phase = 'rec'
     }
     if (this.phase === 'rec' && g >= this.recEndStep) this.finishRec()
+    if (this.phase === 'loop') {
+      const cycle = Math.floor((g - this.startStep) / this.loopSteps())
+      if (this.lastCycle !== null && cycle > this.lastCycle) this.io.haptic?.('tick')
+      this.lastCycle = cycle
+    } else {
+      this.lastCycle = null
+    }
   }
 
   /** Window closed: notes still held run to the end of the loop, the

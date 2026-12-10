@@ -56,6 +56,8 @@ hub logic lives in the host tab, NOT on the server.
   `gate.ts` (pad volume gate: drawing + looper commands, no DOM),
   `tone.ts` (pad tone controls: values/param messages + panel mount —
   the logic class has no DOM),
+  `haptics.ts` (shared navigator.vibrate pulses: REC arm + loop tick —
+  feature-detected, a no-op on iOS Safari),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
 - `test/` — unit tests (`*.test.ts`) and standalone e2e tests (`e2e-*.mjs`)

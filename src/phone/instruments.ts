@@ -8,6 +8,7 @@
 import type { BassLoopMsg, ClientMsg, DrumLoopMsg, GateLoopMsg, NoteMsg, ParamMsg, ShakeLoopMsg } from '../shared/protocol'
 import type { InstrumentId } from '../shared/instruments'
 import { BASS_KEY_LABELS } from '../shared/bass'
+import type { HapticsIO } from './haptics'
 import { Pad } from './pad'
 import { Gate, type GateCache, type GatePhase } from './gate'
 import { GATE_CELLS_PER_BAR } from '../shared/gate'
@@ -17,7 +18,7 @@ import { Shaker, type ShakerCache, type ShakerPhase } from './shaker'
 import { mountPedal } from './pedal.ts'
 import { mountTonePanel, type Tone } from './tone.ts'
 
-export interface InstrumentIO {
+export interface InstrumentIO extends HapticsIO {
   send: (msg: NoteMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg | GateLoopMsg) => void
   /** Local acknowledge — vibration, does not wait for the host. */
   vibrate?: () => void

@@ -23,10 +23,11 @@
 //   loop ↔ hold (LOOP button), hold/idle ← clear
 
 import type { NoteMsg, ShakeLoopMsg } from '../shared/protocol.ts'
+import type { HapticsIO } from './haptics.ts'
 import { BAR_STEPS, DEFAULT_BPM, STEPS_PER_BEAT } from '../shared/tempo.ts'
 import { nextBarStep, type TransportInfo } from './drums.ts'
 
-export interface ShakerIO {
+export interface ShakerIO extends HapticsIO {
   send: (msg: NoteMsg | ShakeLoopMsg) => void
   /** Local acknowledge — vibration on a tap, does not wait for the host. */
   vibrate?: () => void
@@ -121,6 +122,8 @@ export class Shaker {
   private recEndStep = 0
   /** Grid step where the pattern's step 0 plays first (phase anchor). */
   private startStep = 0
+  /** Loop cycle index already ticked — the haptic fires once per wrap. */
+  private lastCycle: number | null = null
 
   constructor(io: ShakerIO, cache?: ShakerCache) {
     this.io = io
@@ -261,6 +264,7 @@ export class Shaker {
     this.recEndStep = this.recStartStep + this.bars * BAR_STEPS
     this.recEnv = new Array(this.bars * BAR_STEPS).fill(0)
     this.phase = 'wait'
+    this.io.haptic?.('rec')
   }
 
   /** REC while recording: cancel — the old pattern is untouched. */
@@ -313,6 +317,13 @@ export class Shaker {
           this.recEnv![step] = e
         }
       }
+    }
+    if (this.phase === 'loop') {
+      const cycle = Math.floor((g - this.startStep) / this.loopSteps())
+      if (this.lastCycle !== null && cycle > this.lastCycle) this.io.haptic?.('tick')
+      this.lastCycle = cycle
+    } else {
+      this.lastCycle = null
     }
   }
 

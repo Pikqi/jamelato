@@ -19,6 +19,7 @@ import {
   type InstrumentId,
 } from "../shared/instruments";
 import { DEFAULT_BPM } from "../shared/tempo";
+import { haptic } from "./haptics";
 import { randomPlayerName } from "../shared/names";
 import type { TransportInfo } from "./drums";
 import { welcomeConfirmed, type AnyMsg } from "../shared/protocol.ts";
@@ -173,6 +174,7 @@ const io: InstrumentIO = {
   vibrate: () => {
     navigator.vibrate?.(10);
   },
+  haptic: (kind) => haptic(kind),
   nextSeq,
   transport: transportInfo,
   offset: () => clockOffsetMs,
