@@ -7,7 +7,7 @@
 // style between renders, and every render() cancels and re-registers
 // it, so a DOM rebuild can neither leak nor duplicate the loop.
 
-import { OffsetEstimator } from './stats.ts'
+import { OffsetEstimator } from '../shared/clock.ts'
 import { DRUM_COUNT, type LoopView } from './drums.ts'
 import { BAR_STEPS } from '../shared/tempo.ts'
 import { INSTRUMENT_LABELS, type InstrumentId } from '../shared/instruments'

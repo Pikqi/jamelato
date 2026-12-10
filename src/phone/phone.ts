@@ -24,6 +24,7 @@ import { randomPlayerName } from "../shared/names";
 import type { TransportInfo } from "./drums";
 import { welcomeConfirmed, type AnyMsg } from "../shared/protocol.ts";
 import { keepScreenAwake } from "../shared/wakeLock";
+import { OffsetEstimator } from "../shared/clock";
 
 // A sleeping screen kills the touch input (and the shaker's motion) —
 // keep it on for the whole jam.
@@ -86,6 +87,7 @@ let pickerEl: HTMLElement | null = null;
 // local grid is ms-accurate. Pings and pongs both ride the ordered ctrl
 // channel, so the FIFO of pending pings matches exactly.
 let clockOffsetMs = 0
+const offsetEstimator = new OffsetEstimator(15)
 const pendingPings: number[] = []
 
 // The status pill: text + a color state ("up" green, "lost" red, "" amber —
@@ -105,7 +107,7 @@ const bus = new Bus(
       const t2 = Date.now()
       const pingT = pendingPings.shift()
       if (pingT !== undefined) {
-        clockOffsetMs = (msg.t0 + msg.t1) / 2 - (pingT + t2) / 2
+        clockOffsetMs = offsetEstimator.observe((pingT + t2) / 2, msg.t0, msg.t1)
       }
       (window as unknown as { __pongs?: number }).__pongs =
         ((window as unknown as { __pongs?: number }).__pongs ?? 0) + 1;
