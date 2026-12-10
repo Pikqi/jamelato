@@ -1,16 +1,27 @@
-// XY pad tone controls — the player's own synth settings (wave, range,
-// scale, detune, resonance, attack, release; src/shared/padsynth.ts),
-// turned on a panel that swaps the volume gate's screen region (the pad
-// mount hides the gate timeline while the tone panel is open), so the
-// play area stays live and the sound can be shaped while playing. Unlike
-// the pedal the PLAYER owns this state: knob turns go out as `param`
-// messages (live updates on events while dragging, ONE commit on release
-// over ctrl) and the pad's snapshot re-declares the whole state on every
-// link-up. No DOM in the Tone class — the panel is mounted around it,
-// testable from plain node.
+// XY pad tone controls — the player's own synth settings (the registry in
+// src/shared/padsynth.ts), turned on a panel that swaps the volume gate's
+// screen region (the pad mount hides the gate timeline while the tone
+// panel is open), so the play area stays live and the sound can be shaped
+// while playing. Unlike the pedal the PLAYER owns this state: knob turns
+// go out as `param` messages (live updates on events while dragging, ONE
+// commit on release over ctrl) and the pad's snapshot re-declares the
+// whole state on every link-up. No DOM in the Tone class — the panel is
+// mounted around it, testable from plain node.
 
 import type { ParamMsg } from '../shared/protocol.ts'
-import { PAD_TONE, applyToneValues, defaultPadTone, padToneKnob, type ToneState } from '../shared/padsynth.ts'
+import {
+  PAD_PRESETS,
+  PAD_TONE,
+  TONE_GROUPS,
+  Y_AXIS_KNOB,
+  applyToneValues,
+  defaultPadTone,
+  padToneKnob,
+  presetTone,
+  type ToneGroup,
+  type ToneKnob,
+  type ToneState,
+} from '../shared/padsynth.ts'
 import { clampPedalValue, formatPedalValue, knobAngle, knobDragValue } from '../shared/pedal.ts'
 
 export interface ToneIO {
@@ -27,6 +38,29 @@ export interface ToneIO {
  *  reload (the host keeps each player's tone per playerId meanwhile). */
 export interface ToneCache {
   values: ToneState
+  /** The last applied preset and whether a knob moved since. */
+  preset?: string | null
+  edited?: boolean
+}
+
+/** The knob the pad's Y axis currently drives in place of its dial
+ *  (undefined when Y drives something without a knob, e.g. volume). */
+export function yOwnedKnob(values: ToneState): string | undefined {
+  return Y_AXIS_KNOB[values.yAxis]
+}
+
+/** One panel page: the group's controls in registry order. */
+export function toneGroupKnobs(group: ToneGroup): ToneKnob[] {
+  return PAD_TONE.filter((k) => k.group === group)
+}
+
+/** Short option lists render as segmented buttons (one thumb tap, no
+ *  dropdown), longer ones as a select. */
+export const SEGMENT_MAX_OPTIONS = 4
+
+export function stepStyle(knob: ToneKnob): 'segments' | 'select' | 'toggle' | 'drag' {
+  if (knob.kind === 'select') return (knob.options?.length ?? 0) <= SEGMENT_MAX_OPTIONS ? 'segments' : 'select'
+  return knob.kind
 }
 
 export class Tone {
@@ -34,13 +68,23 @@ export class Tone {
   readonly values: ToneState
   private seqCounter = 0
   private readonly now: () => number
+  /** The last applied preset (null: none since the defaults/cache). */
+  preset: string | null = null
+  /** A knob moved after the preset was applied. */
+  edited = false
   /** Set by mount() — repaints the panel after every state change. */
   onRender: (() => void) | null = null
 
   constructor(io: ToneIO, cache?: ToneCache) {
     this.io = io
     this.values = defaultPadTone()
-    if (cache) applyToneValues(this.values, cache.values)
+    if (cache) {
+      applyToneValues(this.values, cache.values)
+      if (cache.preset && PAD_PRESETS.some((p) => p.id === cache.preset)) {
+        this.preset = cache.preset
+        this.edited = cache.edited === true
+      }
+    }
     this.now = io.now ?? (() => Date.now())
   }
 
@@ -68,6 +112,7 @@ export class Tone {
         v = opts.reduce((best, o) => (Math.abs(o.value - v) < Math.abs(best - v) ? o.value : best), opts[0].value)
       }
     }
+    if (v !== this.values[id] && this.preset !== null) this.edited = true
     this.values[id] = v
     this.io.send({
       type: 'param',
@@ -85,8 +130,39 @@ export class Tone {
     this.turn(id, value, true)
   }
 
+  /** Back to the registry default — one commit. */
+  reset(id: string): void {
+    const knob = padToneKnob(id)
+    if (knob) this.turn(id, knob.default, true)
+  }
+
+  /** A preset replaces the whole state in ONE commit (every knob), so the
+   *  host never hears a half-applied mix of two sounds. */
+  applyPreset(id: string): boolean {
+    const state = presetTone(id)
+    if (!state) return false
+    Object.assign(this.values, state)
+    this.preset = id
+    this.edited = false
+    this.io.send({
+      type: 'param',
+      id: 'tone',
+      values: { ...this.values },
+      t: this.now(),
+      seq: this.nextSeq(),
+      commit: true,
+    })
+    this.onRender?.()
+    return true
+  }
+
+  /** The knob Y drives right now — its dial is inert for this player. */
+  yOwned(): string | undefined {
+    return yOwnedKnob(this.values)
+  }
+
   cache(): ToneCache {
-    return { values: { ...this.values } }
+    return { values: { ...this.values }, preset: this.preset, edited: this.edited }
   }
 
   /** The whole state for a link-up (a reconnect or a host reload
@@ -109,8 +185,9 @@ export class Tone {
 /** Page-level cache, loaded once — the panel writes it back on every
  *  commit, so the tone survives instrument switches and reloads. */
 const TONE_CACHE_KEY = 'elato-tone-cache'
+const TONE_PAGE_KEY = 'elato-tone-page'
 
-const toneCache: { state: ToneCache | null } = { state: loadToneCache() }
+const toneCache: { state: ToneCache | null; page: ToneGroup } = { state: loadToneCache(), page: loadTonePage() }
 
 function loadToneCache(): ToneCache | null {
   try {
@@ -123,20 +200,33 @@ function loadToneCache(): ToneCache | null {
   }
 }
 
-function saveToneCache(cache: ToneCache): void {
+function loadTonePage(): ToneGroup {
   try {
-    localStorage.setItem(TONE_CACHE_KEY, JSON.stringify(cache))
+    const raw = localStorage.getItem(TONE_PAGE_KEY)
+    const g = TONE_GROUPS.find((x) => x.id === raw)
+    if (g) return g.id
   } catch {
-    // storage unavailable — the tone just won't survive a reload
+    // storage unavailable — start on the first page
+  }
+  return TONE_GROUPS[0].id
+}
+
+function saveItem(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // storage unavailable — the setting just won't survive a reload
   }
 }
 
 /** The tone panel: takes over the gate's screen region (the pad mount
  *  hides the gate timeline while it is open — either the tone controls
  *  or the volume gate, never both), so the play area stays live and the
- *  player can shape the sound while playing. Drag knobs in the pedal's
- *  dial style (both axes turn), selects for the stepped controls, a
- *  switch for the scale lock. */
+ *  player can shape the sound while playing. A page strip (one registry
+ *  group at a time), a preset row, then the page's controls: segmented
+ *  buttons or a select for stepped values, a switch for toggles, dials
+ *  in the pedal's style for continuous knobs (both axes turn; a double
+ *  tap resets to the default). */
 export interface TonePanel {
   open(): void
   close(): void
@@ -144,24 +234,40 @@ export interface TonePanel {
   destroy(): void
 }
 
+const DOUBLE_TAP_MS = 320
+
 export function mountTonePanel(root: HTMLElement, io: ToneIO): { tone: Tone; panel: TonePanel } {
   const tone = new Tone(io, toneCache.state ?? undefined)
 
   const style = document.createElement('style')
   style.textContent = `
-    /* the band between the looper bar and the play area — exactly where
-       the gate timeline lives (the pad mount swaps the two views) */
+    /* while open the band grows past the gate's height (pages + presets +
+       thumb-sized dials) and the play area starts below it */
+    .tone-open { --tone-h: 236px; --play-top: calc(var(--band-top) + var(--tone-h) + var(--gap)); }
     .tone-panel { position: absolute; top: var(--band-top); left: var(--edge); right: var(--edge);
       bottom: calc(100% - var(--play-top) + var(--gap)); z-index: 3;
-      display: none; flex-direction: column; justify-content: space-evenly;
-      gap: var(--gap); padding: var(--gap); }
+      display: none; flex-direction: column; gap: 6px; padding: 6px;
+      touch-action: none; user-select: none; -webkit-user-select: none; }
     .tone-panel.open { display: flex; }
-    .tone-row { display: flex; gap: var(--gap); justify-content: space-around; }
-    .tone-knob { flex: 1; max-width: 84px; text-align: center; touch-action: none;
-      user-select: none; -webkit-user-select: none; }
-    .tone-dial { --size: 52px; }
+    .tone-tabs, .tone-presets, .tone-steps, .tone-knobs, .tone-seg { display: flex; gap: 4px; }
+    .tone-tabs .ctl, .tone-presets .ctl, .tone-seg .ctl { flex: 1; padding: 0 2px; }
+    .tone-tabs .ctl { height: 34px; }
+    .tone-presets .ctl { height: 32px; font-size: var(--fs-xs); }
+    .tone-preset.edited { border-color: var(--accent); color: var(--accent); }
+    .tone-preset.edited::after { content: '*'; }
+    .tone-page { flex: 1; display: none; flex-direction: column; justify-content: space-evenly; gap: 6px; min-height: 0; }
+    .tone-page.active { display: flex; }
+    .tone-steps { gap: 6px; }
+    .tone-steps > * { flex: 1; min-width: 0; }
+    .tone-steps .ctl { height: 40px; width: 100%; }
+    .tone-seg .ctl { font-size: var(--fs-xs); }
+    .tone-knobs { justify-content: space-around; }
+    .tone-knob { flex: 1; max-width: 96px; text-align: center; touch-action: none; }
+    .tone-dial { --size: 64px; }
     .tone-name { margin-top: 3px; }
-    .tone-select, .tone-switch { flex: 1; max-width: 150px; text-align: center; }
+    .tone-knob.y-owned { opacity: .4; }
+    .tone-knob.y-owned .tone-val { color: var(--accent); font-weight: 700; }
+    @media (max-height: 560px) { .tone-open { --tone-h: 184px; } .tone-dial { --size: 48px; } }
   `
   document.head.append(style)
 
@@ -169,102 +275,192 @@ export function mountTonePanel(root: HTMLElement, io: ToneIO): { tone: Tone; pan
   ui.className = 'tone-panel surface accent-pad'
   root.append(ui)
 
-  // stepped controls and the scale switch in one row
-  const selectsRow = document.createElement('div')
-  selectsRow.className = 'tone-row'
-  for (const knob of PAD_TONE) {
-    if (knob.kind === 'select') {
-      const sel = document.createElement('select')
-      sel.className = 'ctl tone-select'
-      sel.dataset.knob = knob.id
-      for (const opt of knob.options ?? []) {
-        const o = document.createElement('option')
-        o.value = String(opt.value)
-        o.textContent = opt.label
-        sel.append(o)
-      }
-      sel.addEventListener('change', () => {
-        tone.set(knob.id, Number(sel.value))
-        syncCache()
-      })
-      selectsRow.append(sel)
-    } else if (knob.kind === 'toggle') {
-      const btn = document.createElement('button')
-      btn.className = 'ctl tone-switch'
-      btn.dataset.knob = knob.id
-      btn.textContent = knob.label
-      btn.addEventListener('click', () => {
-        tone.set(knob.id, tone.value(knob.id) >= 0.5 ? 0 : 1)
-        syncCache()
-      })
-      selectsRow.append(btn)
-    }
-  }
-
-  // drag knobs
-  const knobsRow = document.createElement('div')
-  knobsRow.className = 'tone-row'
-  const inds = new Map<string, HTMLElement>()
-  const vals = new Map<string, HTMLElement>()
-  for (const knob of PAD_TONE) {
-    if (knob.kind !== 'drag') continue
-    const el = document.createElement('div')
-    el.className = 'tone-knob'
-    el.dataset.knob = knob.id
-    const dial = document.createElement('div')
-    dial.className = 'dial tone-dial'
-    const ind = document.createElement('div')
-    ind.className = 'dial-ind tone-ind'
-    const val = document.createElement('div')
-    val.className = 'dial-val tone-val'
-    dial.append(ind, val)
-    const name = document.createElement('div')
-    name.className = 'dial-name tone-name'
-    name.textContent = knob.label
-    el.append(dial, name)
-    inds.set(knob.id, ind)
-    vals.set(knob.id, val)
-    knobsRow.append(el)
-  }
-  ui.append(selectsRow, knobsRow)
-
   let cacheSig = ''
   const syncCache = () => {
     toneCache.state = tone.cache()
     const raw = JSON.stringify(toneCache.state)
     if (raw !== cacheSig) {
       cacheSig = raw
-      saveToneCache(toneCache.state as ToneCache)
+      saveItem(TONE_CACHE_KEY, raw)
     }
   }
 
+  const tabs = document.createElement('div')
+  tabs.className = 'tone-tabs'
+  const presets = document.createElement('div')
+  presets.className = 'tone-presets'
+  ui.append(tabs, presets)
+
+  const tabBtns = new Map<ToneGroup, HTMLButtonElement>()
+  const pages = new Map<ToneGroup, HTMLElement>()
+  const setPage = (g: ToneGroup) => {
+    toneCache.page = g
+    saveItem(TONE_PAGE_KEY, g)
+    for (const [id, btn] of tabBtns) btn.classList.toggle('on', id === g)
+    for (const [id, el] of pages) el.classList.toggle('active', id === g)
+  }
+
+  for (const p of PAD_PRESETS) {
+    const btn = document.createElement('button')
+    btn.className = 'ctl tone-preset'
+    btn.dataset.preset = p.id
+    btn.textContent = p.label
+    btn.addEventListener('click', () => {
+      if (tone.applyPreset(p.id)) {
+        io.vibrate?.()
+        syncCache()
+      }
+    })
+    presets.append(btn)
+  }
+
+  const inds = new Map<string, HTMLElement>()
+  const vals = new Map<string, HTMLElement>()
+  const knobEls = new Map<string, HTMLElement>()
+
+  for (const group of TONE_GROUPS) {
+    const btn = document.createElement('button')
+    btn.className = 'ctl tone-tab'
+    btn.dataset.page = group.id
+    btn.textContent = group.label
+    btn.addEventListener('click', () => setPage(group.id))
+    tabs.append(btn)
+    tabBtns.set(group.id, btn)
+
+    const page = document.createElement('div')
+    page.className = 'tone-page'
+    page.dataset.page = group.id
+    const steps = document.createElement('div')
+    steps.className = 'tone-steps'
+    const knobs = document.createElement('div')
+    knobs.className = 'tone-knobs'
+
+    for (const knob of toneGroupKnobs(group.id)) {
+      const kind = stepStyle(knob)
+      if (kind === 'segments') {
+        const seg = document.createElement('div')
+        seg.className = 'tone-seg'
+        seg.dataset.knob = knob.id
+        seg.title = knob.label
+        seg.style.flex = String(knob.options?.length ?? 1)
+        for (const opt of knob.options ?? []) {
+          const b = document.createElement('button')
+          b.className = 'ctl'
+          b.dataset.value = String(opt.value)
+          b.textContent = opt.label
+          b.addEventListener('click', () => {
+            tone.set(knob.id, opt.value)
+            syncCache()
+          })
+          seg.append(b)
+        }
+        steps.append(seg)
+        knobEls.set(knob.id, seg)
+      } else if (kind === 'select') {
+        const sel = document.createElement('select')
+        sel.className = 'ctl tone-select'
+        sel.dataset.knob = knob.id
+        sel.title = knob.label
+        sel.style.flex = '2'
+        for (const opt of knob.options ?? []) {
+          const o = document.createElement('option')
+          o.value = String(opt.value)
+          o.textContent = opt.label
+          sel.append(o)
+        }
+        sel.addEventListener('change', () => {
+          tone.set(knob.id, Number(sel.value))
+          syncCache()
+        })
+        steps.append(sel)
+        knobEls.set(knob.id, sel)
+      } else if (kind === 'toggle') {
+        const b = document.createElement('button')
+        b.className = 'ctl tone-switch'
+        b.dataset.knob = knob.id
+        b.textContent = knob.label
+        b.style.flex = '1.5'
+        b.addEventListener('click', () => {
+          tone.set(knob.id, tone.value(knob.id) >= 0.5 ? 0 : 1)
+          syncCache()
+        })
+        steps.append(b)
+        knobEls.set(knob.id, b)
+      } else {
+        const el = document.createElement('div')
+        el.className = 'tone-knob'
+        el.dataset.knob = knob.id
+        const dial = document.createElement('div')
+        dial.className = 'dial tone-dial'
+        const ind = document.createElement('div')
+        ind.className = 'dial-ind tone-ind'
+        const val = document.createElement('div')
+        val.className = 'dial-val tone-val'
+        dial.append(ind, val)
+        const name = document.createElement('div')
+        name.className = 'dial-name tone-name'
+        name.textContent = knob.label
+        el.append(dial, name)
+        inds.set(knob.id, ind)
+        vals.set(knob.id, val)
+        knobs.append(el)
+        knobEls.set(knob.id, el)
+      }
+    }
+    if (steps.childElementCount > 0) page.append(steps)
+    if (knobs.childElementCount > 0) page.append(knobs)
+    ui.append(page)
+    pages.set(group.id, page)
+  }
+
   const render = () => {
+    const yKnob = tone.yOwned()
     for (const knob of PAD_TONE) {
       const v = tone.value(knob.id)
-      const el = ui.querySelector<HTMLElement>(`[data-knob="${knob.id}"]`)
+      const el = knobEls.get(knob.id)
       if (!el) continue
-      if (knob.kind === 'select') {
+      const kind = stepStyle(knob)
+      if (kind === 'segments') {
+        for (const b of el.querySelectorAll<HTMLElement>('[data-value]')) b.classList.toggle('on', Number(b.dataset.value) === v)
+      } else if (kind === 'select') {
         ;(el as HTMLSelectElement).value = String(knob.options?.find((o) => o.value === v)?.value ?? knob.default)
-      } else if (knob.kind === 'toggle') {
+      } else if (kind === 'toggle') {
         el.classList.toggle('on', v >= 0.5)
       } else {
+        const owned = knob.id === yKnob
+        el.classList.toggle('y-owned', owned)
         const ind = inds.get(knob.id)
         if (ind) ind.style.transform = `rotate(${knobAngle(knob, v)}deg)`
         const val = vals.get(knob.id)
-        if (val) val.textContent = formatPedalValue(knob, v)
+        if (val) val.textContent = owned ? 'Y' : formatPedalValue(knob, v)
       }
+    }
+    for (const b of presets.querySelectorAll<HTMLElement>('[data-preset]')) {
+      const mine = b.dataset.preset === tone.preset
+      b.classList.toggle('on', mine && !tone.edited)
+      b.classList.toggle('edited', mine && tone.edited)
     }
   }
   tone.onRender = render
 
   // one pointer per knob, several knobs may turn at once (multi-touch)
   const drags = new Map<number, { id: string; x0: number; y0: number; v0: number }>()
+  let lastTap: { id: string; t: number } | null = null
   const down = (e: PointerEvent) => {
-    const knobEl = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-knob]')
+    const knobEl = (e.target as HTMLElement | null)?.closest<HTMLElement>('.tone-knob')
     if (!knobEl) return
     const knob = padToneKnob(knobEl.dataset.knob ?? '')
     if (!knob || knob.kind !== 'drag') return
     e.preventDefault()
+    const t = e.timeStamp
+    if (lastTap && lastTap.id === knob.id && t - lastTap.t < DOUBLE_TAP_MS) {
+      lastTap = null
+      tone.reset(knob.id)
+      syncCache()
+      io.vibrate?.()
+      return
+    }
+    lastTap = { id: knob.id, t }
     try {
       knobEl.setPointerCapture(e.pointerId)
     } catch {
@@ -277,7 +473,11 @@ export function mountTonePanel(root: HTMLElement, io: ToneIO): { tone: Tone; pan
     const d = drags.get(e.pointerId)
     if (!d) return
     const knob = padToneKnob(d.id)!
-    tone.turn(d.id, knobDragValue(knob, d.v0, e.clientX - d.x0, e.clientY - d.y0), false)
+    const dx = e.clientX - d.x0
+    const dy = e.clientY - d.y0
+    // a real drag is not the first half of a double tap
+    if (Math.abs(dx) + Math.abs(dy) > 6) lastTap = null
+    tone.turn(d.id, knobDragValue(knob, d.v0, dx, dy), false)
   }
   const release = (e: PointerEvent) => {
     const d = drags.get(e.pointerId)
@@ -291,14 +491,23 @@ export function mountTonePanel(root: HTMLElement, io: ToneIO): { tone: Tone; pan
   ui.addEventListener('pointermove', move)
   ui.addEventListener('pointerup', release)
   ui.addEventListener('pointercancel', release)
+  setPage(toneCache.page)
   render()
+
+  // the play area changes size with the band — let size-dependent
+  // drawing re-measure
+  const relayout = () => window.dispatchEvent(new Event('resize'))
 
   const panel: TonePanel = {
     open() {
       ui.classList.add('open')
+      root.classList.add('tone-open')
+      relayout()
     },
     close() {
       ui.classList.remove('open')
+      root.classList.remove('tone-open')
+      relayout()
     },
     isOpen() {
       return ui.classList.contains('open')
@@ -310,6 +519,7 @@ export function mountTonePanel(root: HTMLElement, io: ToneIO): { tone: Tone; pan
       ui.removeEventListener('pointermove', move)
       ui.removeEventListener('pointerup', release)
       ui.removeEventListener('pointercancel', release)
+      root.classList.remove('tone-open')
       style.remove()
       ui.remove()
     },

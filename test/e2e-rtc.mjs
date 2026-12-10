@@ -415,22 +415,61 @@ try {
 
   // --- pad tone panel: per-player synth settings ride param messages
   // (id 'tone') — the host engine keeps them per player. The panel swaps
-  // the volume gate's screen region, so the pad still plays while the
-  // tone is being shaped ---
+  // the volume gate's screen region (pages + presets + dials), so the pad
+  // still plays while the tone is being shaped ---
   await phone.evalJs('document.querySelector(".gate-tone").click()')
+  const tonePage = (page) => `(() => {
+    const vis = (el) => el.offsetParent !== null
+    const p = document.querySelector('.tone-page[data-page="${page}"]')
+    return {
+      tab: document.querySelector('.tone-tab.on')?.textContent ?? '',
+      visible: [...document.querySelectorAll('.tone-panel [data-knob]')].filter(vis).map((e) => e.dataset.knob),
+      active: p?.classList.contains('active') ?? false,
+    }
+  })()`
   const toneOpen = await phone.evalJs(`(() => ({
     open: document.querySelector('.tone-panel.open') !== null,
     gateHidden: document.querySelector('.gate-timeline')?.offsetParent === null,
-    wave: document.querySelector('.tone-panel [data-knob="wave"]')?.value ?? null,
+    tabs: [...document.querySelectorAll('.tone-tab')].map((b) => b.textContent),
+    presets: document.querySelectorAll('.tone-preset').length,
     controls: document.querySelectorAll('.tone-panel [data-knob]').length,
+    padTop: document.querySelector('.pad-area').getBoundingClientRect().top,
+    panelBottom: document.querySelector('.tone-panel').getBoundingClientRect().bottom,
   }))()`)
+  const oscPage = await phone.evalJs(tonePage('osc'))
   check(
-    'tone: TONE swaps the gate for the tone band (7 controls)',
-    toneOpen.open === true && toneOpen.gateHidden === true && toneOpen.wave === '0' && toneOpen.controls === 7,
+    'tone: TONE swaps the gate for the tone band (4 pages, 6 presets, 17 controls)',
+    toneOpen.open === true &&
+      toneOpen.gateHidden === true &&
+      toneOpen.tabs.join() === 'OSC,FILTER,ENV,LFO' &&
+      toneOpen.presets === 6 &&
+      toneOpen.controls === 17 &&
+      toneOpen.panelBottom <= toneOpen.padTop,
     JSON.stringify(toneOpen),
   )
-  // the play area below the band stays live — a note plays mid-shaping
-  await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 120, y: 400 }] })
+  check(
+    'tone: one page visible — OSC shows only its 5 controls',
+    oscPage.tab === 'OSC' && oscPage.active && oscPage.visible.join() === 'wave,octaves,scale,detune,glide',
+    JSON.stringify(oscPage),
+  )
+  await phone.evalJs(`document.querySelector('.tone-tab[data-page="filter"]').click()`)
+  const filterPage = await phone.evalJs(`(() => ({
+    ...${tonePage('filter')},
+    cutoffY: document.querySelector('.tone-knob[data-knob="cutoff"]').classList.contains('y-owned'),
+    cutoffVal: document.querySelector('.tone-knob[data-knob="cutoff"] .tone-val').textContent,
+  }))()`)
+  check(
+    'tone: FILTER page; Y owns CUTOFF (dimmed, labelled Y)',
+    filterPage.tab === 'FILTER' &&
+      filterPage.visible.join() === 'yAxis,cutoff,resonance,envAmt,envDecay' &&
+      filterPage.cutoffY === true &&
+      filterPage.cutoffVal === 'Y',
+    JSON.stringify(filterPage),
+  )
+  // the play area below the band stays live — a note plays mid-shaping,
+  // and a preset tapped while the finger is down reaches the host
+  const playY = Math.round(toneOpen.padTop + 80)
+  await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 120, y: playY }] })
   await sleep(400)
   const playInTone = await host.evalJs('document.querySelector("#audioState").textContent')
   check(
@@ -438,28 +477,74 @@ try {
     /active voices: 1/.test(playInTone),
     JSON.stringify(playInTone),
   )
+  await phone.evalJs(`document.querySelector('.tone-preset[data-preset="wobble"]').click()`)
+  await sleep(300)
+  const toneWobble = await host.evalJs('window.__elato.instruments.get("pad").tone("p1")')
+  const stillPlaying = await host.evalJs('document.querySelector("#audioState").textContent')
+  check(
+    'tone: WOBBLE preset reaches the host engine in full (mid-note)',
+    toneWobble?.yAxis === 2 &&
+      toneWobble?.lfoDepth === 0.8 &&
+      toneWobble?.cutoff === 600 &&
+      toneWobble?.octaves === 1 &&
+      toneWobble?.detune === 0 &&
+      /active voices: 1/.test(stillPlaying),
+    JSON.stringify({ toneWobble, stillPlaying }),
+  )
   await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await sleep(400)
-  await phone.evalJs(`(() => {
-    const sel = document.querySelector('.tone-panel [data-knob="wave"]')
-    sel.value = '2'
-    sel.dispatchEvent(new Event('change'))
-  })()`)
-  await sleep(300)
-  const toneWave = await host.evalJs('window.__elato.instruments.get("pad").tone("p1")')
-  check(
-    'tone: WAVE=TRI reaches the host engine (param, id tone)',
-    toneWave?.wave === 2,
-    JSON.stringify(toneWave),
-  )
-  const tonePhone = await phone.evalJs(`(() => ({
-    waveLabel: document.querySelector('.tone-panel [data-knob="wave"] option:checked')?.textContent ?? '',
-    detuneVal: document.querySelector('.tone-panel [data-knob="detune"] .tone-val')?.textContent ?? '',
+  await phone.evalJs(`document.querySelector('.tone-tab[data-page="lfo"]').click()`)
+  const wobblePhone = await phone.evalJs(`(() => ({
+    active: document.querySelector('.tone-preset.on')?.dataset.preset ?? null,
+    cutoffVal: document.querySelector('.tone-knob[data-knob="cutoff"] .tone-val').textContent,
+    depthY: document.querySelector('.tone-knob[data-knob="lfoDepth"]').classList.contains('y-owned'),
+    depthVisible: document.querySelector('.tone-knob[data-knob="lfoDepth"]').offsetParent !== null,
   }))()`)
   check(
-    'tone: the phone shows TRI selected (detune still 0)',
-    tonePhone.waveLabel === 'TRI' && tonePhone.detuneVal === '0',
-    JSON.stringify(tonePhone),
+    'tone: WOBBLE marked active; Y moved to LFO DEPTH, CUTOFF shows 600 Hz',
+    wobblePhone.active === 'wobble' && wobblePhone.cutoffVal === '600 Hz' && wobblePhone.depthY && wobblePhone.depthVisible,
+    JSON.stringify(wobblePhone),
+  )
+  await phone.evalJs(`document.querySelector('.tone-tab[data-page="osc"]').click()`)
+  await phone.evalJs(`document.querySelector('.tone-seg[data-knob="wave"] [data-value="2"]').click()`)
+  await sleep(300)
+  const toneWave = await host.evalJs('window.__elato.instruments.get("pad").tone("p1")')
+  const wavePhone = await phone.evalJs(`(() => ({
+    wave: document.querySelector('.tone-seg[data-knob="wave"] .on')?.textContent ?? '',
+    edited: document.querySelector('.tone-preset.edited')?.dataset.preset ?? null,
+    active: document.querySelector('.tone-preset.on')?.dataset.preset ?? null,
+  }))()`)
+  check(
+    'tone: WAVE=TRI segment reaches the host; the preset shows as edited',
+    toneWave?.wave === 2 && wavePhone.wave === 'TRI' && wavePhone.edited === 'wobble' && wavePhone.active === null,
+    JSON.stringify({ wave: toneWave?.wave, wavePhone }),
+  )
+  // a dial drag (live updates, one commit), then a double tap resets it
+  const knobPtr = (id, type, dx) => `(() => {
+    const el = document.querySelector('.tone-knob[data-knob="${id}"] .tone-dial')
+    const r = el.getBoundingClientRect()
+    el.dispatchEvent(new PointerEvent('${type}', { bubbles: true, pointerId: 7,
+      clientX: r.left + r.width / 2 + ${dx}, clientY: r.top + r.height / 2 }))
+  })()`
+  await phone.evalJs(knobPtr('detune', 'pointerdown', 0))
+  await phone.evalJs(knobPtr('detune', 'pointermove', 50))
+  await phone.evalJs(knobPtr('detune', 'pointermove', 100))
+  await phone.evalJs(knobPtr('detune', 'pointerup', 100))
+  await sleep(300)
+  const toneDrag = await host.evalJs('window.__elato.instruments.get("pad").tone("p1")')
+  check('tone: DETUNE drag commits to the host', toneDrag?.detune === 20, JSON.stringify(toneDrag?.detune))
+  await sleep(400)
+  for (let i = 0; i < 2; i++) {
+    await phone.evalJs(knobPtr('detune', 'pointerdown', 0))
+    await phone.evalJs(knobPtr('detune', 'pointerup', 0))
+  }
+  await sleep(300)
+  const toneReset = await host.evalJs('window.__elato.instruments.get("pad").tone("p1")')
+  const detuneVal = await phone.evalJs(`document.querySelector('.tone-knob[data-knob="detune"] .tone-val').textContent`)
+  check(
+    'tone: double tap resets DETUNE to its default (host + phone)',
+    toneReset?.detune === 0 && detuneVal === '0',
+    JSON.stringify({ host: toneReset?.detune, detuneVal }),
   )
   await phone.evalJs(`document.querySelector('.tone-panel [data-knob="scale"]').click()`)
   await sleep(300)
@@ -469,6 +554,7 @@ try {
     toneScale?.scale === 1,
     JSON.stringify(toneScale),
   )
+  await phone.evalJs(`document.querySelector('.tone-tab[data-page="env"]').click()`)
   await phone.evalJs('document.querySelector(".gate-tone").click()')
   const toneClosed = await phone.evalJs(`(() => ({
     panel: document.querySelector('.tone-panel.open') === null,
@@ -479,6 +565,10 @@ try {
     toneClosed.panel === true && toneClosed.gateBack === true,
     JSON.stringify(toneClosed),
   )
+  await phone.evalJs('document.querySelector(".gate-tone").click()')
+  const toneReopened = await phone.evalJs(tonePage('env'))
+  await phone.evalJs('document.querySelector(".gate-tone").click()')
+  check('tone: the panel reopens on the last page (ENV)', toneReopened.tab === 'ENV' && toneReopened.active, JSON.stringify(toneReopened))
 
   // --- back button: reopens the picker over the page (the dropdown is gone) ---
   const backOk = await phone.evalJs(`(() => ({
