@@ -8,17 +8,18 @@
 // The host side of the hub lives in src/host/hub.ts (HostBus); the phone
 // is here (PhoneBus) since it has a single connection and nothing to route.
 
-import type { AnyMsg } from './protocol'
-import { HostBus } from '../host/hub'
+import type { AnyMsg } from './protocol.ts'
+import { HostBus } from '../host/hub.ts'
 import {
   CH_CTRL,
   IceQueue,
+  SETUP_TIMEOUT_MS,
   channelFor,
   newPeerConnection,
   sessionId,
   trySend,
-} from './rtc'
-import { SigClient, type SigMsg } from './sig'
+} from './rtc.ts'
+import { SigClient, type SigMsg } from './sig.ts'
 
 /** Shared shape of both implementations — structure, no inheritance (avoids an import cycle). */
 interface BusImpl {
@@ -96,9 +97,6 @@ interface PeerChannels {
  *  (with backoff); a hopeless network must not spin hot. */
 const MAX_SETUP_RETRIES = 3
 const SETUP_RETRY_MS = [2000, 5000, 10000]
-/** Whole-setup deadline per attempt — covers ICE that neither fails nor
- *  completes (no candidates, blocked ports). */
-const SETUP_TIMEOUT_MS = 15000
 
 export class PhoneBus implements BusImpl {
   onOpen: (() => void) | null = null
@@ -117,11 +115,18 @@ export class PhoneBus implements BusImpl {
   /** for e2e/debug: signaling messages from the server (error/…) */
   onSigNote: ((line: string) => void) | null = null
 
+  private readonly onMessage: (msg: AnyMsg) => void
+  private readonly onStatus: (up: boolean) => void
+  private readonly onStage: ((text: string) => void) | null
+
   constructor(
-    private readonly onMessage: (msg: AnyMsg) => void,
-    private readonly onStatus: (up: boolean) => void,
-    private readonly onStage: ((text: string) => void) | null = null,
+    onMessage: (msg: AnyMsg) => void,
+    onStatus: (up: boolean) => void,
+    onStage: ((text: string) => void) | null = null,
   ) {
+    this.onMessage = onMessage
+    this.onStatus = onStatus
+    this.onStage = onStage
     this.sig = new SigClient(
       (m) => this.onSig(m),
       () => {
@@ -130,7 +135,9 @@ export class PhoneBus implements BusImpl {
       },
     )
     this.sig.onOpen = () => {
-      this.sig.send({ type: 'join', room: roomFromHash(), role: 'phone', sid: this.sid })
+      // alive: the host may reuse the existing peer only if the P2P link
+      // is still up on this end too (hub.ts onPeer)
+      this.sig.send({ type: 'join', room: roomFromHash(), role: 'phone', sid: this.sid, alive: this.up })
     }
   }
 
@@ -206,8 +213,14 @@ export class PhoneBus implements BusImpl {
         return
       }
       case 'leave':
-        // the host is gone — the room is dead, the connection is pointless
-        this.teardown()
+        // the host's SIGNALING socket is gone, which says nothing about the
+        // P2P link (an idle proxy timeout, a host-side sig reconnect) — the
+        // same reasoning as the hub's handling of a phone leave. A live link
+        // stays and the pong watchdog decides; only the room membership is
+        // renewed (fresh socket → join, the host dedups by sid). A link
+        // still negotiating is dropped: its offerer is gone.
+        if (this.up) this.sig.reconnect()
+        else this.teardown()
         return
       case 'error':
         this.onSigNote?.(`server: ${String(m.reason)}`)
@@ -220,6 +233,12 @@ export class PhoneBus implements BusImpl {
 
 /** Offer from the host: create the PC, answer, wire both channels. */
   private startPeer(sdp: string): void {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
+    // a new offer replaces the link: it must link up (hello + snapshot) again
+    this.up = false
     // duplicate offer (host tab reload?) — shut down the old one first
     if (this.peer) {
       this.clearSetupTimer(this.peer)

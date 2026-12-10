@@ -10,25 +10,29 @@
 //  - when a connection dies (channel closed, ICE failure, heartbeat
 //    silence), reports {"type":"bye","playerId":...} to the host
 //  - dedups by sid: a phone that lost only its signaling (P2P alive) gets
-//    no new peer — routing just switches to the new socket
+//    no new peer — routing just switches to the new socket. The peer is
+//    reused only when BOTH ends say the link is up (the phone's `alive`
+//    in its join, the host's open ctrl): a phone that tore its link down
+//    while the host has not noticed yet would otherwise wait forever for
+//    an offer that never comes.
 //
 // getStats() is polled once per second for RTT and data-channel counters,
 // exposed through stats(playerId) for the dashboard.
 
-import type { AnyMsg, ToHostMsg } from '../shared/protocol'
-import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments'
-import { SigClient, type SigMsg } from '../shared/sig'
-import { joinOrigin } from '../shared/joinUrl'
+import type { AnyMsg, ToHostMsg } from '../shared/protocol.ts'
+import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments.ts'
+import { SigClient, type SigMsg } from '../shared/sig.ts'
+import { joinOrigin } from '../shared/joinUrl.ts'
 import {
   CH_CTRL,
   CH_EVENTS,
   IceQueue,
-  channelFor,
+  SETUP_TIMEOUT_MS,
   createCtrlChannel,
   createEventsChannel,
   newPeerConnection,
   trySend,
-} from '../shared/rtc'
+} from '../shared/rtc.ts'
 
 /** Per-connection snapshot of what getStats() returns. */
 export interface RtcStats {
@@ -50,11 +54,17 @@ interface Peer {
   ctrl: RTCDataChannel
   events: RTCDataChannel
   ice: IceQueue
-  lastSeen: number
+  /** Last message from the phone; null until the first one arrives */
+  lastSeen: number | null
+  createdAt: number
   stats: RtcStats
 }
 
 const PING_TIMEOUT_MS = 3000 // phones ping every 150 ms — 3 s of silence is dead
+/** A peer still negotiating has sent nothing yet; it must outlive the
+ *  phone's own setup deadline, or the host kills setups the phone would
+ *  still finish. */
+const HOST_SETUP_TIMEOUT_MS = SETUP_TIMEOUT_MS + PING_TIMEOUT_MS
 
 export interface HubIO {
   onMessage: (msg: AnyMsg) => void
@@ -117,7 +127,10 @@ export class HostBus {
   private statsTimer: ReturnType<typeof setInterval> | null = null
   private watchdogTimer: ReturnType<typeof setInterval> | null = null
 
-  constructor(private readonly io: HubIO) {
+  private readonly io: HubIO
+
+  constructor(io: HubIO) {
+    this.io = io
     this.roomCode = pickRoomCode(CODE_ALPHABET)
     this.sig = new SigClient(
       (m) => this.onSig(m),
@@ -199,7 +212,7 @@ export class HostBus {
         this.logSink?.(`signaling: ${String(m.reason)}`)
         return
       case 'peer':
-        this.onPeer(String(m.id), String(m.sid))
+        this.onPeer(String(m.id), String(m.sid), m.alive === true)
         return
       case 'answer': {
         const peer = this.bySigId.get(String(m.from))
@@ -234,9 +247,9 @@ export class HostBus {
     this.sig.send({ type: 'join', room: this.roomCode, role: 'host' })
   }
 
-  private onPeer(sigId: string, sid: string): void {
+  private onPeer(sigId: string, sid: string, alive: boolean): void {
     const existing = this.bySid.get(sid)
-    if (existing && existing.pc.connectionState !== 'failed') {
+    if (existing && alive && existing.ctrl.readyState === 'open') {
       // just a silent signaling reconnect — switch the routing
       this.bySigId.delete(existing.sigId)
       existing.sigId = sigId
@@ -256,7 +269,8 @@ export class HostBus {
       ctrl: createCtrlChannel(pc),
       events: createEventsChannel(pc),
       ice: new IceQueue(),
-      lastSeen: Date.now(),
+      lastSeen: null,
+      createdAt: Date.now(),
       stats: { rttMs: null, sent: 0, received: 0, ice: 'new' },
     }
     this.peers.set(playerId, peer)
@@ -297,7 +311,7 @@ export class HostBus {
     peer.ctrl.onclose = dead
     peer.events.onclose = dead
     pc.onicecandidate = (e) => {
-      if (e.candidate) this.sig.send({ type: 'ice', to: sigId, candidate: e.candidate })
+      if (e.candidate) this.sig.send({ type: 'ice', to: peer.sigId, candidate: e.candidate })
     }
     pc.oniceconnectionstatechange = () => {
       peer.stats.ice = pc.iceConnectionState
@@ -317,7 +331,7 @@ export class HostBus {
     pc.createOffer()
       .then(async (offer) => {
         await pc.setLocalDescription(offer)
-        this.sig.send({ type: 'offer', to: sigId, sdp: pc.localDescription?.sdp })
+        this.sig.send({ type: 'offer', to: peer.sigId, sdp: pc.localDescription?.sdp })
       })
       .catch((err) => {
         this.logSink?.(`${playerId}: offer failed — ${String(err)}`)
@@ -344,11 +358,18 @@ export class HostBus {
   }
 
   /** Phones ping every 150 ms (heartbeat); 3 s of silence = dead peer
-   *  (also covers a tab that fell asleep without a close event). */
+   *  (also covers a tab that fell asleep without a close event). A peer
+   *  that never sent anything is still negotiating and gets the setup
+   *  deadline instead. */
   private watchdog(): void {
     const now = Date.now()
     for (const peer of [...this.peers.values()]) {
-      if (now - peer.lastSeen > PING_TIMEOUT_MS) {
+      if (peer.lastSeen === null) {
+        if (now - peer.createdAt > HOST_SETUP_TIMEOUT_MS) {
+          this.logSink?.(`${peer.playerId}: connection setup took over ${HOST_SETUP_TIMEOUT_MS} ms — dropping it`)
+          this.destroy(peer)
+        }
+      } else if (now - peer.lastSeen > PING_TIMEOUT_MS) {
         this.logSink?.(`${peer.playerId}: heartbeat silent for over ${PING_TIMEOUT_MS} ms — dropping it`)
         this.destroy(peer)
       }

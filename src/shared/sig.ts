@@ -19,11 +19,14 @@ export class SigClient {
   /** Called on every (re)open — this is where join belongs. */
   onOpen: (() => void) | null = null
 
-  constructor(
-    private readonly onMessage: (msg: SigMsg) => void,
-    /** Signaling is down (and retries on its own after 2 s). */
-    private readonly onDown: () => void,
-  ) {}
+  private readonly onMessage: (msg: SigMsg) => void
+  /** Signaling is down (and retries on its own after 2 s). */
+  private readonly onDown: () => void
+
+  constructor(onMessage: (msg: SigMsg) => void, onDown: () => void) {
+    this.onMessage = onMessage
+    this.onDown = onDown
+  }
 
   connect(): void {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'

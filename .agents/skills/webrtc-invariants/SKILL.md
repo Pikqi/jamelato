@@ -5,7 +5,7 @@ description: Load before touching the WebRTC transport of Jam Elato (src/shared/
 
 # WebRTC transport invariants
 
-Why this transport looks the way it does: phones play live music over LAN WiFi. Latency is the product; a stuck tone is the worst failure. Every rule below was added because of a real, reproduced bug — `test/e2e-rtc.mjs` asserts each one, so do not remove debug handles (`window.__elato`, `window.__pongs`, `#held`, `#log` with `REV`).
+Why this transport looks the way it does: phones play live music over LAN WiFi. Latency is the product; a stuck tone is the worst failure. Every rule below was added because of a real, reproduced bug — `test/e2e-rtc.mjs` asserts each one, so do not remove debug handles (`window.__elato`, `window.__pongs`, `#log`).
 
 ## Channels — `channelFor` (src/shared/rtc.ts)
 
@@ -31,20 +31,21 @@ Why this transport looks the way it does: phones play live music over LAN WiFi. 
 ## Connection lifecycle
 
 - The phone does NOT revive a dead PeerConnection: it tears it down and goes through signaling again (new socket → `join` → new offer; ~1–2 s of ICE/DTLS).
-- **sid dedup**: the phone keeps one `sessionId()` per page load. After a silent signaling reconnect (socket dropped, P2P alive) it re-joins with the same sid and the host (`hub.onPeer`) must NOT create a duplicate peer — only re-route. Without this, every WiFi blip doubles the players.
-- **Watchdog, both ends independently**: phones ping every 150 ms; 3 s of silence = dead peer (covers suspended tabs that never fire `close`). Host: `hub.watchdog()`; phone: `lastPong` check in `PhoneBus`.
+- **sid dedup**: the phone keeps one `sessionId()` per page load. After a silent signaling reconnect (socket dropped, P2P alive) it re-joins with the same sid and the host (`hub.onPeer`) must NOT create a duplicate peer — only re-route. Without this, every WiFi blip doubles the players. The join carries `alive` (phone link up); the peer is reused only when `alive` AND the host's ctrl is open, otherwise destroy + fresh offer (a phone that already tore down would wait forever). `PhoneBus.startPeer` resets `up`, so every new offer re-links (hello + snapshot).
+- **Watchdog, both ends independently**: phones ping every 150 ms; 3 s of silence = dead peer (covers suspended tabs that never fire `close`). Host: `hub.watchdog()`; phone: `lastPong` check in `PhoneBus`. A host peer that never spoke is still negotiating and gets `SETUP_TIMEOUT_MS` (rtc.ts) + 3 s instead.
+- A signaling `leave` is routing only on both ends: the hub drops the route, a phone with a live link just re-joins signaling (the host's socket may have hit an idle proxy timeout).
 - ctrl channel close = the jam is over (the unreliable events channel is not trusted for that).
 - Room code lives in the host tab's `sessionStorage` — a reload keeps the room; a second host in the room is rejected by the server.
 
 ## Signaling (src/server/signaling.ts, src/shared/sig.ts)
 
-- Stateless server: knows rooms only per-socket, relays offer/answer/ice, tells the other side about joins/leaves. First message on a socket must be `join`.
-- No STUN/TURN: mDNS `*.local` host candidates are expected to suffice on LAN; public STUN is only a fallback for hostile networks.
+- Stateless server: knows rooms only per-socket, relays ONLY offer/answer/ice (whitelist — `peer`/`leave` are server-originated), tells the other side about joins/leaves, caps a room at 32 phones. First message on a socket must be `join`.
+- Keepalive: the server sends a WS ping every `SIG_PING_MS` (25 s) and drops a socket silent for a whole interval — the /sig socket is otherwise idle for the whole jam and proxies close idle sockets.
+- ICE servers (`ICE_SERVERS` in rtc.ts): mDNS `*.local` host candidates are the LAN fast path; public STUN is configured as a fallback for hostile networks (guest SSIDs, client isolation), plus TURN only when vite injects it from `TURN_URL`.
 - ICE candidates arriving before the remote description are buffered (`IceQueue`) — never `addIceCandidate` before `setRemoteDescription` resolves.
 
 ## When you change any of this
 
-- Bump `REV` in `src/host/host.ts` (the first `#log` line identifies the running bundle).
-- Full check: `nix-shell shell.nix --run 'pnpm check'` + unit tests + `node test/e2e-rtc.mjs` (chromium from the nix store on the PATH; ports 3001/5173/9222/9223 must be free — check `ss -tlnp`, kill leftovers by pid, never `pkill -f`).
-- E2E asserts the RENDERED DOM (`#players`, `#audioState`, `#log`, `#held`), not internal objects. The CDP pattern is mandatory: spawn chromium with `about:blank` → find THAT target → `Page.navigate` → wait for `window.__elato`.
+- Full check: `nix-shell shell.nix --run 'pnpm check'` + `pnpm test` + `pnpm test:e2e` (or a subset: `node scripts/e2e-all.mjs e2e-sig e2e-rtc e2e-pedal`; chromium from the PATH, nix-store fallback; ports 3001/5173/9222+ free, or shift them with `SIG_PORT`/`HTTP_PORT`/`CDP_BASE` — check `ss -tlnp` first, kill leftovers by pid, never `pkill -f`).
+- E2E asserts the RENDERED DOM (`#players`, `#audioState`, `#log`, `#status`), not internal objects (held notes are read via `window.__elato.mounted.activeIds()`). The CDP pattern is mandatory: spawn chromium with `about:blank` → find THAT target → `Page.navigate` → wait for `window.__elato`.
 - Instrument-specific rules (what a new instrument must keep) are in the `add-instrument` skill.

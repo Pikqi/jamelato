@@ -11,6 +11,11 @@
 //    TCP-style retransmission and head-of-line blocking kill latency; a
 //    lost note message is the lesser evil vs delaying everything after it.
 
+/** Phone-side deadline for one connection setup attempt — covers ICE that
+ *  neither fails nor completes (no candidates, blocked ports). The host
+ *  waits longer for a peer that never spoke (hub.ts). */
+export const SETUP_TIMEOUT_MS = 15000
+
 export const CH_CTRL = 'ctrl'
 export const CH_EVENTS = 'events'
 
