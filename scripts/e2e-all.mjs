@@ -6,7 +6,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 
-const ALL = ['e2e-sig', 'e2e-rtc', 'e2e-drums', 'e2e-shaker', 'e2e-pedal', 'e2e-prod']
+const ALL = ['e2e-sig', 'e2e-rtc', 'e2e-drums', 'e2e-bass', 'e2e-shaker', 'e2e-pedal', 'e2e-prod']
 const requested = process.argv.slice(2).map((a) => a.replace(/^test\//, '').replace(/\.mjs$/, ''))
 const suites = requested.length ? requested : ALL
 for (const s of suites) {

@@ -110,6 +110,7 @@ nix-shell shell.nix --run 'pnpm test:e2e'
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 17 checks
 nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 56 checks (3 chromiums: host + phone + no-hash page)
 nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 43 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
+nix-shell shell.nix --run 'node test/e2e-bass.mjs'   # 31 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
 nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 37 checks (2 chromiums; headless has no devicemotion — the
                                                      #  tap fallback drives the envelope; host needs --autoplay-policy)
 nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 18 checks (3 chromiums: host + two phones)
