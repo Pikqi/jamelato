@@ -86,8 +86,9 @@ pnpm test:e2e           # all e2e suites, sequentially
 
 node test/e2e-sig.mjs     # signaling protocol (17 checks)
 node test/e2e-rtc.mjs     # full transport through 3 headless Chromiums (64)
-node test/e2e-drums.mjs    # drum machine + looper (43)
-node test/e2e-shaker.mjs   # motion shaker + looper (37)
+node test/e2e-drums.mjs    # drum machine + looper (47)
+node test/e2e-bass.mjs     # bass keys + timeline looper (31)
+node test/e2e-shaker.mjs   # motion shaker + looper (40)
 node test/e2e-pedal.mjs    # shared FX pedal (18)
 node test/e2e-prod.mjs     # prod build served by the signaling (8)
 ```
