@@ -290,6 +290,45 @@ eq('empty pattern → empty snapshot', bass2.snapshot(), [])
   eq('the line is untouched after the cancel', p.patternNotes().length, 5)
 }
 
+// --- timeline drag: press + drag right sets the note length ---
+
+{
+  const m: (NoteMsg | BassLoopMsg)[] = []
+  const tr = { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true }
+  const p = new Bass({ send: (x) => m.push(x), now: () => 1000, transport: tr })
+  p.setBars(1)
+  p.editDown(2.5, 4)
+  eq('press adds a one-step note, nothing sent yet', [p.patternNotes(), m.length], [[[2, 4, 1]], 0])
+  p.editDrag(3.2)
+  p.editDrag(5.9)
+  eq('drag right stretches it to the pointer column', p.patternNotes(), [[2, 4, 4]])
+  p.editDrag(0.5)
+  eq('drag left of the start keeps one step', p.patternNotes(), [[2, 4, 1]])
+  p.editDrag(30)
+  eq('drag past the loop end clamps to it', p.patternNotes(), [[2, 4, 14]])
+  p.editDrag(6)
+  p.editUp()
+  eq('release sends the line once', [m.length, (m.at(-1) as BassLoopMsg).hits], [1, [[2, 4, 5]]])
+  p.editDown(10, 1)
+  p.editDrag(15)
+  p.editUp()
+  p.editDown(4, 4) // inside the first note, same pitch
+  p.editDrag(12)
+  p.editUp()
+  eq('dragging an existing note resizes it, up to the next note', p.patternNotes(), [[2, 4, 8], [10, 1, 6]])
+  p.editDown(11, 1)
+  p.editDrag(11.8) // still the pressed cell: a tap
+  p.editUp()
+  eq('a tap without leaving the cell removes the note', p.patternNotes(), [[2, 4, 8]])
+  p.startRec()
+  const rec = m.length
+  p.editDown(0, 0)
+  p.editDrag(5)
+  p.editUp()
+  eq('no gesture while a take is armed', m.length, rec)
+  p.cancelRec()
+}
+
 // --- host Bass: pattern validation + held contract (no AudioContext
 // under node — the voice is a no-op, the bookkeeping must still hold) ---
 

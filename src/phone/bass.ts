@@ -72,6 +72,10 @@ export class Bass {
   private recEndStep = 0
   /** Grid step where the pattern's step 0 plays first (phase anchor). */
   private startStep = 0
+  /** The timeline gesture in progress: the note being drawn or resized
+   *  (its start step), the pressed cell, and whether a release without a
+   *  drag removes it. */
+  private edit: { anchor: number; downCell: number; remove: boolean } | null = null
 
   constructor(io: BassIO, cache?: BassCache) {
     this.io = io
@@ -254,13 +258,13 @@ export class Bass {
     return this.pattern.size === 0 && this.recPattern === null ? this.bars : this.patternBars
   }
 
-  /** Tap on the timeline at (step, pitch): removes the note covering that
-   *  cell if it has this pitch, otherwise adds a one-step note there. The
-   *  engine is mono, so the new note replaces one starting on the same
-   *  step and cuts short one still sounding. Not while a take is armed or
-   *  recording; a playing loop keeps its phase; removing the last note is
-   *  a CLEAR. */
-  toggleStep(step: number, pitch: number): void {
+  /** Timeline gesture, press: on a note of this pitch it arms a removal
+   *  (a plain tap) that a drag turns into a resize; anywhere else it adds
+   *  a one-step note. The engine is mono, so a new note replaces one
+   *  starting on the same step and cuts short one still sounding. Not
+   *  while a take is armed or recording. Local until editUp. */
+  editDown(step: number, pitch: number): void {
+    this.edit = null
     if (this.phase === 'wait' || this.phase === 'rec') return
     const s = Math.floor(step)
     const p = Math.floor(pitch)
@@ -268,23 +272,60 @@ export class Bass {
     if (s < 0 || s >= bars * BAR_STEPS || p < 0 || p >= BASS_PITCH_COUNT) return
     this.patternBars = bars
     let covering: number | null = null
-    for (const [s0, [p0, len]] of this.pattern) {
+    for (const [s0, [, len]] of this.pattern) {
       if (s0 <= s && s < s0 + len) covering = s0
     }
     const hit = covering === null ? undefined : this.pattern.get(covering)
     if (covering !== null && hit !== undefined && hit[0] === p) {
-      this.pattern.delete(covering)
-    } else {
-      if (covering !== null && hit !== undefined && covering < s) this.pattern.set(covering, [hit[0], s - covering])
-      this.pattern.set(s, [p, 1])
+      this.edit = { anchor: covering, downCell: s, remove: true }
+      return
     }
+    if (covering !== null && hit !== undefined && covering < s) this.pattern.set(covering, [hit[0], s - covering])
+    this.pattern.set(s, [p, 1])
+    this.edit = { anchor: s, downCell: s, remove: false }
+    this.io.vibrate?.()
+  }
+
+  /** Timeline gesture, drag: the note's end follows the pointer's 16th
+   *  column (at least one step, at most up to the next note or the loop
+   *  end). Moving off the pressed cell turns a pending removal into a
+   *  resize. */
+  editDrag(step: number): void {
+    const e = this.edit
+    if (e === null) return
+    const cell = Math.floor(step)
+    if (cell === e.downCell && e.remove) return
+    const note = this.pattern.get(e.anchor)
+    if (note === undefined) return
+    e.remove = false
+    let limit = this.loopSteps()
+    for (const s0 of this.pattern.keys()) {
+      if (s0 > e.anchor && s0 < limit) limit = s0
+    }
+    const len = Math.min(limit - e.anchor, Math.max(1, cell - e.anchor + 1))
+    this.pattern.set(e.anchor, [note[0], len])
+  }
+
+  /** Timeline gesture, release: a pending removal is applied, then the
+   *  edited line goes to the host in one message. A playing loop keeps
+   *  its phase (same startStep); removing the last note is a CLEAR. */
+  editUp(): void {
+    const e = this.edit
+    this.edit = null
+    if (e === null) return
+    if (e.remove) this.pattern.delete(e.anchor)
     if (this.pattern.size === 0) {
       this.clear()
       return
     }
     if (this.phase === 'idle') this.phase = 'hold'
-    this.io.vibrate?.()
     this.sendLoop()
+  }
+
+  /** A tap without a drag: toggles the note at (step, pitch). */
+  toggleStep(step: number, pitch: number): void {
+    this.editDown(step, pitch)
+    this.editUp()
   }
 
   /** Length of the NEXT recording (1 | 2 | 4 bars) — local only. */

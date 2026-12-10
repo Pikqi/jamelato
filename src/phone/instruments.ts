@@ -623,16 +623,30 @@ const bassInstrument: PhoneInstrument = {
       bass.hit(e.pointerId, pitch)
       el.classList.add('hit')
     }
-    // a tap on the timeline toggles the note under it — 16th column ×
-    // pitch row (row 0 = the highest key)
-    const onTrack = (e: PointerEvent) => {
+    // timeline gesture: press on a cell (16th column × pitch row, row 0 =
+    // the highest key) adds a note or arms removing the one there; a drag
+    // to the right sets its length; the release sends the edited line
+    const trackStep = (e: PointerEvent) => {
+      const r = track.getBoundingClientRect()
+      return ((e.clientX - r.left) / r.width) * bass.viewBars() * 16
+    }
+    let editPointer: number | null = null
+    const onTrackDown = (e: PointerEvent) => {
+      if (editPointer !== null) return
       e.preventDefault()
       const r = track.getBoundingClientRect()
       const rows = BASS_KEY_LABELS.length
-      bass.toggleStep(
-        ((e.clientX - r.left) / r.width) * bass.viewBars() * 16,
-        rows - 1 - Math.floor(((e.clientY - r.top) / r.height) * rows),
-      )
+      editPointer = e.pointerId
+      track.setPointerCapture(e.pointerId)
+      bass.editDown(trackStep(e), rows - 1 - Math.floor(((e.clientY - r.top) / r.height) * rows))
+    }
+    const onTrackMove = (e: PointerEvent) => {
+      if (e.pointerId === editPointer) bass.editDrag(trackStep(e))
+    }
+    const onTrackUp = (e: PointerEvent) => {
+      if (e.pointerId !== editPointer) return
+      editPointer = null
+      bass.editUp()
       syncCache()
       render()
     }
@@ -662,7 +676,10 @@ const bassInstrument: PhoneInstrument = {
     }
 
     keys.addEventListener('pointerdown', down)
-    track.addEventListener('pointerdown', onTrack)
+    track.addEventListener('pointerdown', onTrackDown)
+    track.addEventListener('pointermove', onTrackMove)
+    track.addEventListener('pointerup', onTrackUp)
+    track.addEventListener('pointercancel', onTrackUp)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', up)
     recBtn.addEventListener('click', onRec)
@@ -677,7 +694,10 @@ const bassInstrument: PhoneInstrument = {
         clearInterval(lineTimer)
         syncCache()
         keys.removeEventListener('pointerdown', down)
-        track.removeEventListener('pointerdown', onTrack)
+        track.removeEventListener('pointerdown', onTrackDown)
+        track.removeEventListener('pointermove', onTrackMove)
+        track.removeEventListener('pointerup', onTrackUp)
+        track.removeEventListener('pointercancel', onTrackUp)
         window.removeEventListener('pointerup', up)
         window.removeEventListener('pointercancel', up)
         recBtn.removeEventListener('click', onRec)

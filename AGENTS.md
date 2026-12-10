@@ -208,7 +208,7 @@ stays in the POC repo as a reference.
   loop stops it on the host first (the new take replaces it; cancel
   leaves the old pattern in hold). A tap on the timeline toggles one
   note (`toggleStep`; the bass does the same with `bassloop`, one pitch
-  row per key, mono) and re-sends the whole loop with the SAME startStep; the host keeps its scheduler cursor for such an edit (same
+  row per key, mono; press + drag right sets the length, sent on release) and re-sends the whole loop with the SAME startStep; the host keeps its scheduler cursor for such an edit (same
   start + length) — rewinding it would replay already-scheduled hits.
   A `bye` drops the player's loop; the
   pattern survives an instrument switch through a page-level phone
