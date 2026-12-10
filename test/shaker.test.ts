@@ -6,6 +6,7 @@ import { Shaker, type ShakerIO } from '../src/phone/shaker.ts'
 import { Shaker as HostShaker, validShakeLoop, loopStepOf } from '../src/host/shaker.ts'
 import { AudioHost } from '../src/host/audio.ts'
 import { Transport } from '../src/host/transport.ts'
+import { FakeContext, fakeAudioHost, tick, type FakeNode } from './fakeAudio.ts'
 import type { NoteMsg, ShakeLoopMsg } from '../src/shared/protocol.ts'
 
 let pass = 0
@@ -313,6 +314,66 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   eq('non-numeric values rejected', validShakeLoop({ ...good, env: [...good.env.slice(0, 31), Number.NaN] }), false)
 
   eq('loop step wraps the cycle', [loopStepOf(32, 32, 32), loopStepOf(48, 32, 32), loopStepOf(31, 32, 32)], [0, 16, 31])
+}
+
+// --- host engine with a fake AudioContext: the loop voice fades on
+// --- off/clear, released voices stop and unhook, a suspended clock
+// --- schedules nothing ---
+
+{
+  let wall = 1000
+  const ctx = new FakeContext()
+  const engine = new HostShaker(fakeAudioHost(ctx), new Transport(() => wall))
+  const at = (step: number) => 1100 + step * 150
+  interface FakeVoice { src: FakeNode; bp: FakeNode; gain: FakeNode; hp: FakeNode; edgeGain: FakeNode }
+  const player = (id: string) =>
+    (engine as unknown as { players: Map<string, { live: { voice: FakeVoice | null }; loop: { voice: FakeVoice | null; nextStep: number } | null }> }).players.get(id)!
+  const loopMsg = (over: Partial<ShakeLoopMsg>): ShakeLoopMsg => ({ type: 'shakeloop', bars: 1, startStep: 16, env: new Array(16).fill(0.5), on: true, t: 0, ...over })
+  const chain = (v: FakeVoice) => [v.src, v.bp, v.gain, v.hp, v.edgeGain].map((n) => n.disconnected)
+
+  ctx.state = 'suspended'
+  wall = at(16) - 10
+  engine.setLoop('s1', loopMsg({}))
+  tick(engine)
+  eq('suspended: no loop step scheduled', [engine.debugState('s1').played, ctx.of('source').length], [0, 0])
+  eq('suspended: the cursor still follows the grid', player('s1').loop!.nextStep, 17)
+  ctx.state = 'running'
+  ctx.currentTime = 5
+  wall = at(32) - 10
+  tick(engine)
+  eq('resume: only the due step plays', engine.debugState('s1').played, 1)
+
+  const v = player('s1').loop!.voice!
+  engine.setLoop('s1', loopMsg({ on: false }))
+  eq('LOOP off: queued loop targets cancelled, the voice fades to 0', [v.gain.gain.events.slice(-2), v.edgeGain.gain.events.slice(-2)], [[['cancel', 5], ['target', 0, 5, 0.03]], [['cancel', 5], ['target', 0, 5, 0.03]]])
+  engine.setLoop('s1', loopMsg({}))
+  wall = at(48) - 10
+  tick(engine)
+  eq('LOOP on again reuses the voice', [player('s1').loop!.voice === v, v.gain.gain.events.at(-1)![1] > 0], [true, true])
+  engine.setLoop('s1', loopMsg({ env: new Array(16).fill(0), on: false }))
+  eq('an inaudible take fades the loop voice', v.gain.gain.events.at(-1), ['target', 0, 5, 0.03])
+  engine.setLoop('s1', loopMsg({}))
+  engine.setLoop('s1', loopMsg({ startStep: 0, env: [], on: false }))
+  eq('CLEAR: the loop source stops after the fade', [v.src.stoppedAt !== null && Math.abs(v.src.stoppedAt - 5.24) < 1e-9, chain(v)], [true, [false, false, false, false, false]])
+  v.src.onended!()
+  eq('CLEAR: the ended source unhooks the whole chain', chain(v), [true, true, true, true, true])
+
+  engine.noteOn('s2', 'shake', 0.8, 0.5)
+  engine.setLoop('s2', loopMsg({}))
+  wall = at(64) - 10
+  tick(engine)
+  const live = player('s2').live.voice!
+  const lv = player('s2').loop!.voice!
+  engine.releaseAll('s2')
+  eq('bye: live and loop sources both stopped', [live.src.stoppedAt !== null, lv.src.stoppedAt !== null], [true, true])
+  live.src.onended!()
+  lv.src.onended!()
+  eq('bye: both chains unhooked', [chain(live), chain(lv)], [[true, true, true, true, true], [true, true, true, true, true]])
+
+  engine.noteOn('s3', 'shake', 0.8, 0.5)
+  const v3 = player('s3').live.voice!
+  engine.releaseAll()
+  eq('releaseAll(): every source stopped', v3.src.stoppedAt !== null, true)
 }
 
 // --- host engine state: storage, on/off semantics, release (no audio) ---

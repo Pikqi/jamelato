@@ -43,6 +43,8 @@ const ATTACK_SEC = 0.025
 const RELEASE_SEC = 0.05
 /** noteOff fade. */
 const OFF_SEC = 0.03
+/** A disposed voice's source stops this long after its fade starts. */
+const DISPOSE_SEC = OFF_SEC * 8
 /** Sanity cap for an envelope — a buggy phone must not wedge the host. */
 const MAX_STEPS = 4 * BAR_STEPS
 
@@ -67,10 +69,13 @@ export function loopStepOf(absStep: number, startStep: number, loopSteps: number
 }
 
 interface VoiceNodes {
+  /** The looping noise source both layers share — runs until disposed. */
+  src: AudioBufferSourceNode
   /** Main layer: noise → bandpass → gain → the player's channel. */
   bp: BiquadFilterNode
   gain: GainNode
   /** Edge layer: noise → highpass → gain → the player's channel. */
+  hp: BiquadFilterNode
   edgeGain: GainNode
 }
 
@@ -163,21 +168,15 @@ export class Shaker implements InstrumentEngine {
 
   /** All of a player's state (live voice + loop) or everything. */
   releaseAll(playerId?: string): void {
-    if (playerId === undefined) {
-      for (const p of this.players.values()) {
-        p.live.on = false
-        this.fadeOut(p.live.voice)
-        this.fadeOut(p.loop?.voice ?? null)
-      }
-      this.players.clear()
-      return
+    const ids = playerId === undefined ? [...this.players.keys()] : [playerId]
+    for (const id of ids) {
+      const p = this.players.get(id)
+      if (!p) continue
+      p.live.on = false
+      this.dispose(p.live.voice)
+      this.dispose(p.loop?.voice ?? null)
+      this.players.delete(id)
     }
-    const p = this.players.get(playerId)
-    if (!p) return
-    p.live.on = false
-    this.fadeOut(p.live.voice)
-    this.fadeOut(p.loop?.voice ?? null)
-    this.players.delete(playerId)
   }
 
   /** The phone-recorded envelope: validate, store, (re)start playback.
@@ -187,7 +186,8 @@ export class Shaker implements InstrumentEngine {
     if (msg.type !== 'shakeloop') return
     const p = this.playerOf(playerId)
     // an empty envelope is the CLEAR message — drop the loop wholesale
-    if (msg.env.length === 0) {
+    if (Array.isArray(msg.env) && msg.env.length === 0) {
+      this.dispose(p.loop?.voice ?? null)
       p.loop = null
       return
     }
@@ -195,9 +195,13 @@ export class Shaker implements InstrumentEngine {
     const audible = msg.env.some((v) => v > 0)
     if (!audible && !msg.on) {
       // an empty take: keep nothing, stop playback
-      if (p.loop) p.loop.on = false
+      if (p.loop) {
+        p.loop.on = false
+        this.fadeOut(p.loop.voice)
+      }
       return
     }
+    const prevVoice = p.loop?.voice ?? null
     p.loop = {
       loopSteps: msg.bars * BAR_STEPS,
       env: [...msg.env],
@@ -205,8 +209,11 @@ export class Shaker implements InstrumentEngine {
       startStep: Math.max(0, Math.round(msg.startStep)),
       nextStep: Math.max(0, Math.round(msg.startStep)),
       played: 0,
-      voice: p.loop?.voice ?? null,
+      voice: prevVoice,
     }
+    // the loop voice holds whatever gain the scheduler set last — a
+    // silent loop must not leave it hissing
+    if (!p.loop.on) this.fadeOut(prevVoice)
   }
 
   /** E2E/debug probe: the player's loop state (peaks = steps with
@@ -263,9 +270,25 @@ export class Shaker implements InstrumentEngine {
     const ctx = this.audio.ensure()
     if (!ctx) return
     const now = ctx.currentTime
-    voice.gain.gain.setTargetAtTime(0, now, OFF_SEC)
-    voice.edgeGain.gain.setTargetAtTime(0, now, OFF_SEC)
+    // the loop scheduler may have queued targets up to the lookahead —
+    // they would re-open the voice after the fade
+    for (const g of [voice.gain.gain, voice.edgeGain.gain]) {
+      g.cancelScheduledValues(now)
+      g.setTargetAtTime(0, now, OFF_SEC)
+    }
     voice.lastE = 0
+  }
+
+  /** Fade, then stop the looping source and unhook the whole chain — a
+   *  voice nobody owns any more must not keep running for the tab's life. */
+  private dispose(voice: Voice | null): void {
+    if (!voice) return
+    this.fadeOut(voice)
+    const ctx = this.audio.ensure()
+    voice.src.onended = () => {
+      for (const node of [voice.src, voice.bp, voice.gain, voice.hp, voice.edgeGain]) node.disconnect()
+    }
+    voice.src.stop(ctx ? ctx.currentTime + DISPOSE_SEC : 0)
   }
 
   /** No live update for SILENCE_MS → the voice ramps to zero and goes
@@ -303,13 +326,16 @@ export class Shaker implements InstrumentEngine {
     const horizon = now + LOOKAHEAD_SEC
     const late = now - LATE_GRACE_SEC
     const wall = this.transport.now()
+    // a suspended context has a frozen clock: the cursors still follow the
+    // grid, but nothing is scheduled (it would all land at once on resume)
+    const running = ctx.state === 'running'
     for (const [playerId, p] of this.players) {
       const lp = p.loop
       if (!lp || !lp.on) continue
       while (this.ctxTimeOf(lp.nextStep, ctx, wall) < horizon) {
         const t = this.ctxTimeOf(lp.nextStep, ctx, wall)
         const step = loopStepOf(lp.nextStep, lp.startStep, lp.loopSteps)
-        if (t >= late) {
+        if (running && t >= late) {
           const e = lp.env[step] ?? 0
           this.retargetLoop(playerId, lp, e, t)
           if (e > 0) lp.played++
@@ -373,6 +399,6 @@ export class Shaker implements InstrumentEngine {
       gain.connect(out)
       edgeGain.connect(out)
     }
-    return { bp, gain, edgeGain, lastE: 0 }
+    return { src, bp, gain, hp, edgeGain, lastE: 0 }
   }
 }

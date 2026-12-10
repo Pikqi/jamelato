@@ -22,7 +22,7 @@ import { DEFAULT_BPM } from "../shared/tempo";
 import { haptic } from "./haptics";
 import { randomPlayerName } from "../shared/names";
 import type { TransportInfo } from "./drums";
-import { welcomeConfirmed, type AnyMsg } from "../shared/protocol.ts";
+import { SnapshotGate, welcomeConfirmed, type AnyMsg } from "../shared/protocol.ts";
 import { keepScreenAwake } from "../shared/wakeLock";
 import { OffsetEstimator } from "../shared/clock";
 
@@ -109,6 +109,7 @@ const bus = new Bus(
       if (pingT !== undefined) {
         clockOffsetMs = offsetEstimator.observe((pingT + t2) / 2, msg.t0, msg.t1)
       }
+      if (snapshotGate.pong()) sendSnapshot();
       (window as unknown as { __pongs?: number }).__pongs =
         ((window as unknown as { __pongs?: number }).__pongs ?? 0) + 1;
       return;
@@ -124,6 +125,7 @@ const bus = new Bus(
       transportInfo.outMs = msg.outMs;
       transportInfo.ready = true;
       bpmEl.textContent = `${msg.bpm}bpm`;
+      if (snapshotGate.transport()) sendSnapshot();
       return;
     }
     if (msg.type === "pedal") {
@@ -144,7 +146,7 @@ const bus = new Bus(
           confirmed,
           `pedal taken — playing ${INSTRUMENT_LABELS[confirmed]}`,
         );
-        for (const m of mounted.snapshot?.() ?? []) bus.send(m);
+        requestSnapshot();
       }
       return;
     }
@@ -199,7 +201,8 @@ const sendPing = (held: string[]) => {
 
 // hello + first ping on every link-up; stateful instruments (pedals,
 // mixers) re-declare their state too — a silent reconnect or a host
-// reload resets the transport, the settings must survive it. Every hello
+// reload resets the transport, the settings must survive it. The
+// snapshot waits for the link's own grid (SnapshotGate). Every hello
 // carries a page-level counter (req), echoed by the hub in welcome —
 // the phone ignores an answer to an older hello (a pick made while the
 // answer was in flight would otherwise be undone by it).
@@ -215,11 +218,18 @@ const sendHello = () => {
     req: helloReq,
   });
 };
+const snapshotGate = new SnapshotGate();
+const sendSnapshot = () => {
+  for (const m of mounted.snapshot?.() ?? []) bus.send(m);
+};
+const requestSnapshot = () => {
+  if (snapshotGate.request()) sendSnapshot();
+};
 bus.onOpen = () => {
   pendingPings.length = 0; // stale entries from the dead link would skew the pairs
+  snapshotGate.linkUp();
   sendHello();
   sendPing(mounted.activeIds());
-  for (const m of mounted.snapshot?.() ?? []) bus.send(m);
 };
 bus.connect();
 
@@ -273,7 +283,7 @@ const switchInstrument = (next: InstrumentId, note?: string): void => {
 const pickInstrument = (next: InstrumentId): void => {
   switchInstrument(next);
   sendHello();
-  for (const m of mounted.snapshot?.() ?? []) bus.send(m);
+  requestSnapshot();
 };
 
 // --- the instrument picker: every instrument as a card to pick from ---

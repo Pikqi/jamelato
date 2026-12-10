@@ -6,6 +6,7 @@ import { DrumPads, DRUM_COUNT, nextBarStep } from '../src/phone/drums.ts'
 import { Drums, xToDrum } from '../src/host/drums.ts'
 import { AudioHost } from '../src/host/audio.ts'
 import { Transport } from '../src/host/transport.ts'
+import { FakeContext, fakeAudioHost, tick } from './fakeAudio.ts'
 import type { DrumLoopMsg, NoteMsg } from '../src/shared/protocol.ts'
 import type { DrumsIO } from '../src/phone/drums.ts'
 
@@ -312,6 +313,74 @@ eq('empty pattern → empty snapshot', pads2.snapshot(), [])
   engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 16, hits: [[0, 0]], on: true, t: 0 })
   engine.releaseAll('p1')
   eq('loopView: bye drops the card grid', engine.loopView('p1'), null)
+}
+
+// --- phone: a hit in the window's last half step wraps to step 0 ---
+
+{
+  const m: (NoteMsg | DrumLoopMsg)[] = []
+  let now = 1000
+  const p = new DrumPads({
+    send: (msg) => m.push(msg),
+    now: () => now,
+    transport: { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true },
+    offset: () => 0,
+  })
+  p.setBars(1)
+  p.startRec() // window [16, 32)
+  now = 1000 + 8 * 125
+  p.advance()
+  now = 1000 + 23.7 * 125 // g = 31.7 → rounds onto the next cycle
+  p.hit(1, 5)
+  now = 1000 + 24 * 125
+  p.advance()
+  eq('last-half-step hit wraps to loop step 0', (m.at(-1) as DrumLoopMsg).hits, [[0, 5]])
+}
+
+// --- host Drums with a fake AudioContext: suspended clock, same run,
+// --- parse-then-commit ---
+
+{
+  let wall = 1000
+  const ctx = new FakeContext()
+  const engine = new Drums(fakeAudioHost(ctx), new Transport(() => wall))
+  const at = (step: number) => 1100 + step * 150
+  const cursor = () => (engine as unknown as { loops: Map<string, { nextStep: number }> }).loops.get('p1')!.nextStep
+
+  ctx.state = 'suspended'
+  wall = at(16) - 10
+  engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 16, hits: [[0, 0]], on: true, t: 0 })
+  tick(engine)
+  eq('suspended context: nothing scheduled', [engine.debugState('p1').played, ctx.of('osc').length], [0, 0])
+  eq('suspended context: the cursor still follows the grid', cursor(), 17)
+  wall = at(32) - 10
+  tick(engine)
+  ctx.state = 'running'
+  ctx.currentTime = 5
+  wall = at(48) - 10
+  tick(engine)
+  eq('resume: only the due step plays, no burst of the missed ones', engine.debugState('p1').played, 1)
+
+  // a snapshot re-declares the run with a start a whole number of cycles later
+  const before = engine.debugState('p1').played
+  engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 48, hits: [[0, 0]], on: true, t: 0 })
+  eq('a snapshot start whole cycles later is the same run (cursor kept)', cursor(), 49)
+  tick(engine)
+  eq('the same run does not replay the scheduled hit', engine.debugState('p1').played, before)
+  engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 40, hits: [[0, 0]], on: true, t: 0 })
+  eq('a start off the cycle is a new run', cursor(), 40)
+  engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 16, hits: [[0, 0]], on: true, t: 0 })
+  ;(engine as unknown as { loops: Map<string, { nextStep: number }> }).loops.get('p1')!.nextStep = 50
+  engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 64, hits: [[0, 0]], on: true, t: 0 })
+  eq('a congruent start in the future still waits for it', cursor(), 64)
+
+  engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 16, hits: [[0, 0], [4, 1]], on: true, t: 0 })
+  engine.setLoop('p1', { type: 'drumloop', bars: 4, startStep: 16, hits: 'junk' as unknown as [number, number][], on: true, t: 0 })
+  eq('non-array hits: dropped whole, the loop is untouched', [engine.debugState('p1').bars, engine.debugState('p1').recorded], [1, 2])
+  engine.setLoop('p1', { type: 'drumloop', bars: 4, startStep: NaN, hits: [[0, 0]], on: true, t: 0 })
+  eq('non-finite start: dropped whole', engine.debugState('p1').bars, 1)
+  engine.setLoop('p1', { type: 'drumloop', bars: 2, startStep: 16, hits: [null, [3, 1]] as unknown as [number, number][], on: true, t: 0 })
+  eq('a malformed hit is skipped, the rest commits', [engine.debugState('p1').bars, engine.debugState('p1').recorded], [2, 1])
 }
 
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)

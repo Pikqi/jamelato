@@ -148,26 +148,32 @@ export class Bass implements InstrumentEngine {
    *  the ordered ctrl channel, so the last message wins by arrival. */
   setLoop(playerId: string, msg: DrumLoopMsg | BassLoopMsg): void {
     if (msg.type !== 'bassloop') return
-    const lp = this.loopOf(playerId)
+    // parse everything first: a malformed message is dropped whole and
+    // never leaves the stored loop half-updated
+    if (!Array.isArray(msg.hits) || !Number.isFinite(msg.startStep)) return
     const bars = msg.bars === 1 || msg.bars === 2 || msg.bars === 4 ? msg.bars : 2
-    const wasOn = lp.on
-    const prevSteps = lp.loopSteps
-    lp.loopSteps = bars * BAR_STEPS
+    const loopSteps = bars * BAR_STEPS
     const hits = new Map<number, [number, number]>()
     for (const triple of msg.hits.slice(0, MAX_HITS)) {
-      const step = Math.min(lp.loopSteps - 1, Math.max(0, Math.round(Number(triple[0]))))
+      if (!Array.isArray(triple)) continue
+      const step = Math.min(loopSteps - 1, Math.max(0, Math.round(Number(triple[0]))))
       const pitch = Math.min(BASS_NOTES.length - 1, Math.max(0, Math.round(Number(triple[1]))))
-      const len = Math.min(lp.loopSteps - step, Math.max(1, Math.round(Number(triple[2]))))
+      const len = Math.min(loopSteps - step, Math.max(1, Math.round(Number(triple[2]))))
       if (!Number.isFinite(step) || !Number.isFinite(pitch) || !Number.isFinite(len)) continue
       hits.set(step, [pitch, len])
     }
+    const lp = this.loopOf(playerId)
+    const wasOn = lp.on
+    const prevSteps = lp.loopSteps
+    lp.loopSteps = loopSteps
     lp.hits = hits
     lp.on = msg.on === true && hits.size > 0
     if (lp.on) {
       const start = Math.max(0, Math.round(msg.startStep))
-      // an edit of the playing loop (same run: start + length) keeps the
-      // scheduler cursor — rewinding it would replay already-scheduled notes
-      const sameRun = wasOn && start === lp.startStep && lp.loopSteps === prevSteps
+      // an edit of the playing loop keeps the scheduler cursor — rewinding
+      // it would replay already-scheduled notes; a snapshot's start differs
+      // from the stored one by whole cycles and is the same run
+      const sameRun = wasOn && loopSteps === prevSteps && start <= lp.nextStep && (start - lp.startStep) % loopSteps === 0
       lp.startStep = start
       if (!sameRun) lp.nextStep = start
     }
@@ -220,11 +226,14 @@ export class Bass implements InstrumentEngine {
     const late = now - LATE_GRACE_SEC
     const wall = this.transport.now()
     const stepSec = this.transport.stepMs / 1000
+    // a suspended context has a frozen clock: the cursors still follow the
+    // grid, but nothing is scheduled (it would all fire at once on resume)
+    const running = ctx.state === 'running'
     for (const [playerId, lp] of this.loops) {
       if (!lp.on || lp.hits.size === 0) continue
       while (this.ctxTimeOf(lp.nextStep, ctx, wall) < horizon) {
         const t = this.ctxTimeOf(lp.nextStep, ctx, wall)
-        if (t >= late) {
+        if (running && t >= late) {
           const step = ((lp.nextStep - lp.startStep) % lp.loopSteps + lp.loopSteps) % lp.loopSteps
           const hit = lp.hits.get(step)
           if (hit) {

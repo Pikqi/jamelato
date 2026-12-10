@@ -67,7 +67,8 @@ hub logic lives in the host tab, NOT on the server.
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
 - `test/` — unit tests (`*.test.ts`; `fakes/rtc.ts` — fake WebSocket /
-  RTCPeerConnection for the hub and PhoneBus tests) and standalone e2e
+  RTCPeerConnection for the hub and PhoneBus tests; `fakeAudio.ts` — a
+  recording Web Audio stub for the host engine tests) and standalone e2e
   tests (`e2e-*.mjs`)
 - `.agents/skills/` — `add-instrument` (recipe for new instruments),
   `webrtc-invariants` (transport rules)
@@ -198,7 +199,10 @@ stays in the POC repo as a reference.
 - Stateful instruments (pedals, mixers) send absolute values via `param`
   messages and re-declare their whole state in `MountedInstrument.snapshot()`
   on every link-up — a silent reconnect or a host reload must restore the
-  settings. EXCEPTION — the `pedal`: the HOST owns its state (it is a
+  settings. The snapshot goes out only once the link's own grid is known
+  (`SnapshotGate` in protocol.ts: the link's first `transport` + first
+  pong) — loop phases computed on a previous host's grid are wrong.
+  EXCEPTION — the `pedal`: the HOST owns its state (it is a
   shared FX chain, not one player's setting). Its phone `snapshot()`
   returns `[]` (a reconnecting phone must not overwrite host values with
   stale ones); instead the host pushes the authoritative state in the

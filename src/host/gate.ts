@@ -127,6 +127,9 @@ export class GateLoops {
     const wall = this.transport.now()
     const cellSec = this.transport.stepMs / 1000 / GATE_CELLS_PER_STEP
     const tau = Math.max(0.003, cellSec / 3)
+    // a suspended context has a frozen clock: the cursors still follow the
+    // grid, but nothing is scheduled (it would all land at once on resume)
+    const running = ctx.state === 'running'
     const timeOf = (cell: number) => now + (this.transport.timeOfStep(cell / GATE_CELLS_PER_STEP) - wall) / 1000
     for (const [playerId, lp] of this.loops) {
       if (!lp.on) continue
@@ -136,7 +139,7 @@ export class GateLoops {
       const first = lp.startStep * GATE_CELLS_PER_STEP
       while (timeOf(lp.nextCell) < horizon) {
         const t = timeOf(lp.nextCell)
-        if (t >= late) {
+        if (running && t >= late) {
           const cell = (((lp.nextCell - first) % len) + len) % len
           node.gain.setTargetAtTime(lp.env[cell], t, tau)
         }
