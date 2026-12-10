@@ -17,6 +17,7 @@ import { Bass, type BassCache, type BassPhase } from './bass'
 import { Shaker, type ShakerCache, type ShakerPhase } from './shaker'
 import { mountPedal } from './pedal.ts'
 import { mountTonePanel, type Tone } from './tone.ts'
+import { mountPadViz } from './padViz.ts'
 import {
   BASS_KEYS,
   DRUM_KEYS,
@@ -229,8 +230,13 @@ const padInstrument: PhoneInstrument = {
     ui.append(controls, timeline)
 
     const area = document.createElement('div')
-    area.className = 'pad-area surface'
+    area.className = 'pad-area surface accent-pad'
     root.append(ui, area)
+    const viz = mountPadViz(area, {
+      tone: (id) => tone.value(id),
+      transport: io.transport,
+      offset: io.offset,
+    })
 
     const PHASE_TEXT: Record<GatePhase, string> = {
       idle: 'volume gate open — draw on it',
@@ -305,6 +311,7 @@ const padInstrument: PhoneInstrument = {
     const lineTimer = setInterval(() => {
       syncCache()
       render()
+      viz.poke()
       const sig = `${canvas.clientWidth}x${canvas.clientHeight}:${gate.env.join(',')}`
       if (sig !== drawSig) {
         drawSig = sig
@@ -397,13 +404,18 @@ const padInstrument: PhoneInstrument = {
       }
       const { x, y } = norm(e)
       pad.down(e.pointerId, x, y)
+      if (pad.isActive(e.pointerId)) viz.down(e.pointerId, x, y)
     }
     const move = (e: PointerEvent) => {
       if (!pad.isActive(e.pointerId)) return
       const { x, y } = norm(e)
       pad.move(e.pointerId, x, y)
+      viz.move(e.pointerId, x, y)
     }
-    const release = (e: PointerEvent) => pad.up(e.pointerId)
+    const release = (e: PointerEvent) => {
+      pad.up(e.pointerId)
+      viz.up(e.pointerId)
+    }
 
     area.addEventListener('pointerdown', down)
     area.addEventListener('pointermove', move)
@@ -447,6 +459,7 @@ const padInstrument: PhoneInstrument = {
         barsSel.removeEventListener('change', onBars)
         toneBtn.removeEventListener('click', onTone)
         panel.destroy()
+        viz.destroy()
         style.remove()
         ui.remove()
         area.remove()

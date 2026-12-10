@@ -52,6 +52,9 @@ hub logic lives in the host tab, NOT on the server.
   `dashboard.ts`, `stats.ts`, `visualizer.ts` (master-output
   oscilloscope on an AnalyserNode)
 - `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
+  `padViz.ts` (XY pad overlay canvas: finger trails, note names,
+  scale/octave grid, Y-axis label, LFO pulse — rAF only while animating;
+  the pitch/note-name math is pure and unit-tested),
   `drums.ts` (drum pads logic + looper commands),
   `bass.ts` (bass keys logic + looper commands),
   `shaker.ts` (motion-energy envelope, live stream, looper commands,
