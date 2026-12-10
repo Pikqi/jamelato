@@ -31,6 +31,17 @@
       pointer-events: auto; width: 32px; padding: 0;
       justify-content: center; font-size: 18px;
     }
+    /* the looper bar (drums, bass, shaker): the header's chip style, one
+       row flush with the timeline below it */
+    .looper-controls { display: flex; gap: 6px; padding: 0 12px 10px; }
+    .looper-controls > * {
+      flex: 1 1 0; min-width: 0; height: 32px; padding: 0 8px;
+      border-radius: 8px; border: 1px solid #444; background: rgba(20,20,20,.8);
+      color: #eee; font: 13px/1 system-ui, sans-serif;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .looper-controls > .rec-on { background: #c33; border-color: #c33; color: #fff; }
+    .looper-controls > .loop-on { background: #2a5; border-color: #2a5; color: #111; }
     .picker { position: fixed; inset: 0; z-index: 1; background: #111;
       display: flex; flex-direction: column; gap: 14px; align-items: center;
       justify-content: safe center; padding: 56px 16px 16px;

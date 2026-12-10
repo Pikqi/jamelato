@@ -155,13 +155,7 @@ const drumsInstrument: PhoneInstrument = {
     const style = document.createElement('style')
     style.textContent = `
       .drums { position: absolute; inset: 0; display: flex; flex-direction: column;
-        padding-top: 56px; z-index: 1; }
-      .drum-controls { display: flex; gap: 8px; padding: 8px 12px; }
-      .drum-controls button, .drum-controls select {
-        background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
-        padding: 10px 14px; font-size: 14px; }
-      .drum-controls button.rec-on { background: #c33; color: #fff; }
-      .drum-controls button.loop-on { background: #2a5; color: #111; }
+        padding-top: 52px; z-index: 1; }
       .drum-timeline { padding: 0 12px; }
       .drum-track { position: relative; height: 160px;
         /* alternate shading marks the 8 drum lanes a tap lands in */
@@ -194,7 +188,7 @@ const drumsInstrument: PhoneInstrument = {
     ui.className = 'drums'
 
     const controls = document.createElement('div')
-    controls.className = 'drum-controls'
+    controls.className = 'looper-controls drum-controls'
     const barsSel = document.createElement('select')
     barsSel.className = 'drum-bars'
     for (const b of [1, 2, 4]) {
@@ -445,13 +439,7 @@ const bassInstrument: PhoneInstrument = {
     const style = document.createElement('style')
     style.textContent = `
       .bass { position: absolute; inset: 0; display: flex; flex-direction: column;
-        padding-top: 56px; z-index: 1; }
-      .bass-controls { display: flex; gap: 8px; padding: 8px 12px; }
-      .bass-controls button, .bass-controls select {
-        background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
-        padding: 10px 14px; font-size: 14px; }
-      .bass-controls button.rec-on { background: #c33; color: #fff; }
-      .bass-controls button.loop-on { background: #2a5; color: #111; }
+        padding-top: 52px; z-index: 1; }
       .bass-timeline { padding: 0 12px; }
       .bass-track { position: relative; height: 160px;
         /* alternate shading marks the 10 pitch rows a tap lands in */
@@ -484,7 +472,7 @@ const bassInstrument: PhoneInstrument = {
     ui.className = 'bass'
 
     const controls = document.createElement('div')
-    controls.className = 'bass-controls'
+    controls.className = 'looper-controls bass-controls'
     const barsSel = document.createElement('select')
     barsSel.className = 'bass-bars'
     for (const b of [1, 2, 4]) {
@@ -753,15 +741,9 @@ const shakerInstrument: PhoneInstrument = {
     const style = document.createElement('style')
     style.textContent = `
       .shaker { position: absolute; inset: 0; display: flex; flex-direction: column;
-        padding-top: 56px; z-index: 1; touch-action: none; user-select: none;
+        padding-top: 52px; z-index: 1; touch-action: none; user-select: none;
         -webkit-user-select: none; transition: background 90ms linear; }
       .shaker.flash { background: #314159; }
-      .shaker-controls { display: flex; gap: 8px; padding: 8px 12px; }
-      .shaker-controls button, .shaker-controls select {
-        background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
-        padding: 10px 14px; font-size: 14px; }
-      .shaker-controls button.rec-on { background: #c33; color: #fff; }
-      .shaker-controls button.loop-on { background: #2a5; color: #111; }
       .shaker-timeline { padding: 0 12px; }
       .shaker-track { position: relative; height: 64px; background: #161616;
         border: 1px solid #333; border-radius: 8px; overflow: hidden; }
@@ -786,7 +768,7 @@ const shakerInstrument: PhoneInstrument = {
     ui.className = 'shaker'
 
     const controls = document.createElement('div')
-    controls.className = 'shaker-controls'
+    controls.className = 'looper-controls shaker-controls'
     const barsSel = document.createElement('select')
     barsSel.className = 'shaker-bars'
     for (const b of [1, 2, 4]) {
