@@ -30,7 +30,10 @@ hub logic lives in the host tab, NOT on the server.
   mirror), `padsynth.ts` (pad tone controls — knob registry iterated by
   the phone panel and the host pad engine, plus the pentatonic quantize),
   `bass.ts` (bass pitch strip — pentatonic table shared by the
-  phone looper and the host engine), `tempo.ts` (DEFAULT_BPM),
+  phone looper and the host engine), `piano.ts` (piano chord set — the
+  E minor tiles and voicings shared by the phone and the host engine),
+  `arp.ts` (piano arpeggiator settings: param wire form + the pure note
+  order per pattern), `tempo.ts` (DEFAULT_BPM),
   `gate.ts` (pad volume gate resolution — 64ths),
   `validate.ts` (host-side shape validation of phone messages, applied
   before routing), `clock.ts` (median Cristian offset estimator — host
@@ -44,6 +47,8 @@ hub logic lives in the host tab, NOT on the server.
   `transport.ts` (shared tempo grid — one BPM, bar-aligned loops),
   `drums.ts` (drum machine: synth one-shots + the host-side looper),
   `bass.ts` (mono bass synth + the host-side bassline looper),
+  `piano.ts` (polyphonic FM e-piano: chords or arpeggios on the grid +
+  the host-side chord-line looper),
   `shaker.ts` (analog motion shaker: energy-driven noise voice + the
   host-side envelope looper),
   `pedal.ts` (shared FX chain engine + the exclusive-owner decision),
@@ -59,6 +64,8 @@ hub logic lives in the host tab, NOT on the server.
   `lineLooper.ts` (the step × row × length looper shared by the bass and
   the piano — phase machine, timeline edits, loop snapshot),
   `bass.ts` (bass keys: the line looper over the pitch strip),
+  `piano.ts` (chord tiles: the line looper over the chord set + the arp
+  settings),
   `shaker.ts` (motion-energy envelope, live stream, looper commands,
   tap fallback — no DOM),
   `pedal.ts` (pedal knob UI + logic),
@@ -283,6 +290,14 @@ stays in the POC repo as a reference.
   button swaps the gate timeline for the tone band (either/or — never
   both on screen), so the play area stays live and the player shapes the
   tone mid-play.
+- The piano (`piano`) is the bass contract over chord tiles: free play
+  is NoteMsg (x = chord index), the line is `chordloop` (ctrl) with
+  `[step, chordIndex, lenSteps]`. The CHORD/ARP mode, pattern, rate and
+  octaves are PLAYER-owned like the pad tone: one commit `param`
+  (`id: 'arp'`) per pick, re-declared in the snapshot ahead of the loop.
+  The host runs every arpeggio on the shared grid — a held ARP tile
+  sounds its first note at once, the rest land every `rate` steps; a
+  loop note in ARP mode arpeggiates over its whole length.
 - The shaker (`shaker`) is ANALOG, not hit-based: the phone's smoothed
   motion energy rides `NoteMsg` (id `shake`, x = energy 0–1, on while
   above a floor — a still phone sends nothing, but a steady shake sends a

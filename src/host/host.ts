@@ -300,7 +300,8 @@ const bus = new Bus(
         engineFor(msg.playerId).setLoop?.(msg.playerId, msg)
         break
       }
-      case 'bassloop': {
+      case 'bassloop':
+      case 'chordloop': {
         // rides the ordered ctrl channel — last message wins by arrival
         engineFor(msg.playerId).setLoop?.(msg.playerId, msg)
         break

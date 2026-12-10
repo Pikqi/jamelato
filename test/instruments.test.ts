@@ -15,7 +15,9 @@ function eq(name: string, actual: unknown, expected: unknown): void {
 }
 
 // --- isInstrumentId ---
-eq('every registry id validates', ['pad', 'drums', 'pedal', 'bass'].map((id) => isInstrumentId(id)), [
+eq('every registry id validates', ['pad', 'drums', 'pedal', 'bass', 'shaker', 'piano'].map((id) => isInstrumentId(id)), [
+  true,
+  true,
   true,
   true,
   true,

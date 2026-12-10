@@ -73,6 +73,8 @@ ok('drumloop header bad', bad({ type: 'drumloop', ...hdr, bars: '2', hits: [] })
 ok('drumloop too many hits', bad({ type: 'drumloop', ...hdr, hits: Array.from({ length: MAX_LOOP_ITEMS + 1 }, () => [0, 0]) }))
 ok('bassloop ok', good({ type: 'bassloop', ...hdr, hits: [[0, 3, 2]] }))
 ok('bassloop triples bad', bad({ type: 'bassloop', ...hdr, hits: [[0, 3]] }) && bad({ type: 'bassloop', ...hdr, hits: [[0, 3, 'x']] }))
+ok('chordloop ok', good({ type: 'chordloop', ...hdr, hits: [[0, 5, 8]] }))
+ok('chordloop triples bad', bad({ type: 'chordloop', ...hdr, hits: [[0, 5]] }) && bad({ type: 'chordloop', ...hdr, hits: [[0, null, 8]] }))
 ok('shakeloop ok', good({ type: 'shakeloop', ...hdr, env: [0, 0.5, 1] }))
 ok('gateloop ok', good({ type: 'gateloop', ...hdr, env: [0, 0.5, 1] }))
 ok('env bad', bad({ type: 'shakeloop', ...hdr, env: 'abc' }) && bad({ type: 'shakeloop', ...hdr, env: null }) &&

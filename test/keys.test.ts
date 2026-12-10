@@ -1,12 +1,14 @@
 // Unit tests for the keyboard bindings (no touchscreen): the pure
-// key-mapping tables and lookups the drums/bass/shaker mounts use to
+// key-mapping tables and lookups the drums/bass/piano/shaker mounts use to
 // drive the instruments through the same note flow as a touch.
 // Run: node --experimental-strip-types test/keys.test.ts
 import {
   BASS_KEYS,
+  CHORD_KEYS,
   DRUM_KEYS,
   SHAKER_KEY,
   bassPitchOfKey,
+  chordOfKey,
   drumIndexOfKey,
   isShakerKey,
   keyCapLabel,
@@ -15,6 +17,7 @@ import {
 } from '../src/phone/keys.ts'
 import { DRUM_COUNT } from '../src/phone/drums.ts'
 import { BASS_PITCH_COUNT } from '../src/shared/bass.ts'
+import { CHORD_COUNT } from '../src/shared/piano.ts'
 
 let pass = 0
 const fail: string[] = []
@@ -46,6 +49,13 @@ eq('low octave on the bottom row', [bassPitchOfKey('z'), bassPitchOfKey('b')], [
 eq('high octave on the top row', [bassPitchOfKey('q'), bassPitchOfKey('t')], [5, 9])
 eq('bass key lookup is case-insensitive', bassPitchOfKey('T'), 9)
 eq('unmapped keys are not pitches', [bassPitchOfKey('a'), bassPitchOfKey('f')], [null, null])
+
+// --- piano: the chord tiles on the drum-pad keys ---
+
+eq('a key per chord tile', CHORD_KEYS.length, CHORD_COUNT)
+eq('chord keys in tile order', CHORD_KEYS.map(chordOfKey), [...Array(CHORD_COUNT).keys()])
+eq('top row Q..R, bottom row A..F', [chordOfKey('q'), chordOfKey('r'), chordOfKey('a'), chordOfKey('F')], [0, 3, 4, 7])
+eq('unmapped keys are not chords', [chordOfKey('z'), chordOfKey('t')], [null, null])
 
 // --- shaker: one key drives the tap fallback ---
 

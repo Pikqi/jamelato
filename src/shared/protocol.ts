@@ -63,7 +63,16 @@ export interface ParamMsg {
   commit?: boolean
 }
 
-export type ClientMsg = HelloMsg | NoteMsg | PingMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg | GateLoopMsg
+export type ClientMsg =
+  | HelloMsg
+  | NoteMsg
+  | PingMsg
+  | ParamMsg
+  | DrumLoopMsg
+  | BassLoopMsg
+  | ChordLoopMsg
+  | ShakeLoopMsg
+  | GateLoopMsg
 
 /** What the host receives: everything from a phone, with playerId attached. */
 export type ToHostMsg = (ClientMsg & { playerId: string }) | ByeMsg
@@ -211,6 +220,22 @@ export interface BassLoopMsg {
   /** Grid step (bar boundary) where the pattern's step 0 plays first. */
   startStep: number
   /** [loopStep, pitchIndex, lengthSteps] triples. */
+  hits: [number, number, number][]
+  on: boolean
+  t: number
+}
+
+/** The phone-recorded piano line, phone → host (ctrl, ordered). The
+ *  `bassloop` contract with a chord tile index (CHORDS, src/shared/piano.ts)
+ *  in place of the pitch: [step, chordIndex, lenSteps]. In ARP mode the
+ *  host runs the arpeggio over each note's whole length. */
+export interface ChordLoopMsg {
+  type: 'chordloop'
+  /** Loop length in bars. */
+  bars: number
+  /** Grid step (bar boundary) where the pattern's step 0 plays first. */
+  startStep: number
+  /** [loopStep, chordIndex, lengthSteps] triples. */
   hits: [number, number, number][]
   on: boolean
   t: number

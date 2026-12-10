@@ -31,6 +31,7 @@
       --pedal: #b18cf5;
       --bass: #8fd15f;
       --shaker: #f0c14b;
+      --piano: #f07ab0;
       --radius-s: 6px;
       --radius: 10px;
       --radius-l: 14px;
@@ -122,8 +123,9 @@
     .accent-pedal { --accent: var(--pedal); }
     .accent-bass { --accent: var(--bass); }
     .accent-shaker { --accent: var(--shaker); }
+    .accent-piano { --accent: var(--piano); }
 
-    /* the looper (drums, bass, shaker, pad gate): the control bar, the
+    /* the looper (drums, bass, piano, shaker, pad gate): the control bar, the
        timeline track with beat/bar lines and the playhead, the phase line
        and the big pre-roll countdown */
     .looper-controls { display: flex; gap: var(--gap); padding: 0 var(--edge) var(--gap); }
@@ -236,6 +238,7 @@
     .picker-card[data-instrument="pedal"] { --accent: var(--pedal); }
     .picker-card[data-instrument="bass"] { --accent: var(--bass); }
     .picker-card[data-instrument="shaker"] { --accent: var(--shaker); }
+    .picker-card[data-instrument="piano"] { --accent: var(--piano); }
     .picker-icon { display: block; width: 48px; height: 32px; margin: 0 auto 6px;
       color: var(--accent); }
     .picker-name { font-size: var(--fs-l); }

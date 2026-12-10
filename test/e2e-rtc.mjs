@@ -193,7 +193,7 @@ try {
   )
   check(
     'phone: every instrument has a card',
-    pickerInfo.labels.join(',') === 'XY pad,Drums,Pedal,Bass,Shaker',
+    pickerInfo.labels.join(',') === 'XY pad,Drums,Pedal,Bass,Shaker,Piano',
     JSON.stringify(pickerInfo.labels),
   )
   check(

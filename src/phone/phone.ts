@@ -293,6 +293,7 @@ const PICKER_HINTS: Record<InstrumentId, string> = {
   pedal: "knobs for the shared FX",
   bass: "play the low line, loop it",
   shaker: "shake the phone, tap to fake it",
+  piano: "tap chords, loop the changes",
 };
 
 // One inline icon per card, drawn in the card's accent color — each
@@ -303,6 +304,7 @@ const PICKER_ICONS: Record<InstrumentId, string> = {
   pedal: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><circle cx="15" cy="16" r="10"/><path d="M15 16l6-7"/><circle cx="34" cy="16" r="10"/><path d="M34 16l-6 7"/></svg>',
   bass: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 9h32M8 16h32M8 23h32"/><path d="M17 4v24M31 4v24"/></svg>',
   shaker: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 12l4-4 4 4 4-4 4 4"/><rect x="10" y="16" width="28" height="12" rx="4"/><path d="M16 22h3M23 22h3M30 22h3"/></svg>',
+  piano: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="36" height="24" rx="3"/><path d="M15 4v24M24 4v24M33 4v24"/><path d="M12 4h6v13h-6zM21 4h6v13h-6zM30 4h6v13h-6z" fill="currentColor" stroke="none"/></svg>',
 };
 
 /** Opens the picker overlay — the card of the instrument currently

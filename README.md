@@ -103,16 +103,19 @@ loudly otherwise (shift them via `SIG_PORT`/`HTTP_PORT`/`CDP_BASE`).
   `rtc.ts` (channels, IceQueue, ICE servers), `bus.ts` (PhoneBus + HostBus
   facade), `instruments.ts` (instrument ids), `joinUrl.ts` (phone-reachable
   join origin), `pedal.ts` (pedal knobs), `padsynth.ts` (pad tone knobs),
-  `bass.ts` (bass pitch strip), `tempo.ts` (default BPM), `gate.ts` (pad
+  `bass.ts` (bass pitch strip), `piano.ts` (piano chords), `arp.ts`
+  (arpeggiator settings + note order), `tempo.ts` (default BPM), `gate.ts` (pad
   volume gate), `wakeLock.ts` (screen wake lock), `names.ts` (player names)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats), `host.ts`
   (routing + dashboard + QR), `audio.ts` (shared AudioContext),
   `instruments.ts` (engine registry), `engine.ts` (pad synth), `gate.ts`
   (pad volume gate playback), `transport.ts` (tempo grid), `drums.ts`,
-  `bass.ts`, `shaker.ts` (drum/bass/shaker engines + loopers), `pedal.ts`
+  `bass.ts`, `piano.ts`, `shaker.ts` (drum/bass/piano/shaker engines +
+  loopers), `pedal.ts`
   (FX chain), `pedalPanel.ts` (host pedal mirror), `dashboard.ts`,
   `stats.ts`, `visualizer.ts` (oscilloscope), `mix.ts` (mute/solo)
-- `src/phone/` — `phone.ts`, `pad.ts`, `drums.ts`, `bass.ts`, `shaker.ts`,
+- `src/phone/` — `phone.ts`, `pad.ts`, `drums.ts`, `lineLooper.ts` (bass +
+  piano looper), `bass.ts`, `piano.ts`, `shaker.ts`,
   `pedal.ts`, `gate.ts` (gate drawing), `tone.ts` (pad tone panel),
   `instruments.ts` (instrument registry)
 - `scripts/` — `dev.mjs` (dev runner), `e2e-all.mjs` (all e2e suites)

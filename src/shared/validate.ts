@@ -71,6 +71,7 @@ export function parseToHost(raw: unknown): Record<string, unknown> | null {
     case 'drumloop':
       return loopHeader(m) && numberTuples(m.hits, 2) ? m : null
     case 'bassloop':
+    case 'chordloop':
       return loopHeader(m) && numberTuples(m.hits, 3) ? m : null
     case 'shakeloop':
     case 'gateloop':

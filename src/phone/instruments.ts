@@ -5,9 +5,20 @@
 // one and feeds it the bus — adding an instrument means: new module + one
 // entry in `phoneInstruments`.
 
-import type { BassLoopMsg, ClientMsg, DrumLoopMsg, GateLoopMsg, NoteMsg, ParamMsg, ShakeLoopMsg } from '../shared/protocol'
+import type {
+  BassLoopMsg,
+  ChordLoopMsg,
+  ClientMsg,
+  DrumLoopMsg,
+  GateLoopMsg,
+  NoteMsg,
+  ParamMsg,
+  ShakeLoopMsg,
+} from '../shared/protocol'
 import type { InstrumentId } from '../shared/instruments'
 import { BASS_KEY_LABELS } from '../shared/bass'
+import { CHORDS, CHORD_COUNT } from '../shared/piano'
+import { ARP_PATTERNS, ARP_RATES, type ArpPattern, type ArpSettings } from '../shared/arp'
 import type { HapticsIO } from './haptics'
 import { Pad } from './pad'
 import { Gate, type GateCache, type GatePhase } from './gate'
@@ -15,15 +26,18 @@ import { GATE_CELLS_PER_BAR } from '../shared/gate'
 import { DrumPads, DRUM_LABELS, type DrumCache, type DrumPhase, type TransportInfo } from './drums'
 import { Bass } from './bass'
 import type { LineCache, LinePhase } from './lineLooper'
+import { Piano, type PianoCache } from './piano'
 import { Shaker, type ShakerCache, type ShakerPhase } from './shaker'
 import { mountPedal } from './pedal.ts'
 import { mountTonePanel, type Tone } from './tone.ts'
 import { mountPadViz } from './padViz.ts'
 import {
   BASS_KEYS,
+  CHORD_KEYS,
   DRUM_KEYS,
   SHAKER_KEY,
   bassPitchOfKey,
+  chordOfKey,
   drumIndexOfKey,
   hasTouchscreen,
   isShakerKey,
@@ -32,7 +46,7 @@ import {
 import { keycap, mountKeyCues } from './keyCues.ts'
 
 export interface InstrumentIO extends HapticsIO {
-  send: (msg: NoteMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg | GateLoopMsg) => void
+  send: (msg: NoteMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ChordLoopMsg | ShakeLoopMsg | GateLoopMsg) => void
   /** Local acknowledge — vibration, does not wait for the host. */
   vibrate?: () => void
   now?: () => number
@@ -983,6 +997,306 @@ const bassInstrument: PhoneInstrument = {
   },
 }
 
+/** Piano: a grid of chord tiles in E minor (free play = polyphonic
+ *  e-piano chords on the host) over the same REC/LOOP/CLEAR line looper
+ *  as the bass — one chord per timeline row, block width = length — plus
+ *  the ARP row: CHORD/ARP mode, pattern, rate and octaves, player-owned
+ *  settings sent as one commit param per pick. The line and the settings
+ *  survive switches and reloads through the localStorage cache. */
+const PIANO_CACHE_KEY = 'elato-piano-cache'
+
+const pianoCache: { state: PianoCache | null } = { state: loadLineCache<PianoCache>(PIANO_CACHE_KEY) }
+
+const ARP_PATTERN_LABELS: Record<ArpPattern, string> = { up: '↑', down: '↓', updown: '↕', random: '?' }
+const ARP_RATE_LABELS: Record<number, string> = { 1: '1/16', 2: '1/8', 4: '1/4' }
+
+const pianoInstrument: PhoneInstrument = {
+  id: 'piano',
+  mount(root, io) {
+    const piano = new Piano(io, pianoCache.state ?? undefined)
+
+    const style = document.createElement('style')
+    style.textContent = `
+      /* alternate shading marks the 8 chord rows a tap lands in */
+      .piano-track { background: repeating-linear-gradient(var(--surface) 0 12.5%, #1c1c1c 12.5% 25%); }
+      .piano-note {
+        position: absolute; border-radius: 3px; background: var(--accent);
+        color: #111; font-size: 9px; line-height: 1; padding-left: 2px;
+        overflow: hidden; white-space: nowrap; display: flex; align-items: center;
+      }
+      .piano-keys { grid-template-columns: repeat(4, 1fr); }
+      .arp-controls > .arp-pattern { flex: 0 0 auto; min-width: 36px; }
+    `
+    document.head.append(style)
+
+    const ui = document.createElement('div')
+    ui.className = 'instrument accent-piano piano'
+    const { controls, barsSel, recBtn, loopBtn, clearBtn } = buildLooperControls('piano', piano.bars)
+    const { timeline, track, line, phaseEl } = buildLooperTimeline('piano')
+
+    // the ARP row: mode toggle, pattern picks, rate, octaves
+    const arpRow = document.createElement('div')
+    arpRow.className = 'looper-controls arp-controls'
+    const arpBtn = document.createElement('button')
+    arpBtn.className = 'ctl arp-mode'
+    const patternBtns = ARP_PATTERNS.map((p) => {
+      const btn = document.createElement('button')
+      btn.className = 'ctl arp-pattern'
+      btn.textContent = ARP_PATTERN_LABELS[p]
+      btn.dataset.pattern = p
+      return btn
+    })
+    const rateSel = document.createElement('select')
+    rateSel.className = 'ctl arp-rate'
+    for (const r of ARP_RATES) {
+      const opt = document.createElement('option')
+      opt.value = String(r)
+      opt.textContent = ARP_RATE_LABELS[r]
+      rateSel.append(opt)
+    }
+    const octBtn = document.createElement('button')
+    octBtn.className = 'ctl arp-octaves'
+    arpRow.append(arpBtn, ...patternBtns, rateSel, octBtn)
+
+    const keys = document.createElement('div')
+    keys.className = 'play-grid piano-keys'
+    const keyEls: HTMLElement[] = []
+    CHORDS.forEach((chord, i) => {
+      const key = document.createElement('div')
+      key.className = 'play-tile piano-key'
+      key.textContent = chord.label
+      key.dataset.chord = String(i)
+      keys.append(key)
+      keyEls[i] = key
+    })
+    const countdownEl = buildCountdown('piano')
+    ui.append(controls, timeline, arpRow, keys, countdownEl)
+    root.append(ui)
+
+    const PHASE_TEXT: Record<LinePhase, string> = {
+      idle: 'nothing recorded',
+      wait: 'waiting for the bar…',
+      rec: 'RECORDING — play!',
+      loop: 'LOOP',
+      hold: 'recorded — press LOOP',
+    }
+    let blocksSig = ''
+
+    const render = () => {
+      recBtn.textContent = piano.phase === 'wait' || piano.phase === 'rec' ? 'RECORDING…' : 'REC'
+      recBtn.classList.toggle('rec-on', piano.phase === 'wait' || piano.phase === 'rec')
+      loopBtn.textContent = piano.loopOn ? 'LOOP ●' : 'LOOP'
+      loopBtn.classList.toggle('loop-on', piano.loopOn)
+      phaseEl.textContent = PHASE_TEXT[piano.phase]
+      const arp = piano.arp
+      arpBtn.textContent = arp.on ? 'ARP' : 'CHORD'
+      arpBtn.classList.toggle('on', arp.on)
+      for (const btn of patternBtns) {
+        btn.classList.toggle('on', arp.on && btn.dataset.pattern === arp.pattern)
+        btn.disabled = !arp.on
+      }
+      rateSel.value = String(arp.rate)
+      rateSel.disabled = !arp.on
+      octBtn.textContent = `${arp.octaves} oct`
+      octBtn.disabled = !arp.on
+    }
+
+    const rebuildBlocks = (sig: string) => {
+      blocksSig = sig
+      for (const el of [...track.querySelectorAll('.piano-note')]) el.remove()
+      const bars = piano.viewBars()
+      const steps = bars * 16
+      drawLooperGrid(track, bars)
+      // chord rows top to bottom in tile order (Em on top)
+      const rows = CHORD_COUNT
+      for (const [step, chord, len] of piano.patternNotes()) {
+        const el = document.createElement('div')
+        el.className = 'piano-note'
+        el.textContent = CHORDS[chord].label
+        el.style.left = `calc(${(step / steps) * 100}% + 1px)`
+        el.style.width = `calc(${(len / steps) * 100}% - 2px)`
+        el.style.top = `calc(${(chord / rows) * 100}% + 1px)`
+        el.style.height = `calc(${100 / rows}% - 2px)`
+        track.append(el)
+      }
+    }
+
+    let cacheSig = ''
+    const syncCache = () => {
+      pianoCache.state = piano.cache()
+      const raw = JSON.stringify(pianoCache.state)
+      if (raw !== cacheSig) {
+        cacheSig = raw
+        saveLineCache(PIANO_CACHE_KEY, pianoCache.state)
+      }
+    }
+    const lineTimer = setInterval(() => {
+      piano.advance()
+      syncCache()
+      render()
+      const sig = `${piano.phase}:${piano.viewBars()}:${piano.patternNotes().join(';')}`
+      if (sig !== blocksSig) rebuildBlocks(sig)
+      const pos = piano.pos()
+      if (pos >= 0) {
+        line.style.display = 'block'
+        line.style.left = `${pos * 100}%`
+      } else {
+        line.style.display = 'none'
+      }
+      const cd = piano.countdownSec()
+      if (cd === null) {
+        countdownEl.style.display = 'none'
+      } else {
+        countdownEl.style.display = 'block'
+        countdownEl.textContent = cd.toFixed(2)
+      }
+    }, 50)
+
+    const down = (e: PointerEvent) => {
+      const el = (e.target as HTMLElement | null)?.closest('.piano-key')
+      if (!el) return
+      e.preventDefault()
+      const chord = Number((el as HTMLElement).dataset.chord)
+      piano.hit(e.pointerId, chord)
+      el.classList.add('hit')
+    }
+    // timeline gesture: press on a cell (16th column × chord row) adds a
+    // chord or arms removing the one there; a drag to the right sets its
+    // length; the release sends the edited line
+    const trackStep = (e: PointerEvent) => {
+      const r = track.getBoundingClientRect()
+      return ((e.clientX - r.left) / r.width) * piano.viewBars() * 16
+    }
+    let editPointer: number | null = null
+    const onTrackDown = (e: PointerEvent) => {
+      if (editPointer !== null) return
+      e.preventDefault()
+      const r = track.getBoundingClientRect()
+      editPointer = e.pointerId
+      track.setPointerCapture(e.pointerId)
+      piano.editDown(trackStep(e), Math.floor(((e.clientY - r.top) / r.height) * CHORD_COUNT))
+    }
+    const onTrackMove = (e: PointerEvent) => {
+      if (e.pointerId === editPointer) piano.editDrag(trackStep(e))
+    }
+    const onTrackUp = (e: PointerEvent) => {
+      if (e.pointerId !== editPointer) return
+      editPointer = null
+      piano.editUp()
+      syncCache()
+      render()
+    }
+    const up = (e: PointerEvent) => {
+      const c = piano.pitchOf(e.pointerId)
+      piano.lift(e.pointerId)
+      if (c !== null) keyEls[c].classList.remove('hit')
+    }
+    const onRec = () => {
+      if (piano.phase === 'wait' || piano.phase === 'rec') piano.cancelRec()
+      else piano.startRec()
+      syncCache()
+      render()
+    }
+    const onLoop = () => {
+      piano.setLoop(!piano.loopOn)
+      syncCache()
+      render()
+    }
+    const onClear = () => {
+      piano.clear()
+      syncCache()
+      render()
+    }
+    const onBars = () => {
+      piano.setBars(Number(barsSel.value))
+    }
+    const onArpPick = (change: Partial<ArpSettings>) => {
+      piano.setArp(change)
+      syncCache()
+      render()
+    }
+    const onArpMode = () => onArpPick({ on: !piano.arp.on })
+    const onPattern = (e: Event) => {
+      const p = (e.currentTarget as HTMLElement).dataset.pattern as ArpPattern
+      onArpPick({ pattern: p })
+    }
+    const onRate = () => onArpPick({ rate: Number(rateSel.value) })
+    const onOctaves = () => onArpPick({ octaves: piano.arp.octaves === 1 ? 2 : 1 })
+
+    keys.addEventListener('pointerdown', down)
+    track.addEventListener('pointerdown', onTrackDown)
+    track.addEventListener('pointermove', onTrackMove)
+    track.addEventListener('pointerup', onTrackUp)
+    track.addEventListener('pointercancel', onTrackUp)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    recBtn.addEventListener('click', onRec)
+    loopBtn.addEventListener('click', onLoop)
+    clearBtn.addEventListener('click', onClear)
+    barsSel.addEventListener('change', onBars)
+    arpBtn.addEventListener('click', onArpMode)
+    for (const btn of patternBtns) btn.addEventListener('click', onPattern)
+    rateSel.addEventListener('change', onRate)
+    octBtn.addEventListener('click', onOctaves)
+    // keyboard (touch-free machines): keys ride the same hit/lift flow
+    // as a finger — a synthetic pointer id no touch can reach
+    const onKeyHit = (e: KeyboardEvent) => {
+      if (!keyEventBindable(e)) return
+      const chord = chordOfKey(e.key)
+      if (chord === null) return
+      e.preventDefault()
+      piano.hit(keyNoteId(e.key), chord)
+      keyEls[chord].classList.add('hit')
+    }
+    const onKeyLift = (e: KeyboardEvent) => {
+      const chord = chordOfKey(e.key)
+      if (chord === null) return
+      const id = keyNoteId(e.key)
+      if (!piano.isDown(id)) return
+      piano.lift(id)
+      keyEls[chord].classList.remove('hit')
+    }
+    let removeKeyHint: (() => void) | null = null
+    if (!hasTouchscreen()) {
+      window.addEventListener('keydown', onKeyHit)
+      window.addEventListener('keyup', onKeyLift)
+      removeKeyHint = mountKeyCues(
+        keyEls.map((el, i) => [el, CHORD_KEYS[i]] as const),
+        'press the key on a chord to play it',
+      )
+    }
+    render()
+
+    return {
+      instance: piano,
+      destroy() {
+        clearInterval(lineTimer)
+        syncCache()
+        keys.removeEventListener('pointerdown', down)
+        track.removeEventListener('pointerdown', onTrackDown)
+        track.removeEventListener('pointermove', onTrackMove)
+        track.removeEventListener('pointerup', onTrackUp)
+        track.removeEventListener('pointercancel', onTrackUp)
+        window.removeEventListener('pointerup', up)
+        window.removeEventListener('pointercancel', up)
+        recBtn.removeEventListener('click', onRec)
+        loopBtn.removeEventListener('click', onLoop)
+        clearBtn.removeEventListener('click', onClear)
+        barsSel.removeEventListener('change', onBars)
+        arpBtn.removeEventListener('click', onArpMode)
+        for (const btn of patternBtns) btn.removeEventListener('click', onPattern)
+        rateSel.removeEventListener('change', onRate)
+        octBtn.removeEventListener('click', onOctaves)
+        window.removeEventListener('keydown', onKeyHit)
+        window.removeEventListener('keyup', onKeyLift)
+        removeKeyHint?.()
+        style.remove()
+        ui.remove()
+      },
+    }
+  },
+}
+
 /** Shaker: the accelerometer is the interface — a full-screen surface
  *  showing the live energy trace (canvas) with REC/LOOP/CLEAR looper
  *  controls, exactly the drums contract. Two inputs feed the same
@@ -1278,4 +1592,5 @@ export const phoneInstruments: Record<InstrumentId, PhoneInstrument> = {
   pedal: { id: 'pedal', mount: mountPedal },
   bass: bassInstrument,
   shaker: shakerInstrument,
+  piano: pianoInstrument,
 }
