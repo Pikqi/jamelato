@@ -194,6 +194,8 @@ try {
     currentOnFirstVisit === 'pad',
     JSON.stringify(String(currentOnFirstVisit)),
   )
+  const backVisible = `getComputedStyle(document.querySelector('#back')).display !== 'none'`
+  check('phone: no back button on the picker', (await phone.evalJs(backVisible)) === false)
   await phone.evalJs(`document.querySelector('.picker-card[data-instrument="pad"]').click()`)
   await sleep(500)
   const picked = await phone.evalJs('window.__elato.instrument')
@@ -202,6 +204,7 @@ try {
     'phone: the picker is gone after the pick',
     (await phone.evalJs('document.querySelector(".picker") === null')) === true,
   )
+  check('phone: back button shown inside an instrument', (await phone.evalJs(backVisible)) === true)
 
   // the default name is random now — pin it to Mika; the suite asserts on it
   await phone.evalJs(`(function () {

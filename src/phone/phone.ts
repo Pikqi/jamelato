@@ -239,6 +239,7 @@ const switchInstrument = (next: InstrumentId, note?: string): void => {
   // any explicit choice retires the first-visit picker
   pickerEl?.remove();
   pickerEl = null;
+  backEl.hidden = false;
 };
 
 /** A pick (first visit or the back button) rides the same ordered ctrl
@@ -306,6 +307,7 @@ const openPicker = (): void => {
   picker.append(cards);
   document.body.append(picker);
   pickerEl = picker;
+  backEl.hidden = true;
 };
 
 if (firstVisit) openPicker();

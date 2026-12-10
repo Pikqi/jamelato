@@ -98,7 +98,7 @@ nix-shell shell.nix --run 'pnpm test:e2e'
 #   (a subset: node scripts/e2e-all.mjs e2e-rtc e2e-pedal)
 # one suite by hand — set CHROME or put the nix-store chromium on the PATH:
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 17 checks
-nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 49 checks (3 chromiums: host + phone + no-hash page)
+nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 51 checks (3 chromiums: host + phone + no-hash page)
 nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 42 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
 nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 37 checks (2 chromiums; headless has no devicemotion — the
                                                      #  tap fallback drives the envelope; host needs --autoplay-policy)

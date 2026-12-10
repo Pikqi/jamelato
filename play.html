@@ -14,18 +14,22 @@
     }
     header {
       position: fixed; top: 0; left: 0; right: 0;
-      display: flex; gap: 8px; padding: 10px 12px; align-items: center;
+      display: flex; gap: 6px; padding: 10px 12px; align-items: center;
       pointer-events: none; z-index: 2;
     }
-    #name {
-      pointer-events: auto;
-      background: rgba(20,20,20,.8); color: #eee; border: 1px solid #444;
-      border-radius: 6px; padding: 6px 8px; font-size: 16px; width: 10em;
+    /* every header item is the same 32 px chip: one height, one border,
+       one font — they differ only in color */
+    header > * {
+      height: 32px; display: inline-flex; align-items: center; flex: none;
+      padding: 0 10px; border-radius: 8px; border: 1px solid #444;
+      background: rgba(20,20,20,.8); color: #eee;
+      font: 13px/1 system-ui, sans-serif; white-space: nowrap;
     }
+    #bpm:empty, #note:empty, #back[hidden] { display: none; }
+    #name { pointer-events: auto; flex: 1 1 64px; min-width: 64px; width: 0; }
     #back {
-      pointer-events: auto;
-      background: rgba(20,20,20,.8); color: #eee; border: 1px solid #444;
-      border-radius: 6px; padding: 6px 10px; font-size: 16px;
+      pointer-events: auto; width: 32px; padding: 0;
+      justify-content: center; font-size: 18px;
     }
     .picker { position: fixed; inset: 0; z-index: 1; background: #111;
       display: flex; flex-direction: column; gap: 14px; align-items: center;
@@ -55,14 +59,16 @@
       .picker-cards { max-width: none;
         grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); }
     }
+    /* a long stage text shrinks into an ellipsis instead of pushing the
+       header off-screen */
     #status {
-      display: inline-flex; align-items: center; gap: 7px;
-      margin-left: auto; padding: 5px 12px; border-radius: 999px;
-      font-size: 12px; white-space: nowrap;
+      display: block; line-height: 30px; flex: 0 1 auto; min-width: 0;
+      overflow: hidden; text-overflow: ellipsis;
       background: rgba(255, 214, 102, .12); color: #ffd666;
     }
     #status::before {
-      content: ""; width: 7px; height: 7px; border-radius: 50%;
+      content: ""; display: inline-block; vertical-align: middle;
+      width: 7px; height: 7px; margin: -2px 7px 0 0; border-radius: 50%;
       background: currentColor; animation: pulse 1.4s ease-in-out infinite;
     }
     #status.up { background: rgba(110, 219, 130, .14); color: #82e89c; }
@@ -70,15 +76,15 @@
     #status.lost { background: rgba(255, 107, 107, .14); color: #ff9a9a; }
     #status.lost::before { animation: pulse .7s ease-in-out infinite; }
     @keyframes pulse { 50% { opacity: .25; } }
-    #bpm { font-size: 12px; color: #8cf; white-space: nowrap; }
-    #note { font-size: 12px; color: #fb8; white-space: nowrap; }
+    #bpm { color: #8cf; }
+    #note { color: #fb8; flex: 0 1 auto; min-width: 0; overflow: hidden; }
   </style>
 </head>
 <body>
   <div id="pad"></div>
   <header>
+    <button id="back" aria-label="back to instruments">←</button>
     <input id="name" value="Mika" autocomplete="off">
-    <button id="back">← instruments</button>
     <span id="status">connecting…</span>
     <span id="bpm"></span>
     <span id="note"></span>
