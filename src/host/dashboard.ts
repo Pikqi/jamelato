@@ -1,23 +1,25 @@
-// Dashboard: per-player cards with numeric instrumentation and a
-// sparkline, visible without devtools. Rendering is called periodically
-// from host.ts (throttled), not on every message — a 150 ms ping must
-// not cause 7 reflows per second. A recorded drum loop adds a pattern
-// grid with a playhead: one rAF loop moves only the playhead style
-// between renders, and every render() cancels and re-registers it, so a
-// DOM rebuild can neither leak nor duplicate the loop.
+// Dashboard: per-player cards — name, instrument, an oscilloscope of the
+// player's channel and the mute/solo pair. Transport diagnostics live in
+// #log and the debug handles, not on the cards. Rendering is called
+// periodically from host.ts (throttled), not on every message — a 150 ms
+// ping must not cause 7 reflows per second. A recorded drum loop adds a
+// pattern grid with a playhead: one rAF loop moves only the playhead
+// style between renders, and every render() cancels and re-registers
+// it, so a DOM rebuild can neither leak nor duplicate the loop.
 
-import { DelayStats, OffsetEstimator, sparklinePath } from './stats.ts'
+import { OffsetEstimator } from './stats.ts'
 import { DRUM_COUNT, type LoopView } from './drums.ts'
 import { BAR_STEPS } from '../shared/tempo.ts'
 import { INSTRUMENT_LABELS, type InstrumentId } from '../shared/instruments'
+
+/** Amplitude multiplier of the card oscilloscope — visual only, clamped. */
+const SCOPE_GAIN = 3
 
 export interface PlayerInfo {
   id: string
   name: string
   instrument: InstrumentId
-  pings: number
   offset: OffsetEstimator
-  delay: DelayStats
 }
 
 export class Dashboard {
@@ -40,8 +42,6 @@ export class Dashboard {
     private readonly playersEl: HTMLElement,
     private readonly audioEl: HTMLElement,
     private readonly getAudioState: () => { voices: number; ctx: string; latencyMs: number },
-    /** Extra per-player line (WebRTC getStats) or null. */
-    private readonly getRtcLine: ((id: string) => string | null) | null = null,
     /** The player's recorded loop (drums) for the live card grid, or null. */
     private readonly getLoop: (id: string) => LoopView | null = () => null,
     /** The player's post-gain analyser for the card oscilloscope, or null. */
@@ -62,7 +62,7 @@ export class Dashboard {
   upsert(id: string, name: string, instrument: InstrumentId): PlayerInfo {
     let p = this.players.get(id)
     if (!p) {
-      p = { id, name, instrument, pings: 0, offset: new OffsetEstimator(), delay: new DelayStats() }
+      p = { id, name, instrument, offset: new OffsetEstimator() }
       this.players.set(id, p)
     }
     p.name = name
@@ -100,7 +100,6 @@ export class Dashboard {
       this.playersEl.textContent = '(nobody yet)'
       return
     }
-    const svgNS = 'http://www.w3.org/2000/svg'
     this.playersEl.replaceChildren()
     for (const p of this.players.values()) {
       const card = document.createElement('div')
@@ -112,7 +111,6 @@ export class Dashboard {
       }
       const failed = this.getConnFailed(p.id)
       if (failed) card.classList.add('conn-failed')
-      const s = p.delay.summary
       const head = document.createElement('div')
       head.className = 'phead'
       const who = document.createElement('span')
@@ -128,42 +126,7 @@ export class Dashboard {
         f.textContent = 'connection failed — no usable network path; waiting for the phone to reconnect…'
         head.append(f)
       }
-      const stats = document.createElement('span')
-      stats.className = 'pstats'
-      stats.textContent = `  (ping: ${p.pings}${
-        p.offset.ready
-          ? `, rtt: ${p.offset.rttMs.toFixed(0)} ms, offset: ${p.offset.offset.toFixed(1)} ms`
-          : ''
-      })`
-      head.append(stats)
       card.append(head)
-      const nums = document.createElement('div')
-      nums.className = 'pnums'
-      nums.textContent = s
-        ? `one-way delay (n=${s.n}):  min ${fmt(s.min)}  ·  med ${fmt(s.med)}  ·  p95 ${fmt(s.p95)}  ·  max ${fmt(s.max)}`
-        : 'one-way delay: waiting for the first pong…'
-      card.append(nums)
-      const rtc = this.getRtcLine?.(p.id)
-      if (rtc) {
-        const r = document.createElement('div')
-        r.className = 'pnums'
-        r.textContent = rtc
-        card.append(r)
-      }
-      const spark = sparklinePath(p.delay.sparkline)
-      if (spark) {
-        const svg = document.createElementNS(svgNS, 'svg')
-        svg.setAttribute('width', '160')
-        svg.setAttribute('height', '24')
-        svg.setAttribute('viewBox', '0 0 160 24')
-        const poly = document.createElementNS(svgNS, 'path')
-        poly.setAttribute('d', spark)
-        poly.setAttribute('fill', 'none')
-        poly.setAttribute('stroke', '#8f8')
-        poly.setAttribute('stroke-width', '1.5')
-        svg.append(poly)
-        card.append(svg)
-      }
       card.append(this.scope(p.id))
       const loop = this.getLoop(p.id)
       if (loop) card.append(this.loopGrid(p.id, loop))
@@ -222,11 +185,14 @@ export class Dashboard {
     const n = s.buf.length
     const half = h / 2 - 2
     g.strokeStyle = '#8f8'
-    g.lineWidth = 1.5
+    g.lineWidth = 2
     g.beginPath()
     for (let i = 0; i < n; i++) {
       const x = (i / (n - 1)) * w
-      const y = h / 2 + s.buf[i] * half
+      // visual gain: a single voice peaks well under full scale — amplify
+      // (clamped at the rails) so a playing card visibly dances
+      const amp = Math.max(-1, Math.min(1, s.buf[i] * SCOPE_GAIN))
+      const y = h / 2 + amp * half
       if (i === 0) g.moveTo(x, y)
       else g.lineTo(x, y)
     }
@@ -316,8 +282,4 @@ export class Dashboard {
     this.raf = 0
     this.playheads.clear()
   }
-}
-
-function fmt(ms: number): string {
-  return `${ms >= 0 ? '' : '−'}${Math.abs(ms).toFixed(1)} ms`
 }

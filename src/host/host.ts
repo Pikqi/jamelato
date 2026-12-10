@@ -3,8 +3,7 @@
 //   actions route to that instrument's engine
 // - note messages → engine (polyphonic synth, one voice per note id)
 // - ping → pong with t0/t1 (Date.now(), same epoch as the phone) →
-//   Cristian's clock offset per player; every message with t yields a
-//   one-way delay sample
+//   Cristian's clock offset per player
 // - dashboard renders at 250 ms (not on every message)
 
 import { Bus } from '../shared/bus'
@@ -102,18 +101,15 @@ function applyMix(): void {
 }
 
 // the hub is attached after `new Bus` (the dashboard must exist before the
-// bus callbacks, but its getStats line needs the hub — the cycle is broken
-// with this slot)
+// bus callbacks, but its ICE-failed lookup needs the hub — the cycle is
+// broken with this slot)
 let hubSlot: HostBus | null = null
+
 const dashboard = new Dashboard($('#players'), $('#audioState'), () => ({
   voices: instruments.totalActiveVoices(),
   ctx: audio.ctxState,
   latencyMs: audio.outputLatencyMs,
-}), (id) => {
-  const s = hubSlot?.stats(id)
-  if (!s) return null
-  return `rtc: ice ${s.ice}  ·  rtt ${s.rttMs === null ? '—' : s.rttMs.toFixed(1) + ' ms'}  ·  msgs ${s.sent}↑/${s.received}↓`
-}, (id) => instruments.get('drums').loopView?.(id) ?? null, (id) => audio.playerAnalyser(id), {
+}), (id) => instruments.get('drums').loopView?.(id) ?? null, (id) => audio.playerAnalyser(id), {
   state: (id) => ({ muted: muted.has(id), soloed: soloed.has(id) }),
   toggleMute: (id) => {
     if (muted.has(id)) muted.delete(id)
@@ -146,18 +142,6 @@ function engineFor(playerId: string): InstrumentEngine {
   return instruments.get(playerInstrument.get(playerId))
 }
 
-/** Event time from the phone (t) mapped onto the host clock, or null without an offset. */
-function onHostClock(playerId: string, t: number): number | null {
-  const p = dashboard.get(playerId)
-  return p && p.offset.ready ? t + p.offset.offset : null
-}
-
-/** One-way message delay for t: t_recv − (t + offset). */
-function oneWayDelay(playerId: string, t: number): number | null {
-  const h = onHostClock(playerId, t)
-  return h === null ? null : Date.now() - h
-}
-
 /** Last note off per `${playerId}/${noteId}` — the phone's t from the
  *  message and the monotonic seq (correct ordering even when the clock
  *  jumps back or a fast tap shares the same ms for on and off). Covers the
@@ -186,7 +170,7 @@ const bus = new Bus(
         const declared = isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT
         const instrument = decideInstrument(msg.playerId, declared)
         playerInstrument.set(msg.playerId, instrument)
-        const p = dashboard.upsert(msg.playerId, msg.name, instrument)
+        dashboard.upsert(msg.playerId, msg.name, instrument)
         // a player joining while someone is soloed starts silent — the
         // gain is remembered for the channel their first note creates
         applyMix()
@@ -207,8 +191,6 @@ const bus = new Bus(
         // the state, so the host re-declares it on every link-up
         if (instrument === 'pedal') pushPedalState(msg.playerId)
         pedalPanel.render() // ownership may have changed — never wait for the poll tick
-        // hello carries t, giving the first delay sample once an offset exists
-        p.delay.push(oneWayDelay(msg.playerId, msg.t))
         break
       }
       case 'bye': {
@@ -239,12 +221,10 @@ const bus = new Bus(
       case 'ping': {
         const p = dashboard.get(msg.playerId)
         if (p) {
-          p.pings++
           const t0 = Date.now()
           const t1 = Date.now()
           bus.send({ type: 'pong', playerId: msg.playerId, t0, t1 })
           p.offset.observe(msg.t, t0, t1)
-          p.delay.push(oneWayDelay(msg.playerId, msg.t))
         }
         // held heartbeat: confirm held notes and release stuck voices
         if (Array.isArray(msg.held)) {
@@ -267,8 +247,6 @@ const bus = new Bus(
         break
       }
       case 'note': {
-        const p = dashboard.get(msg.playerId)
-        p?.delay.push(oneWayDelay(msg.playerId, msg.t))
         const engine = engineFor(msg.playerId)
         if (msg.on) {
           if (msg.x === undefined || msg.y === undefined) break
@@ -301,8 +279,6 @@ const bus = new Bus(
         break
       }
       case 'param': {
-        const p = dashboard.get(msg.playerId)
-        p?.delay.push(oneWayDelay(msg.playerId, msg.t))
         const engine = engineFor(msg.playerId)
         if (!engine.setParam) break
         const key = `${msg.playerId}/${msg.id}`
@@ -312,23 +288,17 @@ const bus = new Bus(
         break
       }
       case 'drumloop': {
-        const p = dashboard.get(msg.playerId)
-        p?.delay.push(oneWayDelay(msg.playerId, msg.t))
         // rides the ordered ctrl channel — last message wins by arrival
         engineFor(msg.playerId).setLoop?.(msg.playerId, msg)
         break
       }
       case 'bassloop': {
-        const p = dashboard.get(msg.playerId)
-        p?.delay.push(oneWayDelay(msg.playerId, msg.t))
         // rides the ordered ctrl channel — last message wins by arrival
         engineFor(msg.playerId).setLoop?.(msg.playerId, msg)
         break
       }
       case 'shakeloop':
       case 'gateloop': {
-        const p = dashboard.get(msg.playerId)
-        p?.delay.push(oneWayDelay(msg.playerId, msg.t))
         // rides the ordered ctrl channel — last message wins by arrival
         engineFor(msg.playerId).setLoop?.(msg.playerId, msg)
         break

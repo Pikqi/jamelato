@@ -283,21 +283,26 @@ try {
   const statusShown = await phone.evalJs('document.querySelector("#status").textContent')
   check('phone: P2P connected (both data channels up)', statusShown === 'connected', JSON.stringify(String(statusShown)))
 
-  // ping/pong → Cristian offset + one-way delay in the dashboard
-  let delayLine = ''
+  // ping/pong → Cristian offset (via the debug handle — the cards are
+  // trimmed to name/instrument/scope/mix, the diagnostics are not on them)
+  let offsetInfo = null
   for (let i = 0; i < 60; i++) {
+    offsetInfo = await host.evalJs(`(() => {
+      const p = window.__elato.dashboard.get('p1')
+      return p && p.offset.ready ? { rttMs: p.offset.rttMs, offsetMs: p.offset.offset } : null
+    })()`)
+    if (offsetInfo) break
     await sleep(300)
-    hostDom = await host.evalJs('document.querySelector("#players").textContent')
-    const m = hostDom.match(/one-way delay \(n=(\d+)\)/)
-    if (m && Number(m[1]) > 5) {
-      delayLine = m[0]
-      break
-    }
   }
-  check('ping/pong on ctrl: one-way delay stats alive (n>5)', delayLine !== '', JSON.stringify(hostDom.slice(0, 120)))
   check(
-    'Cristian offset measured (rtt/offset in the row)',
-    /rtt: \d+ ms, offset: [-\d.]+ ms/.test(hostDom),
+    'ping/pong on ctrl: Cristian offset measured (host clock sync, via the debug handle)',
+    offsetInfo !== null,
+    JSON.stringify(offsetInfo),
+  )
+  hostDom = await host.evalJs('document.querySelector("#players").textContent')
+  check(
+    'card trimmed: no ping/rtt/delay/ice diagnostics on the player card',
+    !/ping:|rtt:|one-way delay|rtc: ice/.test(hostDom),
     JSON.stringify(hostDom.slice(0, 120)),
   )
 
@@ -310,18 +315,21 @@ try {
   }
   check(`phone receives pong back (window.__pongs=${pongs})`, pongs >= 1)
 
-  // --- rtc getStats line (RTT + per-channel message counters) ---
-  let rtcOk = false
+  // --- rtc getStats (RTT + per-channel message counters, via the debug
+  // handle — the hub polls getStats once a second) ---
+  let rtcStats = null
   for (let i = 0; i < 20; i++) {
-    hostDom = await host.evalJs('document.querySelector("#players").textContent')
-    if (/rtc: ice connected\s+·\s+rtt [\d.—]+ ms\s+·\s+msgs \d+↑\/\d+↓/.test(hostDom)) {
-      rtcOk = true
+    rtcStats = await host.evalJs('window.__elato.hub.stats("p1")')
+    if (rtcStats && rtcStats.ice === 'connected' && rtcStats.rttMs !== null && rtcStats.sent > 0 && rtcStats.received > 0) {
       break
     }
     await sleep(500)
   }
-  const rtcLine = (hostDom.match(/rtc: [^\n]*/) ?? [''])[0]
-  check('getStats on the host: rtt + per-channel messages shown', rtcOk, JSON.stringify(rtcLine))
+  check(
+    'getStats on the host: rtt + per-channel counters alive (via the debug handle)',
+    rtcStats !== null && rtcStats.ice === 'connected' && rtcStats.rttMs !== null && rtcStats.sent > 0 && rtcStats.received > 0,
+    JSON.stringify(rtcStats),
+  )
 
   // --- visualizer: master-output canvas sized and drawing ---
   const visOk = await host.evalJs(`(() => {
