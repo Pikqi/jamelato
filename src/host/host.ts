@@ -15,10 +15,10 @@ import type { AnyMsg, ToHostMsg } from '../shared/protocol'
 import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments'
 import { AudioHost } from './audio.ts'
 import { createInstruments, newerParam, type InstrumentEngine } from './instruments.ts'
-import { Pedal, confirmPedalOwner } from './pedal.ts'
+import { Pedal, confirmPedalOwner, loadPedalState, storePedalState } from './pedal.ts'
 import { PedalPanel } from './pedalPanel.ts'
 import { channelGain } from './mix.ts'
-import { clampBpm, Transport } from './transport.ts'
+import { clampBpm, loadStoredBpm, storeBpm, Transport } from './transport.ts'
 import { Dashboard } from './dashboard.ts'
 import { Visualizer } from './visualizer.ts'
 import qrcode from 'qrcode-generator'
@@ -29,12 +29,38 @@ const statusEl = $('#status')
 const logEl = $('#log')
 const bpmVal = $('#bpmVal')
 
+// sessionStorage guarded like the room code (hub.ts): a RELOAD keeps this
+// tab's tempo and pedal state, a NEW tab starts fresh.
+let sessionStore: Storage | null = null
+try {
+  sessionStore = sessionStorage
+} catch {
+  sessionStore = null
+}
+
 const audio = new AudioHost()
 const transport = new Transport()
+// restore the BPM before any phone re-links — phones get the grid in the
+// transport message on hello
+{
+  const storedBpm = loadStoredBpm(sessionStore)
+  if (storedBpm !== null) {
+    transport.setBpm(storedBpm)
+    bpmVal.textContent = String(storedBpm)
+  }
+}
 const instruments = createInstruments(audio, transport)
 // the pedal engine is registered under 'pedal' in createInstruments — the
 // concrete type is needed here for the state (the mirror + the owner push)
 const pedal = instruments.get('pedal') as Pedal
+// host-owned state, restored before any phone re-links (the hello push
+// reads pedal.state) — same path as a host-side knob turn
+{
+  const storedPedal = loadPedalState(sessionStore)
+  if (storedPedal !== null) {
+    pedal.setParam('host', { type: 'param', id: 'pedal', values: storedPedal, t: Date.now() })
+  }
+}
 new Visualizer(document.querySelector<HTMLCanvasElement>('#visualizer')!, () => audio.analyserNode())
 /** PlayerId → instrument declared in hello (routing key for note messages). */
 const playerInstrument = new Map<string, InstrumentId>()
@@ -336,7 +362,12 @@ const pedalPanel = new PedalPanel(
     if (pedalOwner !== null) pushPedalState(pedalOwner)
   },
 )
-pedal.onChange = () => pedalPanel.render()
+// onChange fires after every state change (phone param or host turn) — the
+// mirror refreshes and the stored copy stays in step
+pedal.onChange = () => {
+  pedalPanel.render()
+  storePedalState(sessionStore, pedal.state)
+}
 
 // Audio unlocks on the first user gesture anywhere in the page (browser
 // autoplay policy — any tap, touch or keypress counts); note messages
@@ -379,6 +410,7 @@ const nudgeBpm = (delta: number): void => {
   bpmVal.textContent = String(v)
   const t = Date.now()
   transport.setBpm(v)
+  storeBpm(sessionStore, v)
   bus.send({ type: 'transport', bpm: v, t, step: transport.stepAt(t), outMs: outMs() })
 }
 $('#bpmUp').addEventListener('click', () => nudgeBpm(5))

@@ -20,6 +20,38 @@ export function clampBpm(bpm: number): number {
   return Math.min(BPM_MAX, Math.max(BPM_MIN, Math.round(bpm)))
 }
 
+/** sessionStorage key for the jam's BPM — per tab, like the room code
+ *  (hub.ts CODE_KEY). */
+const BPM_KEY = 'elato-bpm'
+
+/** Minimal storage surface — sessionStorage in the tab, a fake in tests. */
+export type BpmStore = Pick<Storage, 'getItem' | 'setItem'>
+
+/** The BPM of the tab's previous load, or null when nothing valid is
+ *  stored (a fresh tab, unavailable storage, a corrupt entry). */
+export function loadStoredBpm(store: BpmStore | null): number | null {
+  if (store === null) return null
+  let raw: string | null = null
+  try {
+    raw = store.getItem(BPM_KEY)
+  } catch {
+    return null
+  }
+  if (raw === null) return null
+  const v = Number(raw)
+  return Number.isFinite(v) ? clampBpm(v) : null
+}
+
+/** Keeps the stored copy in step with every BPM change. */
+export function storeBpm(store: BpmStore | null, bpm: number): void {
+  if (store === null) return
+  try {
+    store.setItem(BPM_KEY, String(clampBpm(bpm)))
+  } catch {
+    // sessionStorage unavailable — the BPM just won't survive a reload
+  }
+}
+
 export class Transport {
   private readonly nowFn: () => number
   private bpm = DEFAULT_BPM

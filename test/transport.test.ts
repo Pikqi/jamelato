@@ -1,6 +1,6 @@
 // Unit tests for the shared tempo grid (host transport, wall-clock):
 // node --experimental-strip-types test/transport.test.ts
-import { BAR_STEPS, clampBpm, Transport } from '../src/host/transport.ts'
+import { BAR_STEPS, clampBpm, loadStoredBpm, storeBpm, Transport } from '../src/host/transport.ts'
 
 let pass = 0
 const fail: string[] = []
@@ -47,6 +47,50 @@ eq('step duration at 120 bpm', tr.stepMs, 125)
 eq('bar boundary keeps its wall time', tr.timeOfStep(boundary), boundaryTime)
 eq('step spacing after the change', tr.timeOfStep(boundary + 1) - tr.timeOfStep(boundary), 125)
 eq('nextBarStep after the change returns the same boundary', tr.nextBarStep(100000), boundary)
+
+// --- persistence: the BPM survives a host tab reload (sessionStorage) ---
+class FakeStore {
+  private readonly map = new Map<string, string>()
+  getItem(k: string): string | null {
+    return this.map.get(k) ?? null
+  }
+  setItem(k: string, v: string): void {
+    this.map.set(k, v)
+  }
+}
+const throwingStore = {
+  getItem: (): string | null => {
+    throw new Error('no storage')
+  },
+  setItem: (): void => {
+    throw new Error('no storage')
+  },
+}
+
+eq('a fresh tab has no stored bpm', loadStoredBpm(new FakeStore()), null)
+eq('no storage at all reads as nothing stored', loadStoredBpm(null), null)
+{
+  const s = new FakeStore()
+  storeBpm(s, 132)
+  eq('a stored bpm survives a reload', loadStoredBpm(s), 132)
+}
+{
+  const s = new FakeStore()
+  storeBpm(s, 999)
+  eq('storing clamps into the range', loadStoredBpm(s), 180)
+}
+{
+  const s = new FakeStore()
+  s.setItem('elato-bpm', 'abc')
+  eq('a corrupt entry reads as nothing stored', loadStoredBpm(s), null)
+}
+{
+  const s = new FakeStore()
+  s.setItem('elato-bpm', '72.4')
+  eq('a stored bpm is restored rounded', loadStoredBpm(s), 72)
+}
+eq('an unavailable storage reads as nothing stored', loadStoredBpm(throwingStore), null)
+storeBpm(throwingStore, 120) // storing without available storage must not throw
 
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)
 process.exit(fail.length === 0 ? 0 : 1)

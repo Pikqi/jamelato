@@ -11,7 +11,7 @@ import {
   knobDragValue,
   pedalKnob,
 } from '../src/shared/pedal.ts'
-import { confirmPedalOwner } from '../src/host/pedal.ts'
+import { confirmPedalOwner, loadPedalState, storePedalState } from '../src/host/pedal.ts'
 import { Pedal } from '../src/phone/pedal.ts'
 import type { ParamMsg } from '../src/shared/protocol.ts'
 import { channelFor, CH_CTRL, CH_EVENTS } from '../src/shared/rtc.ts'
@@ -173,6 +173,59 @@ eq('freed pedal goes to the next declarer', confirmPedalOwner(null, 'p3', 'pedal
     { bypass: 1 },
   ])
 }
+
+// --- persistence: the host-owned pedal state survives a host reload ---
+class FakeStore {
+  private readonly map = new Map<string, string>()
+  getItem(k: string): string | null {
+    return this.map.get(k) ?? null
+  }
+  setItem(k: string, v: string): void {
+    this.map.set(k, v)
+  }
+}
+const throwingStore = {
+  getItem: (): string | null => {
+    throw new Error('no storage')
+  },
+  setItem: (): void => {
+    throw new Error('no storage')
+  },
+}
+
+eq('a fresh tab has no stored pedal state', loadPedalState(new FakeStore()), null)
+eq('no storage at all reads as nothing stored', loadPedalState(null), null)
+{
+  const s = new FakeStore()
+  storePedalState(s, { drive: 0.5, tone: 3000, delay: 0.3, reverb: 0.7, bypass: 1 })
+  eq('a stored state survives a reload', loadPedalState(s), {
+    drive: 0.5,
+    tone: 3000,
+    delay: 0.3,
+    reverb: 0.7,
+    bypass: 1,
+  })
+}
+{
+  const s = new FakeStore()
+  s.setItem('elato-pedal', '{"drive": 9, "crush": 5, "tone": "loud", "reverb": -2}')
+  eq('a corrupt entry is filtered to known clamped knobs', loadPedalState(s), {
+    drive: 1,
+    tone: 12000,
+    delay: 0,
+    reverb: 0,
+    bypass: 0,
+  })
+}
+{
+  const s = new FakeStore()
+  s.setItem('elato-pedal', 'not json')
+  eq('unparseable entry reads as nothing stored', loadPedalState(s), null)
+  s.setItem('elato-pedal', '42')
+  eq('a non-object entry reads as nothing stored', loadPedalState(s), null)
+}
+eq('an unavailable storage reads as nothing stored', loadPedalState(throwingStore), null)
+storePedalState(throwingStore, { drive: 1 }) // storing without available storage must not throw
 
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)
 process.exit(fail.length === 0 ? 0 : 1)

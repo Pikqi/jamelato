@@ -19,6 +19,49 @@ import { DEFAULT_INSTRUMENT, type InstrumentId } from '../shared/instruments.ts'
 import type { AudioHost } from './audio.ts'
 import type { InstrumentEngine } from './instruments.ts'
 
+/** sessionStorage key for the pedal state — per tab, like the room code
+ *  (hub.ts CODE_KEY). */
+const PEDAL_KEY = 'elato-pedal'
+
+/** Minimal storage surface — sessionStorage in the tab, a fake in tests. */
+export type PedalStore = Pick<Storage, 'getItem' | 'setItem'>
+
+/** The host-owned pedal state of the tab's previous load, or null when
+ *  nothing valid is stored. The owner phone's snapshot is empty BY DESIGN,
+ *  so a reload has nothing else to restore from. */
+export function loadPedalState(store: PedalStore | null): Record<string, number> | null {
+  if (store === null) return null
+  let raw: string | null = null
+  try {
+    raw = store.getItem(PEDAL_KEY)
+  } catch {
+    return null
+  }
+  if (raw === null) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null
+  // applyPedalValues keeps only known knobs, clamped — a corrupt or
+  // hostile entry cannot wedge the engine
+  const state = defaultPedalState()
+  applyPedalValues(state, parsed as Record<string, number>)
+  return state
+}
+
+/** Keeps the stored copy in step with every knob turn, host or phone. */
+export function storePedalState(store: PedalStore | null, values: Readonly<Record<string, number>>): void {
+  if (store === null) return
+  try {
+    store.setItem(PEDAL_KEY, JSON.stringify(values))
+  } catch {
+    // sessionStorage unavailable — the pedal just won't survive a reload
+  }
+}
+
 /** Pedal ownership, pure — the hub consults it BEFORE echoing the
  *  instrument in welcome, and the hello case in host.ts runs the same
  *  idempotent decision for routing. Rules: the first player whose hello
