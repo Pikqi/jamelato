@@ -112,6 +112,51 @@ export function welcomeConfirmed(
     : null
 }
 
+/** Per-link gate for the phone's instrument snapshot. A snapshot carries
+ *  loop phases computed on the local grid, so it may only go out once
+ *  THIS link's grid is known: the link's first `transport` (after a host
+ *  reload the previous grid is stale; a reloaded page has none) and its
+ *  first pong (the Cristian offset the grid is evaluated with). Until
+ *  then a due snapshot is parked and flushed once, by whichever of the
+ *  two arrives last. */
+export class SnapshotGate {
+  private transportSeen = false
+  private pongSeen = false
+  private pending = false
+
+  /** Link up: park snapshots until the link's grid is known. */
+  linkUp(): void {
+    this.transportSeen = false
+    this.pongSeen = false
+    this.pending = true
+  }
+
+  /** A snapshot is due; true = send it now, false = parked. */
+  request(): boolean {
+    if (this.transportSeen && this.pongSeen) return true
+    this.pending = true
+    return false
+  }
+
+  /** A transport message arrived; true = flush the parked snapshot. */
+  transport(): boolean {
+    this.transportSeen = true
+    return this.flush()
+  }
+
+  /** A pong arrived; true = flush the parked snapshot. */
+  pong(): boolean {
+    this.pongSeen = true
+    return this.flush()
+  }
+
+  private flush(): boolean {
+    if (!this.pending || !this.transportSeen || !this.pongSeen) return false
+    this.pending = false
+    return true
+  }
+}
+
 /** Shared tempo grid of the jam, host → phones: one BPM plus a [t, step]
  *  sample of the grid — at host wall-clock time `t` the grid is at
  *  fractional step `step`. That sample plus the phone's Cristian offset
