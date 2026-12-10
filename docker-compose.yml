@@ -6,7 +6,7 @@ services:
       context: .
       args:
         PORT: ${PORT:-3001}
-    image: jam-elato
+    # image: jam-elato
     restart: unless-stopped
     environment:
       PORT: ${PORT:-3001}
