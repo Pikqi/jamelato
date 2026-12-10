@@ -1,0 +1,49 @@
+// Keyboard bindings for the drums, bass and shaker — the input for
+// players on a machine without a touchscreen (the pad and the pedal
+// stay pointer-only). Pure tables and lookups, no DOM: the mounts
+// translate a key into the same note flow a touch uses, so the host
+// cannot tell a key press from a finger.
+
+/** Lower-case e.key per drum, in DRUM_LABELS order — the 4×2 pad grid:
+ *  top row Q W E R, bottom row A S D F. */
+export const DRUM_KEYS: readonly string[] = ['q', 'w', 'e', 'r', 'a', 's', 'd', 'f']
+
+/** e.key per bass pitch, low to high — the two rows mirror the on-screen
+ *  strip: Z X C V B (low, bottom) and Q W E R T (high, top). */
+export const BASS_KEYS: readonly string[] = ['z', 'x', 'c', 'v', 'b', 'q', 'w', 'e', 'r', 't']
+
+/** Drives the shaker's tap fallback — the same pipeline as a touch. */
+export const SHAKER_KEY = ' '
+
+/** True when the browser reports touch input (a touchscreen phone or
+ *  laptop). Honest about the guarantee: maxTouchPoints > 0 says the
+ *  browser SEES touch hardware, so keys stay off; 0 says no touch input
+ *  exists and the keyboard is how this machine plays. Keys never replace
+ *  a working touch — both inputs stay live on the instruments. */
+export function hasTouchscreen(): boolean {
+  return navigator.maxTouchPoints > 0
+}
+
+export function drumIndexOfKey(key: string): number | null {
+  const i = DRUM_KEYS.indexOf(key.toLowerCase())
+  return i >= 0 ? i : null
+}
+
+export function bassPitchOfKey(key: string): number | null {
+  const i = BASS_KEYS.indexOf(key.toLowerCase())
+  return i >= 0 ? i : null
+}
+
+export function isShakerKey(key: string): boolean {
+  return key === SHAKER_KEY
+}
+
+const KEY_ID_BASE = 1_000_000
+const KEY_ORDER: readonly string[] = [...new Set([...DRUM_KEYS, ...BASS_KEYS])]
+
+/** Stable note id for a held key — far above any pointer id a real touch
+ *  produces, so a key and a finger never collide. Only defined for keys
+ *  that map (the callers look the instrument up first). */
+export function keyNoteId(key: string): number {
+  return KEY_ID_BASE + KEY_ORDER.indexOf(key.toLowerCase())
+}

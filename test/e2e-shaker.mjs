@@ -250,6 +250,17 @@ try {
   const heldAfter = await pollJs(phone, 'window.__elato.mounted.activeIds().length === 0', 1500)
   check('settled → held list empty', heldAfter === true, JSON.stringify(heldAfter))
 
+  // --- keyboard (headless chromium reports no touch points): SPACE
+  // drives the tap fallback — the same envelope pipeline as a touch ---
+  const keyHint = await phone.evalJs('document.querySelector(".key-hint")?.textContent')
+  check('keyboard: hint that keys play (touch-free machine)', typeof keyHint === 'string' && keyHint.length > 0, JSON.stringify(keyHint ?? null))
+  await phone.evalJs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))`)
+  const keyLive = await hostShaker(host, 'window.__elato.instruments.get("shaker").debugState("p1").live === true', 3000)
+  check('keyboard: SPACE taps → the live voice opens on the host', keyLive === true)
+  await sleep(1000)
+  const keySettled = await hostShaker(host, 'window.__elato.instruments.get("shaker").debugState("p1").live === false', 3000)
+  check('keyboard: the tapped spike decays like a touch (no stuck hiss)', keySettled === true)
+
   // --- looper: 1 bar via the UI select, REC via the real button ---
   await phone.evalJs(`(function () {
     const sel = document.querySelector('.shaker-bars')

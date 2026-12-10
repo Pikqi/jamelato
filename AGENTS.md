@@ -58,6 +58,8 @@ hub logic lives in the host tab, NOT on the server.
   the logic class has no DOM),
   `haptics.ts` (shared navigator.vibrate pulses: REC arm + loop tick —
   feature-detected, a no-op on iOS Safari),
+  `keys.ts` (keyboard bindings for touch-free machines — drums, bass
+  and shaker only, pure mapping tables),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
 - `test/` — unit tests (`*.test.ts`) and standalone e2e tests (`e2e-*.mjs`)
@@ -111,9 +113,9 @@ nix-shell shell.nix --run 'pnpm test:e2e'
 # one suite by hand — CHROME=… for a different binary:
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 17 checks
 nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 56 checks (3 chromiums: host + phone + no-hash page)
-nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 43 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
+nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 47 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
 nix-shell shell.nix --run 'node test/e2e-bass.mjs'   # 31 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
-nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 37 checks (2 chromiums; headless has no devicemotion — the
+nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 40 checks (2 chromiums; headless has no devicemotion — the
                                                      #  tap fallback drives the envelope; host needs --autoplay-policy)
 nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 18 checks (3 chromiums: host + two phones)
 nix-shell shell.nix --run 'node test/e2e-prod.mjs'   # 8 checks (4 chromiums: host + two phones + no-hash page; the

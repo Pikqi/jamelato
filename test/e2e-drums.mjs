@@ -272,6 +272,27 @@ try {
   const heldAfter = await phone.evalJs('window.__elato.mounted.activeIds().length')
   check('free play: lift → held list empty', heldAfter === 0, JSON.stringify(heldAfter))
 
+  // --- keyboard (headless chromium reports no touch points): keys ride
+  // the same hit/lift flow as a touch — the host cannot tell them apart
+  const keyHint = await phone.evalJs('document.querySelector(".key-hint")?.textContent')
+  check('keyboard: hint that keys play (touch-free machine)', typeof keyHint === 'string' && keyHint.length > 0, JSON.stringify(keyHint ?? null))
+  await phone.evalJs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }))`)
+  await sleep(400)
+  const keyPlayed = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
+  check('keyboard: a key press plays on the host like a touch', keyPlayed > played1, `played ${played1} → ${keyPlayed}`)
+  const keyHeld = await phone.evalJs(`(() => ({
+    held: window.__elato.mounted.activeIds().length,
+    flash: document.querySelector('.drum-pad[data-drum="0"]').classList.contains('hit'),
+  }))()`)
+  check('keyboard: a held key joins the held list and flashes the pad', keyHeld.held === 1 && keyHeld.flash === true, JSON.stringify(keyHeld))
+  await phone.evalJs(`window.dispatchEvent(new KeyboardEvent('keyup', { key: 'q' }))`)
+  await sleep(400)
+  const keyUp = await phone.evalJs(`(() => ({
+    held: window.__elato.mounted.activeIds().length,
+    flash: document.querySelector('.drum-pad[data-drum="0"]').classList.contains('hit'),
+  }))()`)
+  check('keyboard: key release lifts the note', keyUp.held === 0 && keyUp.flash === false, JSON.stringify(keyUp))
+
   // --- looper: 1 bar via the UI select, REC via the real button ---
   await phone.evalJs(`(function () {
     const sel = document.querySelector('.drum-bars')

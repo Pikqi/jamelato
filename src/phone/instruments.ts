@@ -17,6 +17,13 @@ import { Bass, type BassCache, type BassPhase } from './bass'
 import { Shaker, type ShakerCache, type ShakerPhase } from './shaker'
 import { mountPedal } from './pedal.ts'
 import { mountTonePanel, type Tone } from './tone.ts'
+import {
+  bassPitchOfKey,
+  drumIndexOfKey,
+  hasTouchscreen,
+  isShakerKey,
+  keyNoteId,
+} from './keys.ts'
 
 export interface InstrumentIO extends HapticsIO {
   send: (msg: NoteMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg | GateLoopMsg) => void
@@ -66,6 +73,37 @@ export interface PhoneInstrument {
   id: InstrumentId
   /** Wire the instrument's UI onto the root element (the whole screen). */
   mount(root: HTMLElement, io: InstrumentIO): MountedHandle
+}
+
+/** Key events a binding must ignore: auto-repeat, modifier chords and
+ *  typing into a form field (the name input in the header). */
+function keyEventBindable(e: KeyboardEvent): boolean {
+  if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return false
+  return !(
+    e.target instanceof HTMLInputElement ||
+    e.target instanceof HTMLTextAreaElement ||
+    e.target instanceof HTMLSelectElement
+  )
+}
+
+/** Subtle fixed hint that the keyboard drives this instrument — mounted
+ *  only on a touch-free machine; returns its removal. */
+let keyHintStyle: HTMLStyleElement | null = null
+function mountKeyHint(text: string): () => void {
+  if (keyHintStyle === null) {
+    keyHintStyle = document.createElement('style')
+    keyHintStyle.textContent = `
+      .key-hint { position: fixed; bottom: 3px; left: 0; right: 0;
+        text-align: center; font-size: 11px; color: #667;
+        pointer-events: none; z-index: 4; }
+    `
+    document.head.append(keyHintStyle)
+  }
+  const el = document.createElement('div')
+  el.className = 'key-hint'
+  el.textContent = text
+  document.body.append(el)
+  return () => el.remove()
 }
 
 /** XY pad: a play area (one pointer = one note id) under a drawable
@@ -657,6 +695,30 @@ const drumsInstrument: PhoneInstrument = {
     loopBtn.addEventListener('click', onLoop)
     clearBtn.addEventListener('click', onClear)
     barsSel.addEventListener('change', onBars)
+    // keyboard (touch-free machines): keys ride the same hit/lift flow
+    // as a finger — a synthetic pointer id no touch can reach
+    const onKeyHit = (e: KeyboardEvent) => {
+      if (!keyEventBindable(e)) return
+      const drum = drumIndexOfKey(e.key)
+      if (drum === null) return
+      e.preventDefault()
+      pads.hit(keyNoteId(e.key), drum)
+      padEls[drum].classList.add('hit')
+    }
+    const onKeyLift = (e: KeyboardEvent) => {
+      const drum = drumIndexOfKey(e.key)
+      if (drum === null) return
+      const id = keyNoteId(e.key)
+      if (!pads.isDown(id)) return
+      pads.lift(id)
+      padEls[drum].classList.remove('hit')
+    }
+    let removeKeyHint: (() => void) | null = null
+    if (!hasTouchscreen()) {
+      window.addEventListener('keydown', onKeyHit)
+      window.addEventListener('keyup', onKeyLift)
+      removeKeyHint = mountKeyHint('keys play: Q W E R · A S D F')
+    }
     render()
 
     return {
@@ -672,6 +734,9 @@ const drumsInstrument: PhoneInstrument = {
         loopBtn.removeEventListener('click', onLoop)
         clearBtn.removeEventListener('click', onClear)
         barsSel.removeEventListener('change', onBars)
+        window.removeEventListener('keydown', onKeyHit)
+        window.removeEventListener('keyup', onKeyLift)
+        removeKeyHint?.()
         style.remove()
         ui.remove()
       },
@@ -952,6 +1017,30 @@ const bassInstrument: PhoneInstrument = {
     loopBtn.addEventListener('click', onLoop)
     clearBtn.addEventListener('click', onClear)
     barsSel.addEventListener('change', onBars)
+    // keyboard (touch-free machines): keys ride the same hit/lift flow
+    // as a finger — a synthetic pointer id no touch can reach
+    const onKeyHit = (e: KeyboardEvent) => {
+      if (!keyEventBindable(e)) return
+      const pitch = bassPitchOfKey(e.key)
+      if (pitch === null) return
+      e.preventDefault()
+      bass.hit(keyNoteId(e.key), pitch)
+      keyEls[pitch].classList.add('hit')
+    }
+    const onKeyLift = (e: KeyboardEvent) => {
+      const pitch = bassPitchOfKey(e.key)
+      if (pitch === null) return
+      const id = keyNoteId(e.key)
+      if (!bass.isDown(id)) return
+      bass.lift(id)
+      keyEls[pitch].classList.remove('hit')
+    }
+    let removeKeyHint: (() => void) | null = null
+    if (!hasTouchscreen()) {
+      window.addEventListener('keydown', onKeyHit)
+      window.addEventListener('keyup', onKeyLift)
+      removeKeyHint = mountKeyHint('keys play: Z X C V B (low) · Q W E R T (high)')
+    }
     render()
 
     return {
@@ -970,6 +1059,9 @@ const bassInstrument: PhoneInstrument = {
         loopBtn.removeEventListener('click', onLoop)
         clearBtn.removeEventListener('click', onClear)
         barsSel.removeEventListener('change', onBars)
+        window.removeEventListener('keydown', onKeyHit)
+        window.removeEventListener('keyup', onKeyLift)
+        removeKeyHint?.()
         style.remove()
         ui.remove()
       },
@@ -1286,6 +1378,18 @@ const shakerInstrument: PhoneInstrument = {
     loopBtn.addEventListener('click', onLoop)
     clearBtn.addEventListener('click', onClear)
     barsSel.addEventListener('change', onBars)
+    // keyboard (touch-free machines): a key drives the tap fallback —
+    // the same envelope pipeline as a touch
+    const onKeyShake = (e: KeyboardEvent) => {
+      if (!keyEventBindable(e) || !isShakerKey(e.key)) return
+      e.preventDefault()
+      shaker.tap(Date.now())
+    }
+    let removeKeyHint: (() => void) | null = null
+    if (!hasTouchscreen()) {
+      window.addEventListener('keydown', onKeyShake)
+      removeKeyHint = mountKeyHint('SPACE shakes')
+    }
     render()
 
     return {
@@ -1300,6 +1404,8 @@ const shakerInstrument: PhoneInstrument = {
         loopBtn.removeEventListener('click', onLoop)
         clearBtn.removeEventListener('click', onClear)
         barsSel.removeEventListener('change', onBars)
+        window.removeEventListener('keydown', onKeyShake)
+        removeKeyHint?.()
         style.remove()
         ui.remove()
       },
