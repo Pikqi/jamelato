@@ -116,6 +116,15 @@ loopback origin for an address phones can reach (`src/shared/joinUrl.ts`).
 `HTTPS=1 pnpm run dev` adds `@vitejs/plugin-basic-ssl` (self-signed cert):
 phones expose `devicemotion` only in a secure context.
 
+## Dev server + Orca browser (only when running inside Orca)
+
+Inside Orca the global `orca-dev-preview` skill applies; the project specifics:
+
+- Two servers move together: `SIG_PORT=<sig> nix-shell shell.nix --run 'pnpm
+  run dev --port <http> --strictPort'` (the extra args go to vite).
+- Open the host page at `http://<lan-ip>:<http>/host`; a phone tab opens the
+  `/play#…` join URL from the host page, with iPhone device emulation.
+
 ## Tests
 
 ```sh
