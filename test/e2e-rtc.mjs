@@ -405,6 +405,73 @@ try {
   const droneOff = await host.evalJs('document.querySelector("#audioState").textContent')
   check('drone: touchEnd → voice released', /active voices: 0/.test(droneOff), JSON.stringify(droneOff))
 
+  // --- pad tone panel: per-player synth settings ride param messages
+  // (id 'tone') — the host engine keeps them per player. The panel swaps
+  // the volume gate's screen region, so the pad still plays while the
+  // tone is being shaped ---
+  await phone.evalJs('document.querySelector(".gate-tone").click()')
+  const toneOpen = await phone.evalJs(`(() => ({
+    open: document.querySelector('.tone-panel.open') !== null,
+    gateHidden: document.querySelector('.gate-timeline')?.offsetParent === null,
+    wave: document.querySelector('.tone-panel [data-knob="wave"]')?.value ?? null,
+    controls: document.querySelectorAll('.tone-panel [data-knob]').length,
+  }))()`)
+  check(
+    'tone: TONE swaps the gate for the tone band (7 controls)',
+    toneOpen.open === true && toneOpen.gateHidden === true && toneOpen.wave === '0' && toneOpen.controls === 7,
+    JSON.stringify(toneOpen),
+  )
+  // the play area below the band stays live — a note plays mid-shaping
+  await phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 120, y: 400 }] })
+  await sleep(400)
+  const playInTone = await host.evalJs('document.querySelector("#audioState").textContent')
+  check(
+    'tone: the pad still plays while the tone band is open',
+    /active voices: 1/.test(playInTone),
+    JSON.stringify(playInTone),
+  )
+  await phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await sleep(400)
+  await phone.evalJs(`(() => {
+    const sel = document.querySelector('.tone-panel [data-knob="wave"]')
+    sel.value = '2'
+    sel.dispatchEvent(new Event('change'))
+  })()`)
+  await sleep(300)
+  const toneWave = await host.evalJs('window.__elato.instruments.get("pad").tone("p1")')
+  check(
+    'tone: WAVE=TRI reaches the host engine (param, id tone)',
+    toneWave?.wave === 2,
+    JSON.stringify(toneWave),
+  )
+  const tonePhone = await phone.evalJs(`(() => ({
+    waveLabel: document.querySelector('.tone-panel [data-knob="wave"] option:checked')?.textContent ?? '',
+    detuneVal: document.querySelector('.tone-panel [data-knob="detune"] .tone-val')?.textContent ?? '',
+  }))()`)
+  check(
+    'tone: the phone shows TRI selected (detune still 0)',
+    tonePhone.waveLabel === 'TRI' && tonePhone.detuneVal === '0',
+    JSON.stringify(tonePhone),
+  )
+  await phone.evalJs(`document.querySelector('.tone-panel [data-knob="scale"]').click()`)
+  await sleep(300)
+  const toneScale = await host.evalJs('window.__elato.instruments.get("pad").tone("p1")')
+  check(
+    'tone: SCALE switch commits to the host (pentatonic lock on)',
+    toneScale?.scale === 1,
+    JSON.stringify(toneScale),
+  )
+  await phone.evalJs('document.querySelector(".gate-tone").click()')
+  const toneClosed = await phone.evalJs(`(() => ({
+    panel: document.querySelector('.tone-panel.open') === null,
+    gateBack: document.querySelector('.gate-timeline')?.offsetParent !== null,
+  }))()`)
+  check(
+    'tone: TONE again restores the volume gate',
+    toneClosed.panel === true && toneClosed.gateBack === true,
+    JSON.stringify(toneClosed),
+  )
+
   // --- back button: reopens the picker over the page (the dropdown is gone) ---
   const backOk = await phone.evalJs(`(() => ({
     back: document.querySelector('#back') !== null,

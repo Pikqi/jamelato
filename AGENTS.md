@@ -26,7 +26,9 @@ hub logic lives in the host tab, NOT on the server.
   `instruments.ts` (instrument ids), `joinUrl.ts` (phone-reachable join
   origin), `pedal.ts` (pedal knob registry —
   defined once, iterated by the phone UI, the host engine and the host
-  mirror), `bass.ts` (bass pitch strip — pentatonic table shared by the
+  mirror), `padsynth.ts` (pad tone controls — knob registry iterated by
+  the phone panel and the host pad engine, plus the pentatonic quantize),
+  `bass.ts` (bass pitch strip — pentatonic table shared by the
   phone looper and the host engine), `tempo.ts` (DEFAULT_BPM),
   `gate.ts` (pad volume gate resolution — 64ths),
   `wakeLock.ts` (screen wake lock — keeps the jam alive on a sleeping
@@ -52,6 +54,8 @@ hub logic lives in the host tab, NOT on the server.
   tap fallback — no DOM),
   `pedal.ts` (pedal knob UI + logic),
   `gate.ts` (pad volume gate: drawing + looper commands, no DOM),
+  `tone.ts` (pad tone controls: values/param messages + panel mount —
+  the logic class has no DOM),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
 - `test/` — unit tests (`*.test.ts`) and standalone e2e tests (`e2e-*.mjs`)
@@ -239,6 +243,19 @@ stays in the POC repo as a reference.
   on the shared grid; off = fully open. An edit of a playing curve (same
   start + length) keeps the scheduler cursor; a new run starts at the
   current cell. A `bye` drops it (`Engine.releaseAll`).
+- The pad's TONE controls (wave, range, scale, detune, resonance, attack,
+  release — `src/shared/padsynth.ts`) are PLAYER-owned state, unlike the
+  host-owned pedal: the phone panel sends `param` messages (`id: 'tone'`,
+  live on events / commit on ctrl, exactly the pedal knob pattern) and the
+  pad's snapshot re-declares the whole state on every link-up; the tone
+  survives instrument switches and reloads through the phone's localStorage
+  cache. The host engine keeps it per player and applies live changes to
+  held voices (wave/detune/resonance and a re-pitched frequency when
+  RANGE/SCALE change); attack/release shape new voices, and the release
+  is read at voice kill. A `bye` drops the player's tone state. The TONE
+  button swaps the gate timeline for the tone band (either/or — never
+  both on screen), so the play area stays live and the player shapes the
+  tone mid-play.
 - The shaker (`shaker`) is ANALOG, not hit-based: the phone's smoothed
   motion energy rides `NoteMsg` (id `shake`, x = energy 0–1, on while
   above a floor — a still phone sends nothing, but a steady shake sends a

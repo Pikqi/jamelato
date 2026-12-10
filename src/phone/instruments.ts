@@ -15,6 +15,7 @@ import { DrumPads, DRUM_LABELS, type DrumCache, type DrumPhase, type TransportIn
 import { Bass, type BassCache, type BassPhase } from './bass'
 import { Shaker, type ShakerCache, type ShakerPhase } from './shaker'
 import { mountPedal } from './pedal.ts'
+import { mountTonePanel, type Tone } from './tone.ts'
 
 export interface InstrumentIO {
   send: (msg: NoteMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg | GateLoopMsg) => void
@@ -99,6 +100,9 @@ const padInstrument: PhoneInstrument = {
   mount(root, io) {
     const pad = new Pad(io)
     const gate = new Gate(io, gateCache.state ?? undefined)
+    // the tone panel takes the gate timeline's place while open (onTone
+    // swaps the two views) — the play area below stays live either way
+    const { tone, panel } = mountTonePanel(root, io)
 
     const style = document.createElement('style')
     style.textContent = `
@@ -138,7 +142,10 @@ const padInstrument: PhoneInstrument = {
     const clearBtn = document.createElement('button')
     clearBtn.className = 'gate-clear'
     clearBtn.textContent = 'CLEAR'
-    controls.append(barsSel, recBtn, loopBtn, clearBtn)
+    const toneBtn = document.createElement('button')
+    toneBtn.className = 'gate-tone'
+    toneBtn.textContent = 'TONE'
+    controls.append(barsSel, recBtn, loopBtn, clearBtn, toneBtn)
 
     const timeline = document.createElement('div')
     timeline.className = 'gate-timeline'
@@ -289,6 +296,19 @@ const padInstrument: PhoneInstrument = {
       syncCache()
       draw()
     }
+    const onTone = () => {
+      // either the tone panel or the volume gate — never both; the play
+      // area below stays live either way, so tone can be shaped mid-play
+      if (panel.isOpen()) {
+        panel.close()
+        timeline.style.display = ''
+        toneBtn.classList.remove('loop-on')
+      } else {
+        timeline.style.display = 'none'
+        panel.open()
+        toneBtn.classList.add('loop-on')
+      }
+    }
 
     // the play area: x/y normalized to it, not to the screen
     const norm = (e: PointerEvent): { x: number; y: number } => {
@@ -326,16 +346,18 @@ const padInstrument: PhoneInstrument = {
     loopBtn.addEventListener('click', onLoop)
     clearBtn.addEventListener('click', onClear)
     barsSel.addEventListener('change', onBars)
+    toneBtn.addEventListener('click', onTone)
     render()
     draw()
 
     // the heartbeat reads the pad's held notes; a link-up re-declares the
-    // gate curve (reconnect / host reload)
-    const instance: MountedInstrument & { pad: Pad; gate: Gate } = {
+    // tone settings and the gate curve (reconnect / host reload)
+    const instance: MountedInstrument & { pad: Pad; gate: Gate; tone: Tone } = {
       pad,
       gate,
+      tone,
       activeIds: () => pad.activeIds(),
-      snapshot: () => gate.snapshot(),
+      snapshot: () => [...tone.snapshot(), ...gate.snapshot()],
     }
     return {
       instance,
@@ -353,6 +375,8 @@ const padInstrument: PhoneInstrument = {
         loopBtn.removeEventListener('click', onLoop)
         clearBtn.removeEventListener('click', onClear)
         barsSel.removeEventListener('change', onBars)
+        toneBtn.removeEventListener('click', onTone)
+        panel.destroy()
         style.remove()
         ui.remove()
         area.remove()
