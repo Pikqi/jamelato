@@ -273,6 +273,37 @@ export class DrumPads {
     this.sendLoop()
   }
 
+  /** Bars the timeline shows and a tap edits: the selector while there is
+   *  no pattern yet (the first tapped note fixes the length), otherwise
+   *  the pattern's own length. */
+  viewBars(): number {
+    return this.pattern.size === 0 && this.recPattern === null ? this.bars : this.patternBars
+  }
+
+  /** Tap on the timeline: adds the note at (step, drum), or removes it if
+   *  it is there. Edits the committed pattern, so not while a take is
+   *  armed or recording. A playing loop keeps its phase (same startStep);
+   *  removing the last note is a CLEAR. */
+  toggleStep(step: number, drum: number): void {
+    if (this.phase === 'wait' || this.phase === 'rec') return
+    const s = Math.floor(step)
+    const d = Math.floor(drum)
+    const bars = this.viewBars()
+    if (s < 0 || s >= bars * BAR_STEPS || d < 0 || d >= DRUM_COUNT) return
+    this.patternBars = bars
+    const bucket = this.pattern.get(s) ?? []
+    const next = bucket.includes(d) ? bucket.filter((x) => x !== d) : [...bucket, d]
+    if (next.length > 0) this.pattern.set(s, next)
+    else this.pattern.delete(s)
+    if (this.pattern.size === 0) {
+      this.clear()
+      return
+    }
+    if (this.phase === 'idle') this.phase = 'hold'
+    this.io.vibrate?.()
+    this.sendLoop()
+  }
+
   /** Length of the NEXT recording (1 | 2 | 4 bars) — local only. */
   setBars(bars: number): void {
     if (bars !== 1 && bars !== 2 && bars !== 4) return

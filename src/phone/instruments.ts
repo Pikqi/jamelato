@@ -163,8 +163,11 @@ const drumsInstrument: PhoneInstrument = {
       .drum-controls button.rec-on { background: #c33; color: #fff; }
       .drum-controls button.loop-on { background: #2a5; color: #111; }
       .drum-timeline { padding: 0 12px; }
-      .drum-track { position: relative; height: 104px; background: #161616;
-        border: 1px solid #333; border-radius: 8px; overflow: hidden; }
+      .drum-track { position: relative; height: 160px;
+        /* alternate shading marks the 8 drum lanes a tap lands in */
+        background: repeating-linear-gradient(#161616 0 12.5%, #1c1c1c 12.5% 25%);
+        border: 1px solid #333; border-radius: 8px; overflow: hidden;
+        touch-action: none; cursor: pointer; }
       .drum-hit { position: absolute; border-radius: 2px; }
       .drum-beat { position: absolute; top: 0; bottom: 0; width: 1px;
         background: #262626; }
@@ -264,7 +267,7 @@ const drumsInstrument: PhoneInstrument = {
       for (const el of [...track.querySelectorAll('.drum-hit, .drum-beat, .drum-barline')]) {
         el.remove()
       }
-      const bars = pads.patternBars
+      const bars = pads.viewBars()
       const steps = bars * 16
       for (let b = 1; b < bars; b++) {
         const el = document.createElement('div')
@@ -307,8 +310,7 @@ const drumsInstrument: PhoneInstrument = {
       pads.advance()
       syncCache()
       render()
-      const hits = pads.patternHits()
-      const sig = `${pads.phase}:${pads.patternBars}:${hits.length}`
+      const sig = `${pads.phase}:${pads.viewBars()}:${pads.patternHits().join(';')}`
       if (sig !== blocksSig) rebuildBlocks(sig)
       const pos = pads.pos()
       if (pos >= 0) {
@@ -333,6 +335,19 @@ const drumsInstrument: PhoneInstrument = {
       const drum = Number((el as HTMLElement).dataset.drum)
       pads.hit(e.pointerId, drum)
       el.classList.add('hit')
+    }
+    // a tap on the timeline toggles the note under it — the cell is the
+    // 16th column × drum lane the blocks are drawn in
+    const onTrack = (e: PointerEvent) => {
+      e.preventDefault()
+      const r = track.getBoundingClientRect()
+      const steps = pads.viewBars() * 16
+      pads.toggleStep(
+        ((e.clientX - r.left) / r.width) * steps,
+        ((e.clientY - r.top) / r.height) * DRUM_LABELS.length,
+      )
+      syncCache()
+      render()
     }
     const up = (e: PointerEvent) => {
       const d = pads.drumOf(e.pointerId)
@@ -363,6 +378,7 @@ const drumsInstrument: PhoneInstrument = {
     }
 
     grid.addEventListener('pointerdown', down)
+    track.addEventListener('pointerdown', onTrack)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', up)
     recBtn.addEventListener('click', onRec)
@@ -377,6 +393,7 @@ const drumsInstrument: PhoneInstrument = {
         clearInterval(lineTimer)
         syncCache()
         grid.removeEventListener('pointerdown', down)
+        track.removeEventListener('pointerdown', onTrack)
         window.removeEventListener('pointerup', up)
         window.removeEventListener('pointercancel', up)
         recBtn.removeEventListener('click', onRec)

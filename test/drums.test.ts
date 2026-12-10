@@ -219,6 +219,45 @@ eq('empty pattern → empty snapshot', pads2.snapshot(), [])
   eq('drum count shared by both ends', DRUM_COUNT, 8)
 }
 
+// --- timeline taps: toggle a note in the pattern ---
+
+{
+  const m: (NoteMsg | DrumLoopMsg)[] = []
+  const tr = { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true }
+  const p = new DrumPads({ send: (x) => m.push(x), now: () => 1000, transport: tr })
+  p.setBars(1)
+  eq('empty timeline shows the bars selector', p.viewBars(), 1)
+  p.toggleStep(3.7, 2.2)
+  eq('tap adds the note at the floored cell', p.patternHits(), [[3, 2]])
+  eq('first tap fixes the pattern length and parks it in hold', [p.patternBars, p.phase, p.loopOn], [1, 'hold', false])
+  eq('tap sends the edited pattern', [(m.at(-1) as DrumLoopMsg).hits, (m.at(-1) as DrumLoopMsg).bars], [[[3, 2]], 1])
+  p.setBars(4)
+  eq('a pattern keeps its own length on screen', p.viewBars(), 1)
+  p.toggleStep(3, 5)
+  eq('a second drum on the same step stacks', p.patternHits(), [[3, 2], [3, 5]])
+  p.toggleStep(3, 2)
+  eq('tap on an existing note removes it', p.patternHits(), [[3, 5]])
+  const before = m.length
+  p.toggleStep(16, 0)
+  p.toggleStep(0, 8)
+  p.toggleStep(-1, 0)
+  eq('taps outside the grid are ignored', [m.length, p.patternHits()], [before, [[3, 5]]])
+  p.setLoop(true)
+  const start = (m.at(-1) as DrumLoopMsg).startStep
+  p.toggleStep(7, 1)
+  eq('editing a playing loop keeps it on, same phase', [(m.at(-1) as DrumLoopMsg).on, (m.at(-1) as DrumLoopMsg).startStep], [true, start])
+  p.startRec()
+  const rec = m.length
+  p.toggleStep(9, 1)
+  eq('no edits while a take is armed', m.length, rec)
+  p.cancelRec()
+  eq('the pattern is untouched after the cancel', p.patternHits(), [[3, 5], [7, 1]])
+  p.toggleStep(3, 5)
+  p.toggleStep(7, 1)
+  eq('removing the last note clears', [p.phase, p.patternHits(), (m.at(-1) as DrumLoopMsg).hits], ['idle', [], []])
+  eq('after a clear the selector drives the timeline again', p.viewBars(), 4)
+}
+
 // --- host Drums: loopView (the dashboard card source) ---
 // No AudioContext under node — loopView must not need one: it reads the
 // same wall-clock grid the scheduler re-pins the ctx to every tick.
@@ -252,6 +291,24 @@ eq('empty pattern → empty snapshot', pads2.snapshot(), [])
   }
   engine.setLoop('p1', { type: 'drumloop', bars: 2, startStep: 32, hits: [], on: true, t: 0 })
   eq('loopView: empty pattern drops out of the card', engine.loopView('p1'), null)
+  {
+    // the scheduler cursor: an edit of the playing loop keeps it, a new run rewinds it
+    const cursor = () => (engine as unknown as { loops: Map<string, { nextStep: number }> }).loops.get('p1')!.nextStep
+    engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 16, hits: [[0, 0]], on: true, t: 0 })
+    const lp = (engine as unknown as { loops: Map<string, { nextStep: number }> }).loops.get('p1')!
+    lp.nextStep = 40 // as if the scheduler had run up to step 40
+    engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 16, hits: [[0, 0], [4, 1]], on: true, t: 0 })
+    eq('edit of the playing loop keeps the scheduler cursor', cursor(), 40)
+    engine.setLoop('p1', { type: 'drumloop', bars: 2, startStep: 16, hits: [[0, 0]], on: true, t: 0 })
+    eq('a new loop length restarts from the start step', cursor(), 16)
+    lp.nextStep = 40
+    engine.setLoop('p1', { type: 'drumloop', bars: 2, startStep: 48, hits: [[0, 0]], on: true, t: 0 })
+    eq('a new start step restarts from it', cursor(), 48)
+    engine.setLoop('p1', { type: 'drumloop', bars: 2, startStep: 48, hits: [[0, 0]], on: false, t: 0 })
+    lp.nextStep = 60
+    engine.setLoop('p1', { type: 'drumloop', bars: 2, startStep: 48, hits: [[0, 0]], on: true, t: 0 })
+    eq('LOOP on after hold restarts from the start step', cursor(), 48)
+  }
   engine.setLoop('p1', { type: 'drumloop', bars: 1, startStep: 16, hits: [[0, 0]], on: true, t: 0 })
   engine.releaseAll('p1')
   eq('loopView: bye drops the card grid', engine.loopView('p1'), null)

@@ -206,7 +206,11 @@ stays in the POC repo as a reference.
   schedules playback on the AudioContext clock (per-tick grid→ctx
   conversion, late-grace for the transport delay). REC over a playing
   loop stops it on the host first (the new take replaces it; cancel
-  leaves the old pattern in hold). A `bye` drops the player's loop; the
+  leaves the old pattern in hold). A tap on the timeline toggles one
+  note (`toggleStep`) and re-sends the whole `drumloop` with the SAME
+  startStep; the host keeps its scheduler cursor for such an edit (same
+  start + length) — rewinding it would replay already-scheduled hits.
+  A `bye` drops the player's loop; the
   pattern survives an instrument switch through a page-level phone
   cache; the snapshot re-declares pattern + phase, so a reconnect or
   even a host reload restores the loop. Never add per-event host→phone

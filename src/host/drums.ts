@@ -144,6 +144,8 @@ export class Drums implements InstrumentEngine {
   setLoop(playerId: string, msg: DrumLoopMsg): void {
     const lp = this.loopOf(playerId)
     const bars = msg.bars === 1 || msg.bars === 2 || msg.bars === 4 ? msg.bars : 2
+    const wasOn = lp.on
+    const prevSteps = lp.loopSteps
     lp.loopSteps = bars * BAR_STEPS
     const hits = new Map<number, number[]>()
     for (const pair of msg.hits.slice(0, MAX_HITS)) {
@@ -157,8 +159,13 @@ export class Drums implements InstrumentEngine {
     lp.hits = hits
     lp.on = msg.on === true && hits.size > 0
     if (lp.on) {
-      lp.startStep = Math.max(0, Math.round(msg.startStep))
-      lp.nextStep = lp.startStep
+      const start = Math.max(0, Math.round(msg.startStep))
+      // an edit of the playing loop (same run: start + length) keeps the
+      // scheduler cursor — rewinding it would replay the hits already
+      // scheduled inside the late-grace window
+      const sameRun = wasOn && start === lp.startStep && lp.loopSteps === prevSteps
+      lp.startStep = start
+      if (!sameRun) lp.nextStep = start
     }
   }
 
