@@ -247,6 +247,46 @@ export class Bass {
     this.sendLoop()
   }
 
+  /** Bars the timeline shows and a tap edits: the selector while there is
+   *  no line yet (the first tapped note fixes the length), otherwise the
+   *  line's own length. */
+  viewBars(): number {
+    return this.pattern.size === 0 && this.recPattern === null ? this.bars : this.patternBars
+  }
+
+  /** Tap on the timeline at (step, pitch): removes the note covering that
+   *  cell if it has this pitch, otherwise adds a one-step note there. The
+   *  engine is mono, so the new note replaces one starting on the same
+   *  step and cuts short one still sounding. Not while a take is armed or
+   *  recording; a playing loop keeps its phase; removing the last note is
+   *  a CLEAR. */
+  toggleStep(step: number, pitch: number): void {
+    if (this.phase === 'wait' || this.phase === 'rec') return
+    const s = Math.floor(step)
+    const p = Math.floor(pitch)
+    const bars = this.viewBars()
+    if (s < 0 || s >= bars * BAR_STEPS || p < 0 || p >= BASS_PITCH_COUNT) return
+    this.patternBars = bars
+    let covering: number | null = null
+    for (const [s0, [p0, len]] of this.pattern) {
+      if (s0 <= s && s < s0 + len) covering = s0
+    }
+    const hit = covering === null ? undefined : this.pattern.get(covering)
+    if (covering !== null && hit !== undefined && hit[0] === p) {
+      this.pattern.delete(covering)
+    } else {
+      if (covering !== null && hit !== undefined && covering < s) this.pattern.set(covering, [hit[0], s - covering])
+      this.pattern.set(s, [p, 1])
+    }
+    if (this.pattern.size === 0) {
+      this.clear()
+      return
+    }
+    if (this.phase === 'idle') this.phase = 'hold'
+    this.io.vibrate?.()
+    this.sendLoop()
+  }
+
   /** Length of the NEXT recording (1 | 2 | 4 bars) — local only. */
   setBars(bars: number): void {
     if (bars !== 1 && bars !== 2 && bars !== 4) return

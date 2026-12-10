@@ -150,6 +150,8 @@ export class Bass implements InstrumentEngine {
     if (msg.type !== 'bassloop') return
     const lp = this.loopOf(playerId)
     const bars = msg.bars === 1 || msg.bars === 2 || msg.bars === 4 ? msg.bars : 2
+    const wasOn = lp.on
+    const prevSteps = lp.loopSteps
     lp.loopSteps = bars * BAR_STEPS
     const hits = new Map<number, [number, number]>()
     for (const triple of msg.hits.slice(0, MAX_HITS)) {
@@ -162,8 +164,12 @@ export class Bass implements InstrumentEngine {
     lp.hits = hits
     lp.on = msg.on === true && hits.size > 0
     if (lp.on) {
-      lp.startStep = Math.max(0, Math.round(msg.startStep))
-      lp.nextStep = lp.startStep
+      const start = Math.max(0, Math.round(msg.startStep))
+      // an edit of the playing loop (same run: start + length) keeps the
+      // scheduler cursor — rewinding it would replay already-scheduled notes
+      const sameRun = wasOn && start === lp.startStep && lp.loopSteps === prevSteps
+      lp.startStep = start
+      if (!sameRun) lp.nextStep = start
     }
   }
 

@@ -247,6 +247,49 @@ eq('empty pattern → empty snapshot', bass2.snapshot(), [])
   eq('switched instance keeps the page-level seq', sw.map((m) => (m as NoteMsg).seq), [1, 2, 3])
 }
 
+// --- timeline taps: toggle a note in the line ---
+
+{
+  const m: (NoteMsg | BassLoopMsg)[] = []
+  const tr = { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true }
+  const p = new Bass({ send: (x) => m.push(x), now: () => 1000, transport: tr })
+  p.setBars(1)
+  eq('empty timeline shows the bars selector', p.viewBars(), 1)
+  p.toggleStep(3.7, 2.4)
+  eq('tap adds a one-step note at the floored cell', p.patternNotes(), [[3, 2, 1]])
+  eq('first tap fixes the length and parks it in hold', [p.patternBars, p.phase, p.loopOn], [1, 'hold', false])
+  eq('tap sends the edited line', (m.at(-1) as BassLoopMsg).hits, [[3, 2, 1]])
+  p.toggleStep(3, 5)
+  eq('mono: another pitch on the same step replaces the note', p.patternNotes(), [[3, 5, 1]])
+  p.toggleStep(3, 5)
+  eq('tap on the note removes it — last note clears', [p.patternNotes(), p.phase], [[], 'idle'])
+  p.toggleStep(0, 1)
+  p.toggleStep(4, 1)
+  // a long recorded note: a tap inside it with its own pitch removes it,
+  // another pitch cuts it short
+  ;(p as unknown as { pattern: Map<number, [number, number]> }).pattern.set(8, [6, 6])
+  p.toggleStep(10, 6)
+  eq('tap inside a long note of the same pitch removes it', p.patternNotes(), [[0, 1, 1], [4, 1, 1]])
+  ;(p as unknown as { pattern: Map<number, [number, number]> }).pattern.set(8, [6, 6])
+  p.toggleStep(11, 3)
+  eq('another pitch inside a long note cuts it short', p.patternNotes(), [[0, 1, 1], [4, 1, 1], [8, 6, 3], [11, 3, 1]])
+  const before = m.length
+  p.toggleStep(16, 0)
+  p.toggleStep(0, BASS_PITCH_COUNT)
+  p.toggleStep(0, -1)
+  eq('taps outside the grid are ignored', m.length, before)
+  p.setLoop(true)
+  const start = (m.at(-1) as BassLoopMsg).startStep
+  p.toggleStep(14, 0)
+  eq('editing a playing loop keeps it on, same phase', [(m.at(-1) as BassLoopMsg).on, (m.at(-1) as BassLoopMsg).startStep], [true, start])
+  p.startRec()
+  const rec = m.length
+  p.toggleStep(2, 2)
+  eq('no edits while a take is armed', m.length, rec)
+  p.cancelRec()
+  eq('the line is untouched after the cancel', p.patternNotes().length, 5)
+}
+
 // --- host Bass: pattern validation + held contract (no AudioContext
 // under node — the voice is a no-op, the bookkeeping must still hold) ---
 
@@ -273,6 +316,20 @@ eq('empty pattern → empty snapshot', bass2.snapshot(), [])
   eq('on: false keeps the pattern, stops playback', [engine.debugState('p1').loopOn, engine.debugState('p1').recorded], [false, 1])
   engine.setLoop('p1', { type: 'bassloop', bars: 1, startStep: 16, hits: [], on: true, t: 0 })
   eq('empty pattern drops the loop', engine.debugState('p1').recorded, 0)
+  {
+    // the scheduler cursor: an edit of the playing loop keeps it, a new run rewinds it
+    engine.setLoop('p1', { type: 'bassloop', bars: 1, startStep: 16, hits: [[0, 0, 1]], on: true, t: 0 })
+    const lp = (engine as unknown as { loops: Map<string, { nextStep: number }> }).loops.get('p1')!
+    lp.nextStep = 40
+    engine.setLoop('p1', { type: 'bassloop', bars: 1, startStep: 16, hits: [[0, 0, 1], [4, 2, 1]], on: true, t: 0 })
+    eq('edit of the playing loop keeps the scheduler cursor', lp.nextStep, 40)
+    engine.setLoop('p1', { type: 'bassloop', bars: 2, startStep: 16, hits: [[0, 0, 1]], on: true, t: 0 })
+    eq('a new loop length restarts from the start step', lp.nextStep, 16)
+    lp.nextStep = 40
+    engine.setLoop('p1', { type: 'bassloop', bars: 2, startStep: 48, hits: [[0, 0, 1]], on: true, t: 0 })
+    eq('a new start step restarts from it', lp.nextStep, 48)
+  }
+
   engine.setLoop('p1', { type: 'bassloop', bars: 1, startStep: 16, hits: [[0, 0, 1]], on: true, t: 0 })
   engine.releaseAll('p1')
   eq('bye drops the loop state', engine.debugState('p1').recorded, 0)

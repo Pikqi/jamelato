@@ -453,10 +453,12 @@ const bassInstrument: PhoneInstrument = {
       .bass-controls button.rec-on { background: #c33; color: #fff; }
       .bass-controls button.loop-on { background: #2a5; color: #111; }
       .bass-timeline { padding: 0 12px; }
-      .bass-track { position: relative; height: 56px; background: #161616;
-        border: 1px solid #333; border-radius: 8px; overflow: hidden; }
-      .bass-note { position: absolute; top: 8px; bottom: 8px; border-radius: 3px;
-        background: #d84; }
+      .bass-track { position: relative; height: 160px;
+        /* alternate shading marks the 10 pitch rows a tap lands in */
+        background: repeating-linear-gradient(#161616 0 10%, #1c1c1c 10% 20%);
+        border: 1px solid #333; border-radius: 8px; overflow: hidden;
+        touch-action: none; cursor: pointer; }
+      .bass-note { position: absolute; border-radius: 3px; background: #d84; }
       .bass-beat { position: absolute; top: 0; bottom: 0; width: 1px;
         background: #262626; }
       .bass-barline { position: absolute; top: 0; bottom: 0; width: 2px;
@@ -554,7 +556,7 @@ const bassInstrument: PhoneInstrument = {
       for (const el of [...track.querySelectorAll('.bass-note, .bass-beat, .bass-barline')]) {
         el.remove()
       }
-      const bars = bass.patternBars
+      const bars = bass.viewBars()
       const steps = bars * 16
       for (let b = 1; b < bars; b++) {
         const el = document.createElement('div')
@@ -569,11 +571,15 @@ const bassInstrument: PhoneInstrument = {
         el.style.left = `${(b / steps) * 100}%`
         track.append(el)
       }
-      for (const [step, , len] of bass.patternNotes()) {
+      // pitch rows: high on top, like the keyboard below
+      const rows = BASS_KEY_LABELS.length
+      for (const [step, pitch, len] of bass.patternNotes()) {
         const el = document.createElement('div')
         el.className = 'bass-note'
         el.style.left = `calc(${(step / steps) * 100}% + 1px)`
         el.style.width = `calc(${(len / steps) * 100}% - 2px)`
+        el.style.top = `calc(${((rows - 1 - pitch) / rows) * 100}% + 1px)`
+        el.style.height = `calc(${100 / rows}% - 2px)`
         track.append(el)
       }
     }
@@ -591,8 +597,7 @@ const bassInstrument: PhoneInstrument = {
       bass.advance()
       syncCache()
       render()
-      const notes = bass.patternNotes()
-      const sig = `${bass.phase}:${bass.patternBars}:${notes.length}`
+      const sig = `${bass.phase}:${bass.viewBars()}:${bass.patternNotes().join(';')}`
       if (sig !== blocksSig) rebuildBlocks(sig)
       const pos = bass.pos()
       if (pos >= 0) {
@@ -617,6 +622,19 @@ const bassInstrument: PhoneInstrument = {
       const pitch = Number((el as HTMLElement).dataset.pitch)
       bass.hit(e.pointerId, pitch)
       el.classList.add('hit')
+    }
+    // a tap on the timeline toggles the note under it — 16th column ×
+    // pitch row (row 0 = the highest key)
+    const onTrack = (e: PointerEvent) => {
+      e.preventDefault()
+      const r = track.getBoundingClientRect()
+      const rows = BASS_KEY_LABELS.length
+      bass.toggleStep(
+        ((e.clientX - r.left) / r.width) * bass.viewBars() * 16,
+        rows - 1 - Math.floor(((e.clientY - r.top) / r.height) * rows),
+      )
+      syncCache()
+      render()
     }
     const up = (e: PointerEvent) => {
       const p = bass.pitchOf(e.pointerId)
@@ -644,6 +662,7 @@ const bassInstrument: PhoneInstrument = {
     }
 
     keys.addEventListener('pointerdown', down)
+    track.addEventListener('pointerdown', onTrack)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', up)
     recBtn.addEventListener('click', onRec)
@@ -658,6 +677,7 @@ const bassInstrument: PhoneInstrument = {
         clearInterval(lineTimer)
         syncCache()
         keys.removeEventListener('pointerdown', down)
+        track.removeEventListener('pointerdown', onTrack)
         window.removeEventListener('pointerup', up)
         window.removeEventListener('pointercancel', up)
         recBtn.removeEventListener('click', onRec)
