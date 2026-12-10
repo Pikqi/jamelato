@@ -40,7 +40,8 @@ hub logic lives in the host tab, NOT on the server.
   jam alive on a sleeping screen), `names.ts` (random default player names)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
   `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext,
-  instrument bus + FX insert), `instruments.ts` (InstrumentEngine +
+  per-player channel strip gain → 3-band EQ, instrument bus + FX insert,
+  master EQ + volume), `instruments.ts` (InstrumentEngine +
   registry + newerParam), `engine.ts` (pad synth),
   `gate.ts` (the pad's per-player volume gate: drawn curve playback),
   `transport.ts` (shared tempo grid — one BPM, bar-aligned loops),
@@ -51,7 +52,9 @@ hub logic lives in the host tab, NOT on the server.
   host-side envelope looper),
   `pedal.ts` (shared FX chain engine + the exclusive-owner decision),
   `pedalPanel.ts` (host-side pedal mirror + controls),
-  `mix.ts` (per-player mute/solo channel gain — pure decision),
+  `mix.ts` (host-side mixer state: per-player mute/solo, volume and
+  3-band EQ, the EQ band registry, the stored master strip — pure),
+  `mixStrip.ts` (vertical volume + EQ faders — player cards and master),
   `dashboard.ts`, `stats.ts`, `visualizer.ts` (master-output
   oscilloscope on an AnalyserNode)
 - `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
@@ -116,14 +119,25 @@ loopback origin for an address phones can reach (`src/shared/joinUrl.ts`).
 `HTTPS=1 pnpm run dev` adds `@vitejs/plugin-basic-ssl` (self-signed cert):
 phones expose `devicemotion` only in a secure context.
 
-## Dev server + Orca browser (only when running inside Orca)
+## Dev server per feature agent (manual testing)
 
-Inside Orca the global `orca-dev-preview` skill applies; the project specifics:
+Every agent working on a feature starts its own dev server for the user to
+test by hand, and reports the ports. This replaces the global
+`orca-dev-preview` skill for this project: do NOT open the app in the Orca
+browser, because its WebRTC returns no ICE candidates and phones never link.
 
-- Two servers move together: `SIG_PORT=<sig> nix-shell shell.nix --run 'pnpm
-  run dev --port <http> --strictPort'` (the extra args go to vite).
-- Open the host page at `http://<lan-ip>:<http>/host`; a phone tab opens the
-  `/play#…` join URL from the host page, with iPhone device emulation.
+- Pick free ports first (`ss -tlnp`; other agents/worktrees run servers too).
+  Never kill a server you did not start.
+- Start both servers together, in the background, logging to a file:
+  `SIG_PORT=<sig> nix-shell shell.nix --run 'pnpm run dev --port <http>
+  --strictPort'` (the extra args go to vite). Vite runs with `--host`
+  (0.0.0.0) and signaling listens on all interfaces, so phones on the
+  WiFi can reach both.
+- Wait for vite's `Network:` line, then tell the user both ports and the
+  host URL `http://<lan-ip>:<http>/host` (LAN IP from the `Network:` line
+  or `hostname -I`, never localhost). Phones join through the QR on that page.
+- Leave the server running until the user says they are done, then stop it
+  by pid (from `ss -tlnp`).
 
 ## Tests
 

@@ -17,7 +17,8 @@ import { AudioHost } from './audio.ts'
 import { createInstruments, newerParam, type InstrumentEngine } from './instruments.ts'
 import { Pedal, confirmPedalOwner, loadPedalState, storePedalState } from './pedal.ts'
 import { PedalPanel } from './pedalPanel.ts'
-import { channelGain } from './mix.ts'
+import { MixState, clampDb, clampVolume, loadMaster, storeMaster } from './mix.ts'
+import { MixStrip } from './mixStrip.ts'
 import { clampBpm, loadStoredBpm, storeBpm, Transport } from './transport.ts'
 import { Dashboard } from './dashboard.ts'
 import { Visualizer } from './visualizer.ts'
@@ -85,21 +86,39 @@ const pushPedalState = (playerId: string): void => {
   bus.send({ type: 'pedal', values: { ...pedal.state }, t: Date.now(), playerId })
 }
 
-// Host-side mute/solo (no protocol change — the phones are not told): a
-// muted player keeps playing into a 0-gain channel, so the voice lifecycle
-// and the held watchdog are untouched. Solo is exclusive: at most one
-// soloed player, and mute wins over solo.
-const muted = new Set<string>()
-const soloed = new Set<string>()
+// Host-side mixer (no protocol change — the phones are not told): a muted
+// player keeps playing into a 0-gain channel, so the voice lifecycle and
+// the held watchdog are untouched. Mute wins over solo, solo over volume.
+const mix = new MixState()
 
 /** Pushes the mix decision into every known player's channel gain. The
  *  AudioHost remembers a gain even for a channel that does not exist yet,
  *  so a channel is never born audible against the current state. */
 function applyMix(): void {
   for (const id of dashboard.playerIds) {
-    audio.setChannelGain(id, channelGain(id, muted, soloed))
+    audio.setChannelGain(id, mix.gain(id))
   }
 }
+
+// Master strip: volume + EQ on the whole mix (post-FX, pre-compressor),
+// kept across a reload like the BPM.
+const master = loadMaster(sessionStore)
+audio.setMasterVolume(master.volume)
+audio.setMasterEq(master.eq)
+const masterStrip = new MixStrip({
+  onVolume: (v) => {
+    master.volume = clampVolume(v)
+    audio.setMasterVolume(master.volume)
+    storeMaster(sessionStore, master)
+  },
+  onEq: (band, db) => {
+    master.eq[band] = clampDb(db)
+    audio.setMasterEq(master.eq)
+    storeMaster(sessionStore, master)
+  },
+})
+masterStrip.update(master.volume, master.eq)
+$('#master').append(masterStrip.el)
 
 // the hub is attached after `new Bus` (the dashboard must exist before the
 // bus callbacks, but its ICE-failed lookup needs the hub — the cycle is
@@ -111,23 +130,24 @@ const dashboard = new Dashboard($('#players'), $('#audioState'), () => ({
   ctx: audio.ctxState,
   latencyMs: audio.outputLatencyMs,
 }), (id) => instruments.get('drums').loopView?.(id) ?? null, (id) => audio.playerAnalyser(id), {
-  state: (id) => ({ muted: muted.has(id), soloed: soloed.has(id) }),
+  state: (id) => mix.view(id),
   toggleMute: (id) => {
-    if (muted.has(id)) muted.delete(id)
-    else muted.add(id)
+    mix.toggleMute(id)
     applyMix()
     dashboard.render()
   },
-  // exclusive: soloing one player unsolos the other; clicking Solo on the
-  // soloed player clears the solo
   toggleSolo: (id) => {
-    if (soloed.has(id)) soloed.clear()
-    else {
-      soloed.clear()
-      soloed.add(id)
-    }
+    mix.toggleSolo(id)
     applyMix()
     dashboard.render()
+  },
+  setVolume: (id, v) => {
+    mix.setVolume(id, v)
+    audio.setChannelGain(id, mix.gain(id))
+  },
+  setEq: (id, band, db) => {
+    mix.setEq(id, band, db)
+    audio.setChannelEq(id, mix.view(id).eq)
   },
 }, (id) => hubSlot?.stats(id)?.ice === 'failed')
 
@@ -212,8 +232,7 @@ const bus = new Bus(
           pedalOwner = null
           pedalPanel.render()
         }
-        muted.delete(msg.playerId)
-        soloed.delete(msg.playerId)
+        mix.drop(msg.playerId)
         audio.dropChannel(msg.playerId)
         for (const k of lastOff.keys()) {
           if (k.startsWith(`${msg.playerId}/`)) lastOff.delete(k)

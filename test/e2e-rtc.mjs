@@ -668,6 +668,49 @@ try {
   )
   await host.evalJs(`document.querySelector('.pcard button.mute').click()`) // back to unmuted
 
+  // --- volume + 3-band EQ strip on the card, and the master strip ---
+  const stripKeys = await host.evalJs(`JSON.stringify([
+    [...document.querySelectorAll('.pcard input[data-mix]')].map((i) => i.dataset.mix),
+    [...document.querySelectorAll('#master input[data-mix]')].map((i) => i.dataset.mix),
+  ])`)
+  check(
+    'mixer: Vol/Low/Mid/High sliders on the card and on the master strip',
+    stripKeys === JSON.stringify([['volume', 'low', 'mid', 'high'], ['volume', 'low', 'mid', 'high']]),
+    stripKeys,
+  )
+  await host.evalJs(`(() => {
+    for (const [k, v] of [['volume', '0.4'], ['high', '-6']]) {
+      const i = document.querySelector('.pcard input[data-mix="' + k + '"]')
+      i.value = v
+      i.dispatchEvent(new Event('input'))
+    }
+  })()`)
+  await sleep(700) // past a few 250 ms re-renders — the values must stick
+  const stripDom = await host.evalJs(`document.querySelector('.pcard .mixstrip').textContent`)
+  check(
+    'mixer: a volume and an EQ move stick across re-renders',
+    /Vol40%/.test(stripDom) && /High-6 dB/.test(stripDom),
+    JSON.stringify(stripDom),
+  )
+  await host.evalJs(`document.querySelector('.pcard button.mute').click()`)
+  await sleep(400)
+  await host.evalJs(`document.querySelector('.pcard button.mute').click()`)
+  await sleep(400)
+  const afterMute = await host.evalJs(`document.querySelector('.pcard .mixstrip').textContent`)
+  check('mixer: mute/unmute keeps the fader volume', /Vol40%/.test(afterMute), JSON.stringify(afterMute))
+  await host.evalJs(`(() => {
+    for (const k of ['volume', 'high']) {
+      document.querySelector('.pcard input[data-mix="' + k + '"]').dispatchEvent(new MouseEvent('dblclick'))
+    }
+  })()`)
+  await sleep(400)
+  const resetDom = await host.evalJs(`document.querySelector('.pcard .mixstrip').textContent`)
+  check(
+    'mixer: double-click resets a slider (unity, flat)',
+    /Vol100%/.test(resetDom) && /High0 dB/.test(resetDom),
+    JSON.stringify(resetDom),
+  )
+
   // --- ICE failure surfaced on the card: a failed connection must be
   // visible mid-party — the card shows a persistent connection-failed
   // state until the peer recovers or is dropped. Driven through the hub

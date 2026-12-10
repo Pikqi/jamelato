@@ -1,5 +1,5 @@
 // Dashboard: per-player cards — name, instrument, an oscilloscope of the
-// player's channel and the mute/solo pair. Transport diagnostics live in
+// player's channel and its mixer (mute/solo, volume, 3-band EQ). Transport diagnostics live in
 // #log and the debug handles, not on the cards. Rendering is called
 // periodically from host.ts (throttled), not on every message — a 150 ms
 // ping must not cause 7 reflows per second. A recorded drum loop adds a
@@ -11,6 +11,8 @@ import { OffsetEstimator } from '../shared/clock.ts'
 import { DRUM_COUNT, type LoopView } from './drums.ts'
 import { BAR_STEPS } from '../shared/tempo.ts'
 import { INSTRUMENT_LABELS, type InstrumentId } from '../shared/instruments'
+import type { EqBand, MixView } from './mix.ts'
+import { MixStrip } from './mixStrip.ts'
 
 /** Amplitude multiplier of the card oscilloscope — visual only, clamped. */
 const SCOPE_GAIN = 3
@@ -26,9 +28,12 @@ export class Dashboard {
   private readonly players = new Map<string, PlayerInfo>()
   /** Playhead elements of the last render — the rAF loop moves only these. */
   private readonly playheads = new Map<string, HTMLElement>()
-  /** Mute/Solo buttons per player — cached so the 250 ms rebuilds never
-   *  swap the element under a pending click (only their state is updated). */
-  private readonly controls = new Map<string, { mute: HTMLButtonElement; solo: HTMLButtonElement }>()
+  /** Mixer controls per player — cached so the 250 ms rebuilds never swap
+   *  the element under a pending click or drag (only their state is updated). */
+  private readonly controls = new Map<
+    string,
+    { mute: HTMLButtonElement; solo: HTMLButtonElement; strip: MixStrip }
+  >()
   /** Per-card oscilloscopes: the canvas is reused across renders (appending
    *  the same element moves it), so the per-card rAF loop is created once
    *  and cancelled only in remove(). */
@@ -46,12 +51,14 @@ export class Dashboard {
     private readonly getLoop: (id: string) => LoopView | null = () => null,
     /** The player's post-gain analyser for the card oscilloscope, or null. */
     private readonly getAnalyser: (id: string) => AnalyserNode | null = () => null,
-    /** Per-card mute/solo controls, or null to render none. The buttons are
-     *  host-side state only — the phones are never told. */
+    /** Per-card mixer controls, or null to render none. Host-side state
+     *  only — the phones are never told. */
     private readonly mix: {
-      state: (id: string) => { muted: boolean; soloed: boolean }
+      state: (id: string) => MixView
       toggleMute: (id: string) => void
       toggleSolo: (id: string) => void
+      setVolume: (id: string, v: number) => void
+      setEq: (id: string, band: EqBand, db: number) => void
     } | null = null,
     /** Per-player ICE-failure flag — drives the card's connection-failed
      *  state (a failed connection must be visible mid-party, not just a
@@ -72,6 +79,7 @@ export class Dashboard {
 
   remove(id: string): void {
     this.players.delete(id)
+    this.controls.get(id)?.strip.destroy()
     this.controls.delete(id)
     const s = this.scopes.get(id)
     if (s) {
@@ -89,6 +97,8 @@ export class Dashboard {
   }
 
   render(): void {
+    // re-parenting a range input ends its native drag — hold the rebuild
+    for (const c of this.controls.values()) if (c.strip.dragging) return
     this.stopPlayhead()
     const a = this.getAudioState()
     this.audioEl.textContent =
@@ -199,9 +209,10 @@ export class Dashboard {
     g.stroke()
   }
 
-  /** The player's Mute/Solo button pair — one pair per player, reused
-   *  across renders (the card is rebuilt, the buttons are not), with the
-   *  current state re-applied: the label doubles as the muted badge. */
+  /** The player's mixer — Mute/Solo pair + volume/EQ strip, one set per
+   *  player reused across renders (the card is rebuilt, the controls are
+   *  not), with the current state re-applied: the label doubles as the
+   *  muted badge. */
   private mixControls(id: string): HTMLElement {
     const mix = this.mix!
     let c = this.controls.get(id)
@@ -217,6 +228,10 @@ export class Dashboard {
       c = {
         mute: mk('Mute', 'pbtn mute', () => mix.toggleMute(id)),
         solo: mk('Solo', 'pbtn solo', () => mix.toggleSolo(id)),
+        strip: new MixStrip({
+          onVolume: (v) => mix.setVolume(id, v),
+          onEq: (band, db) => mix.setEq(id, band, db),
+        }),
       }
       this.controls.set(id, c)
     }
@@ -224,9 +239,12 @@ export class Dashboard {
     c.mute.textContent = m.muted ? 'Muted' : 'Mute'
     c.mute.classList.toggle('on', m.muted)
     c.solo.classList.toggle('on', m.soloed)
+    c.strip.update(m.volume, m.eq)
+    const btns = document.createElement('div')
+    btns.className = 'pctl'
+    btns.append(c.mute, c.solo)
     const wrap = document.createElement('div')
-    wrap.className = 'pctl'
-    wrap.append(c.mute, c.solo)
+    wrap.append(btns, c.strip.el)
     return wrap
   }
 
