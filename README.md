@@ -81,26 +81,41 @@ exactly as before: STUN only.
 ## Tests
 
 ```
-node --experimental-strip-types test/engine.test.ts   # (also stats, pad, rtc)
-node test/e2e-sig.mjs    # signaling protocol (15 checks)
-node test/e2e-rtc.mjs    # full transport through 2 headless Chromiums (26)
+pnpm test               # unit tests (pure logic, no browser)
+pnpm test:e2e           # all e2e suites, sequentially
+
+node test/e2e-sig.mjs     # signaling protocol (17 checks)
+node test/e2e-rtc.mjs     # full transport through 3 headless Chromiums (64)
+node test/e2e-drums.mjs    # drum machine + looper (43)
+node test/e2e-shaker.mjs   # motion shaker + looper (37)
+node test/e2e-pedal.mjs    # shared FX pedal (18)
+node test/e2e-prod.mjs     # prod build served by the signaling (8)
 ```
 
-Ports 3001/5173/9222/9223 must be free — the e2e tests verify that and
-fail loudly otherwise.
+Ports 3001/5173/9222+ must be free — the e2e tests verify that and fail
+loudly otherwise (shift them via `SIG_PORT`/`HTTP_PORT`/`CDP_BASE`).
 
 ## Structure
 
 - `src/server/` — `signaling.ts` (stateless signaling + statics)
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
-  `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade),
-  `instruments.ts` (instrument ids)
-- `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
-  `host.ts` (instrument routing + dashboard + QR), `audio.ts` (shared
-  AudioContext), `instruments.ts` (engine registry), `engine.ts` (pad
-  synth), `dashboard.ts`, `stats.ts`
-- `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
-  `instruments.ts` (phone instrument registry; `?instrument=` in the URL)
-- `scripts/dev.mjs` — signaling + vite runner for development
+  `rtc.ts` (channels, IceQueue, ICE servers), `bus.ts` (PhoneBus + HostBus
+  facade), `instruments.ts` (instrument ids), `joinUrl.ts` (phone-reachable
+  join origin), `pedal.ts` (pedal knobs), `padsynth.ts` (pad tone knobs),
+  `bass.ts` (bass pitch strip), `tempo.ts` (default BPM), `gate.ts` (pad
+  volume gate), `wakeLock.ts` (screen wake lock), `names.ts` (player names)
+- `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats), `host.ts`
+  (routing + dashboard + QR), `audio.ts` (shared AudioContext),
+  `instruments.ts` (engine registry), `engine.ts` (pad synth), `gate.ts`
+  (pad volume gate playback), `transport.ts` (tempo grid), `drums.ts`,
+  `bass.ts`, `shaker.ts` (drum/bass/shaker engines + loopers), `pedal.ts`
+  (FX chain), `pedalPanel.ts` (host pedal mirror), `dashboard.ts`,
+  `stats.ts`, `visualizer.ts` (oscilloscope), `mix.ts` (mute/solo)
+- `src/phone/` — `phone.ts`, `pad.ts`, `drums.ts`, `bass.ts`, `shaker.ts`,
+  `pedal.ts`, `gate.ts` (gate drawing), `tone.ts` (pad tone panel),
+  `instruments.ts` (instrument registry)
+- `scripts/` — `dev.mjs` (dev runner), `e2e-all.mjs` (all e2e suites)
+- `test/` — unit tests (`*.test.ts`, node --experimental-strip-types) +
+  standalone e2e suites (`e2e-*.mjs`)
+- `.agents/skills/` — `add-instrument`, `webrtc-invariants`
 - `host.html`, `play.html` — vite entries (root)
-```
