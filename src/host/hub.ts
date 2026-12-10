@@ -276,10 +276,17 @@ export class HostBus {
       if (msg.type === 'hello') {
         // tell the phone its playerId (welcome) and echo its instrument
         // back (validated — an unknown id degrades to the default, a host
-        // veto e.g. the taken pedal downgrades to the confirmed id)
+        // veto e.g. the taken pedal downgrades to the confirmed id);
+        // the hello's req rides along so the phone can match the answer
+        // to the hello it answers (a stale answer must not undo a pick)
         const instrument = isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT
         const confirmed = this.confirmInstrument?.(playerId, instrument) ?? instrument
-        trySend(peer.ctrl, { type: 'welcome', playerId, instrument: confirmed })
+        trySend(peer.ctrl, {
+          type: 'welcome',
+          playerId,
+          instrument: confirmed,
+          req: typeof msg.req === 'number' ? msg.req : undefined,
+        })
       }
       this.io.onMessage({ ...msg, playerId } as ToHostMsg)
     }

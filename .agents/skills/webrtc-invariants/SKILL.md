@@ -19,7 +19,7 @@ Why this transport looks the way it does: phones play live music over LAN WiFi. 
 - Every note-carrying message has: `id` (string), `on`, `t` (Date.now()), `seq` (monotonic per page load, incremented on every on/move/off). `x`/`y` only with `on: true`.
 - `seq` exists because `t` lies: fast taps can share the same millisecond and an NTP jump can move the clock backwards. Order by `seq` when both messages carry it, otherwise by `t`.
 - `param` messages carry the same `seq` — latest-wins across channels, ordered by `newerParam()` (seq, fallback t; equal seq = duplicate, dropped).
-- `hello` carries the phone's `instrument`; the hub echoes it (validated, unknown → default) in `welcome`. `hello` + first ping + the instrument's `snapshot()` re-declare the phone on every link-up.
+- `hello` carries the phone's `instrument` and a page-level `req` counter; the hub echoes both (instrument validated, unknown → default) in `welcome`. The phone ignores a welcome answering an OLDER hello (`welcomeConfirmed` in protocol.ts) — a pick made while a hello's answer is in flight must not be undone by the stale answer. `hello` + first ping + the instrument's `snapshot()` re-declare the phone on every link-up.
 - `ping` (every 150 ms) carries `held` — ids of notes the phone still holds.
 
 ## Host-side safety nets (src/host/host.ts)

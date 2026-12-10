@@ -3,7 +3,7 @@
 // so the only unknown is the device clock offset, which the host
 // estimates with Cristian's algorithm over ping/pong pairs.
 
-import type { InstrumentId } from './instruments'
+import { isInstrumentId, type InstrumentId } from './instruments.ts'
 
 export interface HelloMsg {
   type: 'hello'
@@ -12,6 +12,11 @@ export interface HelloMsg {
    *  note messages to the matching engine (src/host/instruments.ts). */
   instrument: InstrumentId
   t: number
+  /** Page-level monotonic hello counter (never resets, shared by every
+   *  hello of this page load — link-ups, name re-announces, instrument
+   *  picks). The hub echoes it in welcome so the phone can tell WHICH
+   *  hello a welcome answers. */
+  req: number
 }
 
 export interface NoteMsg {
@@ -77,11 +82,34 @@ export interface PongMsg {
 
 /** Sent by the hub (src/host/hub.ts) when a hello arrives — carries the
  *  assigned playerId and the instrument echoed back (confirmed by the
- *  hub, not guessed); the phone itself has no use for it (yet). */
+ *  hub, not guessed); the phone itself has no use for it (yet). `req`
+ *  echoes the answered hello's counter (absent from a host that predates
+ *  the field). */
 export interface WelcomeMsg {
   type: 'welcome'
   playerId: string
   instrument: InstrumentId
+  req?: number
+}
+
+/** The instrument the welcome confirms the phone should play, or null for
+ *  "keep what is mounted". A welcome answering an OLDER hello than the
+ *  last one sent is stale — the newer hello's own welcome is right behind
+ *  it on the ordered ctrl channel — and must not be honored: the
+ *  link-up hello still says 'pad' while the player has just picked the
+ *  shaker, and the stale answer would yank them back to the pad. Without
+ *  an echoed req (a host from before the field) the answer cannot be
+ *  correlated, so it is honored: the only legitimate downgrade is the
+ *  pedal veto, and an uncorrelated answer may be it. */
+export function welcomeConfirmed(
+  current: InstrumentId,
+  lastHelloReq: number,
+  welcome: { instrument: unknown; req?: number },
+): InstrumentId | null {
+  if (welcome.req !== undefined && welcome.req < lastHelloReq) return null
+  return isInstrumentId(welcome.instrument) && welcome.instrument !== current
+    ? welcome.instrument
+    : null
 }
 
 /** Shared tempo grid of the jam, host → phones: one BPM plus a [t, step]

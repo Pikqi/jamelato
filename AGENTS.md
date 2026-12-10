@@ -191,6 +191,14 @@ stays in the POC repo as a reference.
   declarer gets the default instrument and the phone HONORS that welcome
   (teardown + remount, `switchInstrument` in phone.ts); the owner's bye
   or instrument switch frees it.
+- Every `hello` carries a page-level `req` counter; the hub echoes it in
+  `welcome`, and the phone ignores an answer to an OLDER hello
+  (`welcomeConfirmed` in protocol.ts): a pick that lands while the link-up
+  hello's answer is still in flight must not be undone by the stale
+  answer (player picks the shaker, the stale `pad` answer yanks them back
+  to the XY pad). A welcome without a `req` (a host from before the
+  field) cannot be correlated and is honored — the pedal veto must keep
+  working across versions.
 - Drums (`drums`): the whole looper is PHONE-LOCAL on the shared tempo
   grid (`src/host/transport.ts`, wall-clock, one BPM for the session).
   The `transport` message (host → phone on hello and on every BPM
@@ -253,6 +261,7 @@ stays in the POC repo as a reference.
 ## Debug handles (used by e2e tests — do not remove)
 
 - host: `window.__elato` = `{audio, instruments, dashboard, bus, hub}`
-- phone: `window.__elato` = `{instrument, mounted, bus}` (the mounted
-  instrument instance — for pad that is `{pad, gate, activeIds, snapshot}`), `window.__pongs`
-  counter; held notes are read via `mounted.activeIds()`
+- phone: `window.__elato` = `{instrument, mounted, bus, offsetMs, helloReq,
+  welcomeReq}` (the mounted instrument instance — for pad that is the
+  `Pad`; helloReq/welcomeReq assert the hello↔welcome correlation),
+  `window.__pongs` counter; held notes are read via `mounted.activeIds()`

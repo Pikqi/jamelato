@@ -21,7 +21,7 @@ import {
 import { DEFAULT_BPM } from "../shared/tempo";
 import { randomPlayerName } from "../shared/names";
 import type { TransportInfo } from "./drums";
-import type { AnyMsg } from "../shared/protocol";
+import { welcomeConfirmed, type AnyMsg } from "../shared/protocol.ts";
 
 const $ = <T extends HTMLElement>(sel: string) =>
   document.querySelector<T>(sel)!;
@@ -127,11 +127,14 @@ const bus = new Bus(
     if (msg.type === "welcome") {
       // the hub CONFIRMS the instrument: a hello may be answered with a
       // different one (the pedal is exclusive — the first declarer owns
-      // it). The phone must honor it and mount what it will actually play.
-      if (isInstrumentId(msg.instrument) && msg.instrument !== instrumentId) {
+      // it). A welcome answering an OLDER hello (a pick landed while it
+      // was in flight) is stale and ignored — it must not undo the pick.
+      lastWelcomeReq = typeof msg.req === "number" ? msg.req : undefined;
+      const confirmed = welcomeConfirmed(instrumentId, helloReq, msg);
+      if (confirmed !== null) {
         switchInstrument(
-          msg.instrument,
-          `pedal taken — playing ${INSTRUMENT_LABELS[msg.instrument]}`,
+          confirmed,
+          `pedal taken — playing ${INSTRUMENT_LABELS[confirmed]}`,
         );
         for (const m of mounted.snapshot?.() ?? []) bus.send(m);
       }
@@ -187,9 +190,21 @@ const sendPing = (held: string[]) => {
 
 // hello + first ping on every link-up; stateful instruments (pedals,
 // mixers) re-declare their state too — a silent reconnect or a host
-// reload resets the transport, the settings must survive it
+// reload resets the transport, the settings must survive it. Every hello
+// carries a page-level counter (req), echoed by the hub in welcome —
+// the phone ignores an answer to an older hello (a pick made while the
+// answer was in flight would otherwise be undone by it).
+let helloReq = 0;
+let lastWelcomeReq: number | undefined = undefined;
 const sendHello = () => {
-  bus.send({ type: "hello", name: nameEl.value, instrument: instrumentId, t: Date.now() });
+  helloReq += 1;
+  bus.send({
+    type: "hello",
+    name: nameEl.value,
+    instrument: instrumentId,
+    t: Date.now(),
+    req: helloReq,
+  });
 };
 bus.onOpen = () => {
   pendingPings.length = 0; // stale entries from the dead link would skew the pairs
@@ -336,6 +351,15 @@ export const __elato = {
    *  a ~150 ms value means a ping/pong pair got skewed. */
   get offsetMs() {
     return clockOffsetMs;
+  },
+  /** Hello/welcome correlation (e2e): the counter of the latest hello
+   *  sent and of the welcome that answered it — after a pick both must
+   *  match, a stale answer carries an older req and is ignored. */
+  get helloReq() {
+    return helloReq;
+  },
+  get welcomeReq() {
+    return lastWelcomeReq;
   },
   bus,
 };

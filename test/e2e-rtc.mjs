@@ -228,6 +228,18 @@ try {
     (await host.evalJs('!!document.querySelector(".pcard canvas.pscope")')) === true,
   )
 
+  // hello/welcome correlation: the hub echoes the hello's req, the phone
+  // tracks the counter of the latest hello — the answer must match it
+  const corr1 = await phone.evalJs(`(() => ({
+    helloReq: window.__elato.helloReq,
+    welcomeReq: window.__elato.welcomeReq,
+  }))()`)
+  check(
+    'phone: welcome answers the latest hello (req echoed, matching)',
+    typeof corr1.helloReq === 'number' && corr1.helloReq >= 1 && corr1.welcomeReq === corr1.helloReq,
+    JSON.stringify(corr1),
+  )
+
   // name edited after connecting → hello re-sent → the dashboard follows
   await phone.evalJs(`(function () {
     const el = document.querySelector('#name')
@@ -427,6 +439,36 @@ try {
   await sleep(400)
   const afterSwitchOff = await host.evalJs('document.querySelector("#audioState").textContent')
   check('instrument switch: the remounted pad releases on touchEnd (0 active)', /active voices: 0/.test(afterSwitchOff), JSON.stringify(afterSwitchOff))
+
+  // --- hello/welcome correlation on a pick of a DIFFERENT instrument:
+  // the link-up hello said 'pad'; a welcome answering that OLDER hello
+  // must not undo a pick made after it — the shaker must stay mounted
+  // once its own hello's welcome has arrived ---
+  await phone.evalJs('document.querySelector("#back").click()')
+  await phone.evalJs(`document.querySelector('.picker-card[data-instrument="shaker"]').click()`)
+  await sleep(800)
+  const corr2 = await phone.evalJs(`(() => ({
+    instrument: window.__elato.instrument,
+    shakerUi: document.querySelector('.shaker') !== null,
+    helloReq: window.__elato.helloReq,
+    welcomeReq: window.__elato.welcomeReq,
+  }))()`)
+  check(
+    'phone: a pick survives the welcome round-trip (no yank back to the pad)',
+    corr2.instrument === 'shaker' && corr2.shakerUi === true && corr2.welcomeReq === corr2.helloReq,
+    JSON.stringify(corr2),
+  )
+  let shakerDom = ''
+  for (let i = 0; i < 20; i++) {
+    await sleep(300)
+    shakerDom = await host.evalJs('document.querySelector("#players").textContent')
+    if (/· Shaker/.test(shakerDom)) break
+  }
+  check('host: the pick re-routes the player (dashboard shows Shaker)', /p1 — Mika · Shaker/.test(shakerDom), JSON.stringify(shakerDom.slice(0, 80)))
+  // back to the pad for the sections below
+  await phone.evalJs('document.querySelector("#back").click()')
+  await phone.evalJs(`document.querySelector('.picker-card[data-instrument="pad"]').click()`)
+  await sleep(500)
 
   // --- mute/solo buttons on the player card (host-side state only) ---
   const mixBtns = await host.evalJs(`(() => {
