@@ -157,7 +157,7 @@ try {
   check('host: join URL with #hash', String(joinUrl).endsWith(`#${room}`), String(joinUrl))
   check('host: QR drawn', (await host.evalJs('document.querySelector("#qr svg") !== null')) === true)
 
-  // --- telefon ---
+  // --- phone ---
   const phone = await openPage(`${BASE}/play#${room}`, CDP_BASE + 1)
 
   // --- first visit (no ?instrument=, fresh profile): the instrument

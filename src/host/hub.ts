@@ -180,7 +180,7 @@ export class HostBus {
     return this.peers.size
   }
 
-  // ---------- signalizacija ----------
+  // ---------- signaling ----------
 
   private status(): void {
     // "up" = signaling is alive OR any P2P connection is alive
