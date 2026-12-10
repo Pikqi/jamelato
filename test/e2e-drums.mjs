@@ -221,7 +221,7 @@ try {
   // shared tempo: the phone learns the BPM from the hello reply
   await sleep(1000)
   const bpmShown = await phone.evalJs('document.querySelector("#bpm").textContent')
-  check('phone ← transport on hello: default tempo shown', bpmShown === 'tempo: 100', JSON.stringify(String(bpmShown)))
+  check('phone ← transport on hello: default tempo shown', bpmShown === '100bpm', JSON.stringify(String(bpmShown)))
 
   // The Cristian offset feeds the phone's local grid — a skewed
   // ping/pong pair would shift the whole looper by ~150 ms (a full ping
@@ -250,9 +250,9 @@ try {
   for (let i = 0; i < 20; i++) {
     await sleep(300)
     bpmAfter = await phone.evalJs('document.querySelector("#bpm").textContent')
-    if (bpmAfter === 'tempo: 120') break
+    if (bpmAfter === '120bpm') break
   }
-  check('host BPM input → transport broadcast → phone header', bpmAfter === 'tempo: 120', JSON.stringify(String(bpmAfter)))
+  check('host BPM input → transport broadcast → phone header', bpmAfter === '120bpm', JSON.stringify(String(bpmAfter)))
 
   // --- free play: a hit rides the events channel and plays host-side ---
   await phone.evalJs('window.__elato.mounted.hit(101, 0)')

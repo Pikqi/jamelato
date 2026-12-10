@@ -219,7 +219,7 @@ try {
   // shared tempo: the phone learns the BPM from the hello reply
   await sleep(1000)
   const bpmShown = await phone.evalJs('document.querySelector("#bpm").textContent')
-  check('phone ← transport on hello: default tempo shown', bpmShown === 'tempo: 100', JSON.stringify(String(bpmShown)))
+  check('phone ← transport on hello: default tempo shown', bpmShown === '100bpm', JSON.stringify(String(bpmShown)))
 
   // The Cristian offset feeds the phone's local grid — a skewed
   // ping/pong pair would shift the whole looper by ~150 ms

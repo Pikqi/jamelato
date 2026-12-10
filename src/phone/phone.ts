@@ -115,7 +115,7 @@ const bus = new Bus(
       transportInfo.step = msg.step;
       transportInfo.outMs = msg.outMs;
       transportInfo.ready = true;
-      bpmEl.textContent = `tempo: ${msg.bpm}`;
+      bpmEl.textContent = `${msg.bpm}bpm`;
       return;
     }
     if (msg.type === "pedal") {
@@ -158,7 +158,7 @@ const nextSeq = () => ++seqCounter;
 // keeps it fresh (hello + every bpm change); the drums looper reads it
 // live and never asks the host again.
 const transportInfo: TransportInfo = { bpm: DEFAULT_BPM, t: 0, step: 0, outMs: 0, ready: false };
-bpmEl.textContent = `tempo: ${transportInfo.bpm}`;
+bpmEl.textContent = `${transportInfo.bpm}bpm`;
 
 const io: InstrumentIO = {
   send: (msg) => bus.send(msg),
