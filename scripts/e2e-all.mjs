@@ -36,15 +36,6 @@ function findChrome() {
 }
 const CHROME = findChrome()
 
-function run(label, cmd, env = {}) {
-  console.log(`\n=== ${label} ===`)
-  const r = spawnSync(cmd[0], cmd.slice(1), {
-    stdio: 'inherit',
-    env: { ...process.env, CHROME, ...env },
-  })
-  return r.status === 0
-}
-
 // Runs one suite, echoing its output and returning the check counts parsed
 // from its PASS/FAIL lines.
 function runSuite(name) {
