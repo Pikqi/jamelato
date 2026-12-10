@@ -209,6 +209,10 @@ try {
   )
   const backVisible = `getComputedStyle(document.querySelector('#back')).display !== 'none'`
   check('phone: no back button on the picker', (await phone.evalJs(backVisible)) === false)
+  check(
+    'phone: the first-visit picker has no way out (nothing to go back to)',
+    (await phone.evalJs('document.querySelector(".picker-close") === null')) === true,
+  )
   await phone.evalJs(`document.querySelector('.picker-card[data-instrument="pad"]').click()`)
   await sleep(500)
   const picked = await phone.evalJs('window.__elato.instrument')
@@ -643,6 +647,29 @@ try {
     if (/· Shaker/.test(shakerDom)) break
   }
   check('host: the pick re-routes the player (dashboard shows Shaker)', /p1 — Mika · Shaker/.test(shakerDom), JSON.stringify(shakerDom.slice(0, 80)))
+  // the back chip shows the mounted instrument; the mid-jam picker can be
+  // left without a pick (no remount — the shaker UI stays the same node)
+  await phone.evalJs('window.__shakerNode = document.querySelector(".shaker")')
+  const chip = await phone.evalJs(`(() => ({
+    cls: document.querySelector('#back').className,
+    icon: document.querySelector('#back .picker-icon') !== null,
+  }))()`)
+  check('phone: the back chip carries the current instrument (shaker icon + accent)', chip.cls === 'accent-shaker' && chip.icon, JSON.stringify(chip))
+  await phone.evalJs('document.querySelector("#back").click()')
+  const closeLabel = await phone.evalJs('document.querySelector(".picker-close")?.textContent ?? null')
+  check('phone: the mid-jam picker offers a way back (Shaker)', closeLabel === 'Shaker', JSON.stringify(closeLabel))
+  await phone.evalJs('document.querySelector(".picker-close").click()')
+  const closed = await phone.evalJs(`(() => ({
+    picker: document.querySelector('.picker') !== null,
+    instrument: window.__elato.instrument,
+    sameUi: document.querySelector('.shaker') === window.__shakerNode,
+    back: getComputedStyle(document.querySelector('#back')).display !== 'none',
+  }))()`)
+  check(
+    'phone: closing the picker keeps the instrument mounted (no remount)',
+    !closed.picker && closed.instrument === 'shaker' && closed.sameUi && closed.back,
+    JSON.stringify(closed),
+  )
   // back to the pad for the sections below
   await phone.evalJs('document.querySelector("#back").click()')
   await phone.evalJs(`document.querySelector('.picker-card[data-instrument="pad"]').click()`)
