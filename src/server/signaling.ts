@@ -21,7 +21,8 @@
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
+import { brotliCompressSync, gzipSync } from 'node:zlib'
 import { extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Socket } from 'node:net'
@@ -29,7 +30,8 @@ import type { Socket } from 'node:net'
 // PaaS hosts inject PORT; SIG_PORT is the explicit override (dev, e2e);
 // a missing or garbage value falls back to 3001
 const PORT = Number(process.env.SIG_PORT ?? process.env.PORT ?? 3001) || 3001
-const DIST = normalize(fileURLToPath(new URL('../../dist', import.meta.url)))
+// DIST_DIR lets the unit tests serve a throwaway directory
+const DIST = normalize(process.env.DIST_DIR ?? fileURLToPath(new URL('../../dist', import.meta.url)))
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 /** Signaling payloads are a few KB (offers with ICE); anything bigger is
  *  an attack or a bug — a client dribbling data into a never-completing
@@ -287,9 +289,62 @@ function handleSocket(socket: Socket): void {
 
 // ---------- HTTP: static files from dist/ ----------
 
+interface Asset {
+  mtimeMs: number
+  size: number
+  type: string
+  etag: string
+  raw: Buffer
+  br?: Buffer
+  gzip?: Buffer
+}
+
+/** Files are read, hashed and compressed once; a changed mtime/size (a
+ *  rebuild under a running server) invalidates the entry. */
+const assets = new Map<string, Asset>()
+const COMPRESSIBLE = /^(text\/|application\/json|image\/svg)/
+
+async function loadAsset(file: string): Promise<Asset | null> {
+  const st = await stat(file)
+  if (!st.isFile()) return null
+  const cached = assets.get(file)
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached
+  const raw = await readFile(file)
+  const asset: Asset = {
+    mtimeMs: st.mtimeMs,
+    size: st.size,
+    type: MIME[extname(file)] ?? 'application/octet-stream',
+    etag: `"${createHash('sha1').update(raw).digest('base64url')}"`,
+    raw,
+  }
+  assets.set(file, asset)
+  return asset
+}
+
+function etagMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false
+  if (header.trim() === '*') return true
+  return header.split(',').some((t) => t.trim().replace(/^W\//, '') === etag)
+}
+
 async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://localhost')
-  let pathname = decodeURIComponent(url.pathname)
+  if (url.pathname === '/healthz') {
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(req.method === 'HEAD' ? undefined : 'ok')
+    return
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { allow: 'GET, HEAD' }).end()
+    return
+  }
+  let pathname: string
+  try {
+    pathname = decodeURIComponent(url.pathname)
+  } catch {
+    res.writeHead(400).end()
+    return
+  }
   if (pathname === '/' || pathname === '/host') pathname = '/host.html'
   if (pathname === '/play') pathname = '/play.html'
 
@@ -298,14 +353,47 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
     res.writeHead(403).end()
     return
   }
+  let asset: Asset | null = null
   try {
-    const data = await readFile(file)
-    res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' })
-    res.end(data)
+    asset = await loadAsset(file)
   } catch {
+    // missing file
+  }
+  if (!asset) {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
     res.end('not found — run `pnpm build` first')
+    return
   }
+
+  // vite hashes everything under /assets/, so those never change in place
+  const cacheControl = pathname.startsWith('/assets/')
+    ? 'public, max-age=31536000, immutable'
+    : 'no-cache'
+  const headers: Record<string, string> = {
+    'content-type': asset.type,
+    'cache-control': cacheControl,
+    etag: asset.etag,
+    vary: 'accept-encoding',
+  }
+  if (etagMatches(req.headers['if-none-match'], asset.etag)) {
+    res.writeHead(304, headers).end()
+    return
+  }
+
+  let body = asset.raw
+  if (COMPRESSIBLE.test(asset.type)) {
+    const accept = String(req.headers['accept-encoding'] ?? '')
+    if (/\bbr\b/.test(accept)) {
+      body = asset.br ??= brotliCompressSync(asset.raw)
+      headers['content-encoding'] = 'br'
+    } else if (/\bgzip\b/.test(accept)) {
+      body = asset.gzip ??= gzipSync(asset.raw)
+      headers['content-encoding'] = 'gzip'
+    }
+  }
+  headers['content-length'] = String(body.length)
+  res.writeHead(200, headers)
+  res.end(req.method === 'HEAD' ? undefined : body)
 }
 
 const server = createServer((req, res) => {

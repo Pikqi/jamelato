@@ -20,7 +20,8 @@ hub logic lives in the host tab, NOT on the server.
 - `host.html`, `play.html` — vite entry pages (root, kept there for clean
   `/host`, `/play` URLs)
 - `src/server/signaling.ts` — stateless signaling server; also serves
-  `dist/` in production
+  `dist/` in production (ETag/304, gzip/br compressed once and cached,
+  immutable `/assets/`, `GET /healthz`; `DIST_DIR` overrides the root)
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
   `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade),
   `instruments.ts` (instrument ids), `joinUrl.ts` (phone-reachable join
