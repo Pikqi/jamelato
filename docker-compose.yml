@@ -14,6 +14,8 @@ services:
       PORT: ${PORT:-3001}
     ports:
       - "${PORT:-3001}:${PORT:-3001}"
+    # the image's HEALTHCHECK (GET /healthz) is the single definition;
+    # compose reports it in `docker compose ps`
   # Static credential pair (--user below) — change the password, then pass
   # the same values to the app: TURN_URL='turn:<this-host>:3478'
   # TURN_USERNAME=elato TURN_PASSWORD=… . host networking: the relay must

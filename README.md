@@ -98,7 +98,7 @@ loudly otherwise (shift them via `SIG_PORT`/`HTTP_PORT`/`CDP_BASE`).
 
 ## Structure
 
-- `src/server/` — `signaling.ts` (stateless signaling + statics)
+- `src/server/` — `signaling.ts` (stateless signaling + statics: ETag/304, gzip/brotli cached in memory, immutable `/assets/`, `GET /healthz`)
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
   `rtc.ts` (channels, IceQueue, ICE servers), `bus.ts` (PhoneBus + HostBus
   facade), `instruments.ts` (instrument ids), `joinUrl.ts` (phone-reachable
