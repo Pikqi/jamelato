@@ -1,7 +1,7 @@
 // Runs the e2e suites sequentially (they share default ports). Pass
 // suite names to run a subset: node scripts/e2e-all.mjs e2e-sig e2e-rtc
-// Chromium comes from CHROME, or the nix store is searched (it is not on
-// the PATH globally). SIG_PORT/HTTP_PORT/CDP_BASE pass through to shift
+// Chromium comes from CHROME, then the system chromium on the PATH, then
+// the nix store. SIG_PORT/HTTP_PORT/CDP_BASE pass through to shift
 // all ports off the defaults when another agent/worktree is running.
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
@@ -18,6 +18,8 @@ for (const s of suites) {
 
 function findChrome() {
   if (process.env.CHROME) return process.env.CHROME
+  // system chromium first — installed globally in this environment
+  if (spawnSync('chromium', ['--version'], { stdio: 'ignore' }).status === 0) return 'chromium'
   try {
     // store name: <32-char hash>-chromium-<version> — skips -unwrapped and
     // -sandbox packages; verified by the binary actually being there

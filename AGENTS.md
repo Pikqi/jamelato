@@ -73,9 +73,10 @@ nix-shell shell.nix --run 'pnpm run dev'  # signaling (3001) + vite --host (5173
 nix-shell shell.nix --run 'pnpm start'    # signaling serves dist/ on :3001 (prod)
 ```
 
-E2E tests also need `chromium` on the PATH (not installed globally):
-take it from the nix store (`ls /nix/store/*-chromium-*/bin/chromium`) and
-put it first on the PATH in front of `nix-shell --run`.
+E2e tests need `chromium` — it is installed globally (`/usr/bin/chromium`)
+and the suites take it from the PATH; `scripts/e2e-all.mjs` falls back to
+the nix store (`ls /nix/store/*-chromium-*/bin/chromium`) if the system
+binary is missing (`CHROME=…` overrides both).
 
 The signaling port honors `SIG_PORT` (then `PORT`, for PaaS hosts);
 vite's `/sig` proxy follows the same variable, so `SIG_PORT=3101 pnpm run
@@ -96,12 +97,12 @@ nix-shell shell.nix --run 'pnpm test'    # all *.test.ts, stops at the first fai
 nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
 
 # e2e (standalone — they start signaling + vite themselves).
-# ALL suites, sequentially, chromium resolved from the nix store:
+# ALL suites, sequentially, chromium from the PATH (nix-store fallback):
 nix-shell shell.nix --run 'pnpm test:e2e'
 #   (a subset: node scripts/e2e-all.mjs e2e-rtc e2e-pedal)
-# one suite by hand — set CHROME or put the nix-store chromium on the PATH:
+# one suite by hand — CHROME=… for a different binary:
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 17 checks
-nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 51 checks (3 chromiums: host + phone + no-hash page)
+nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 54 checks (3 chromiums: host + phone + no-hash page)
 nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 42 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
 nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 37 checks (2 chromiums; headless has no devicemotion — the
                                                      #  tap fallback drives the envelope; host needs --autoplay-policy)
