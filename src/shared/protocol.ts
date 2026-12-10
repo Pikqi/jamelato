@@ -58,7 +58,7 @@ export interface ParamMsg {
   commit?: boolean
 }
 
-export type ClientMsg = HelloMsg | NoteMsg | PingMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg
+export type ClientMsg = HelloMsg | NoteMsg | PingMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg | GateLoopMsg
 
 /** What the host receives: everything from a phone, with playerId attached. */
 export type ToHostMsg = (ClientMsg & { playerId: string }) | ByeMsg
@@ -164,6 +164,26 @@ export interface ShakeLoopMsg {
   /** Per-step energy envelope, one value 0–1 per 16th step of the loop
    *  (bars * 16 values): the peak of the live energy each step was
    *  sampled at on the phone. The dynamics ARE the take. */
+  env: number[]
+  on: boolean
+  t: number
+}
+
+/** The XY pad's drawn volume gate, phone → host (ctrl, ordered — the
+ *  final curve must not get lost). Not recorded: the player DRAWS it on
+ *  the phone, one gain value 0–1 per 64th note (GATE_CELLS_PER_BAR per
+ *  bar, src/shared/gate.ts). Sent on the end of every drawing gesture, on
+ *  LOOP/CLEAR and a bars change, and in the pad's snapshot. While `on`,
+ *  the host multiplies the player's pad output by the curve, looped on
+ *  the shared grid from `startStep` (a bar boundary, in 16th steps like
+ *  the other loops); `on: false` opens the gate fully. */
+export interface GateLoopMsg {
+  type: 'gateloop'
+  /** Loop length in bars (1 | 2 | 4). */
+  bars: number
+  /** Grid step (bar boundary, 16ths) where the curve's cell 0 plays first. */
+  startStep: number
+  /** bars * GATE_CELLS_PER_BAR gain values, each 0–1. */
   env: number[]
   on: boolean
   t: number

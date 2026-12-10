@@ -5,17 +5,19 @@
 // one and feeds it the bus — adding an instrument means: new module + one
 // entry in `phoneInstruments`.
 
-import type { BassLoopMsg, ClientMsg, DrumLoopMsg, NoteMsg, ParamMsg, ShakeLoopMsg } from '../shared/protocol'
+import type { BassLoopMsg, ClientMsg, DrumLoopMsg, GateLoopMsg, NoteMsg, ParamMsg, ShakeLoopMsg } from '../shared/protocol'
 import type { InstrumentId } from '../shared/instruments'
 import { BASS_KEY_LABELS } from '../shared/bass'
 import { Pad } from './pad'
+import { Gate, type GateCache, type GatePhase } from './gate'
+import { GATE_CELLS_PER_BAR } from '../shared/gate'
 import { DrumPads, DRUM_LABELS, type DrumCache, type DrumPhase, type TransportInfo } from './drums'
 import { Bass, type BassCache, type BassPhase } from './bass'
 import { Shaker, type ShakerCache, type ShakerPhase } from './shaker'
 import { mountPedal } from './pedal.ts'
 
 export interface InstrumentIO {
-  send: (msg: NoteMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg) => void
+  send: (msg: NoteMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg | GateLoopMsg) => void
   /** Local acknowledge — vibration, does not wait for the host. */
   vibrate?: () => void
   now?: () => number
@@ -64,13 +66,233 @@ export interface PhoneInstrument {
   mount(root: HTMLElement, io: InstrumentIO): MountedHandle
 }
 
-/** XY pad: the whole screen, one pointer (finger) = one note id. */
+/** XY pad: a play area (one pointer = one note id) under a drawable
+ *  volume gate — the looper bar (REC disabled: the gate is drawn, not
+ *  recorded) and a graph of the gain curve at 64ths; touching and
+ *  dragging on the graph draws the line. The curve survives switches and
+ *  reloads through a localStorage cache, like the loops. */
+const GATE_CACHE_KEY = 'elato-gate-cache'
+
+const gateCache: { state: GateCache | null } = { state: loadGateCache() }
+
+function loadGateCache(): GateCache | null {
+  try {
+    const raw = localStorage.getItem(GATE_CACHE_KEY)
+    if (raw === null) return null
+    const c = JSON.parse(raw) as GateCache
+    return Array.isArray(c.env) ? c : null
+  } catch {
+    return null
+  }
+}
+
+function saveGateCache(cache: GateCache): void {
+  try {
+    localStorage.setItem(GATE_CACHE_KEY, JSON.stringify(cache))
+  } catch {
+    // storage unavailable — the curve just won't survive a reload
+  }
+}
+
 const padInstrument: PhoneInstrument = {
   id: 'pad',
   mount(root, io) {
     const pad = new Pad(io)
+    const gate = new Gate(io, gateCache.state ?? undefined)
+
+    const style = document.createElement('style')
+    style.textContent = `
+      .gate { position: absolute; top: 52px; left: 0; right: 0; z-index: 1; }
+      .gate-timeline { padding: 0 12px; }
+      .gate-track { position: relative; height: 120px; border: 1px solid #333;
+        border-radius: 8px; overflow: hidden; touch-action: none; cursor: crosshair; }
+      .gate-graph { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .gate-line { position: absolute; top: 0; bottom: 0; width: 2px;
+        background: #fff; display: none; }
+      .gate-phase { font-size: 12px; color: #8cf; padding: 4px 2px; min-height: 20px; }
+      .pad-area { position: absolute; top: 240px; left: 12px; right: 12px; bottom: 12px;
+        border: 1px solid #333; border-radius: 10px; background: #141414;
+        touch-action: none; }
+    `
+    document.head.append(style)
+
+    const ui = document.createElement('div')
+    ui.className = 'gate'
+    const controls = document.createElement('div')
+    controls.className = 'looper-controls gate-controls'
+    const barsSel = document.createElement('select')
+    barsSel.className = 'gate-bars'
+    for (const b of [1, 2, 4]) {
+      const opt = document.createElement('option')
+      opt.value = String(b)
+      opt.textContent = b === 1 ? '1 bar' : `${b} bars`
+      barsSel.append(opt)
+    }
+    barsSel.value = String(gate.bars)
+    const recBtn = document.createElement('button')
+    recBtn.className = 'gate-rec'
+    recBtn.textContent = 'REC'
+    recBtn.disabled = true
+    const loopBtn = document.createElement('button')
+    loopBtn.className = 'gate-loop'
+    const clearBtn = document.createElement('button')
+    clearBtn.className = 'gate-clear'
+    clearBtn.textContent = 'CLEAR'
+    controls.append(barsSel, recBtn, loopBtn, clearBtn)
+
+    const timeline = document.createElement('div')
+    timeline.className = 'gate-timeline'
+    const track = document.createElement('div')
+    track.className = 'gate-track'
+    const canvas = document.createElement('canvas')
+    canvas.className = 'gate-graph'
+    const line = document.createElement('div')
+    line.className = 'gate-line'
+    track.append(canvas, line)
+    const phaseEl = document.createElement('div')
+    phaseEl.className = 'gate-phase'
+    timeline.append(track, phaseEl)
+    ui.append(controls, timeline)
+
+    const area = document.createElement('div')
+    area.className = 'pad-area'
+    root.append(ui, area)
+
+    const PHASE_TEXT: Record<GatePhase, string> = {
+      idle: 'volume gate open — draw on it',
+      hold: 'gate drawn — press LOOP',
+      loop: 'GATE LOOP',
+    }
+    const render = () => {
+      loopBtn.textContent = gate.loopOn ? 'LOOP ●' : 'LOOP'
+      loopBtn.classList.toggle('loop-on', gate.loopOn)
+      phaseEl.textContent = PHASE_TEXT[gate.phase]
+    }
+
+    // the graph: bar and beat lines, the curve as a filled line (top =
+    // full volume, bottom = silence)
+    const draw = () => {
+      const w = canvas.clientWidth
+      const h = canvas.clientHeight
+      const dpr = window.devicePixelRatio || 1
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr)
+        canvas.height = Math.round(h * dpr)
+      }
+      const g = canvas.getContext('2d')
+      if (!g) return
+      g.setTransform(dpr, 0, 0, dpr, 0, 0)
+      g.fillStyle = '#161616'
+      g.fillRect(0, 0, w, h)
+      const beats = gate.bars * 4
+      for (let b = 1; b < beats; b++) {
+        g.fillStyle = b % 4 === 0 ? '#3a3a3a' : '#262626'
+        g.fillRect(Math.round((b / beats) * w), 0, b % 4 === 0 ? 2 : 1, h)
+      }
+      const env = gate.env
+      const cw = w / env.length
+      const inset = 3 // keep the line off the border at 0 and 1
+      const yOf = (v: number) => inset + (1 - v) * (h - 2 * inset)
+      // one point per cell centre, held flat to both edges
+      const trace = () => {
+        g.lineTo(0, yOf(env[0]))
+        for (let i = 0; i < env.length; i++) g.lineTo((i + 0.5) * cw, yOf(env[i]))
+        g.lineTo(w, yOf(env[env.length - 1]))
+      }
+      g.beginPath()
+      g.moveTo(0, h)
+      trace()
+      g.lineTo(w, h)
+      g.closePath()
+      g.fillStyle = 'rgba(53, 208, 221, 0.18)'
+      g.fill()
+      g.beginPath()
+      g.moveTo(0, yOf(env[0]))
+      trace()
+      g.lineJoin = 'round'
+      g.strokeStyle = '#35d0dd'
+      g.lineWidth = 2
+      g.stroke()
+    }
+
+    let cacheSig = ''
+    const syncCache = () => {
+      gateCache.state = gate.cache()
+      const raw = JSON.stringify(gateCache.state)
+      if (raw !== cacheSig) {
+        cacheSig = raw
+        saveGateCache(gateCache.state as GateCache)
+      }
+    }
+    let drawSig = ''
+    const lineTimer = setInterval(() => {
+      syncCache()
+      render()
+      const sig = `${canvas.clientWidth}x${canvas.clientHeight}:${gate.env.join(',')}`
+      if (sig !== drawSig) {
+        drawSig = sig
+        draw()
+      }
+      const pos = gate.pos()
+      if (pos >= 0) {
+        line.style.display = 'block'
+        line.style.left = `${pos * 100}%`
+      } else {
+        line.style.display = 'none'
+      }
+    }, 50)
+
+    // drawing on the graph: cell from x (64ths), value from y
+    const cellAt = (e: PointerEvent) => {
+      const r = track.getBoundingClientRect()
+      return {
+        cell: ((e.clientX - r.left) / r.width) * gate.bars * GATE_CELLS_PER_BAR,
+        value: 1 - (e.clientY - r.top) / r.height,
+      }
+    }
+    let drawPointer: number | null = null
+    const onGraphDown = (e: PointerEvent) => {
+      if (drawPointer !== null) return
+      e.preventDefault()
+      drawPointer = e.pointerId
+      track.setPointerCapture(e.pointerId)
+      const { cell, value } = cellAt(e)
+      gate.drawDown(cell, value)
+      draw()
+    }
+    const onGraphMove = (e: PointerEvent) => {
+      if (e.pointerId !== drawPointer) return
+      const { cell, value } = cellAt(e)
+      gate.drawMove(cell, value)
+      draw()
+    }
+    const onGraphUp = (e: PointerEvent) => {
+      if (e.pointerId !== drawPointer) return
+      drawPointer = null
+      gate.drawUp()
+      syncCache()
+      render()
+    }
+    const onLoop = () => {
+      gate.setLoop(!gate.loopOn)
+      syncCache()
+      render()
+    }
+    const onClear = () => {
+      gate.clear()
+      syncCache()
+      render()
+      draw()
+    }
+    const onBars = () => {
+      gate.setBars(Number(barsSel.value))
+      syncCache()
+      draw()
+    }
+
+    // the play area: x/y normalized to it, not to the screen
     const norm = (e: PointerEvent): { x: number; y: number } => {
-      const r = root.getBoundingClientRect()
+      const r = area.getBoundingClientRect()
       return {
         x: (e.clientX - r.left) / r.width,
         y: (e.clientY - r.top) / r.height,
@@ -79,7 +301,7 @@ const padInstrument: PhoneInstrument = {
     const down = (e: PointerEvent) => {
       e.preventDefault()
       try {
-        root.setPointerCapture(e.pointerId)
+        area.setPointerCapture(e.pointerId)
       } catch {
         // pointer already gone — irrelevant
       }
@@ -92,17 +314,48 @@ const padInstrument: PhoneInstrument = {
       pad.move(e.pointerId, x, y)
     }
     const release = (e: PointerEvent) => pad.up(e.pointerId)
-    root.addEventListener('pointerdown', down)
-    root.addEventListener('pointermove', move)
+
+    area.addEventListener('pointerdown', down)
+    area.addEventListener('pointermove', move)
     window.addEventListener('pointerup', release)
     window.addEventListener('pointercancel', release)
+    track.addEventListener('pointerdown', onGraphDown)
+    track.addEventListener('pointermove', onGraphMove)
+    track.addEventListener('pointerup', onGraphUp)
+    track.addEventListener('pointercancel', onGraphUp)
+    loopBtn.addEventListener('click', onLoop)
+    clearBtn.addEventListener('click', onClear)
+    barsSel.addEventListener('change', onBars)
+    render()
+    draw()
+
+    // the heartbeat reads the pad's held notes; a link-up re-declares the
+    // gate curve (reconnect / host reload)
+    const instance: MountedInstrument & { pad: Pad; gate: Gate } = {
+      pad,
+      gate,
+      activeIds: () => pad.activeIds(),
+      snapshot: () => gate.snapshot(),
+    }
     return {
-      instance: pad,
+      instance,
       destroy() {
-        root.removeEventListener('pointerdown', down)
-        root.removeEventListener('pointermove', move)
+        clearInterval(lineTimer)
+        syncCache()
+        area.removeEventListener('pointerdown', down)
+        area.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', release)
         window.removeEventListener('pointercancel', release)
+        track.removeEventListener('pointerdown', onGraphDown)
+        track.removeEventListener('pointermove', onGraphMove)
+        track.removeEventListener('pointerup', onGraphUp)
+        track.removeEventListener('pointercancel', onGraphUp)
+        loopBtn.removeEventListener('click', onLoop)
+        clearBtn.removeEventListener('click', onClear)
+        barsSel.removeEventListener('change', onBars)
+        style.remove()
+        ui.remove()
+        area.remove()
       },
     }
   },

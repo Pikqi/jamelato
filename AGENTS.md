@@ -27,11 +27,13 @@ hub logic lives in the host tab, NOT on the server.
   origin), `pedal.ts` (pedal knob registry —
   defined once, iterated by the phone UI, the host engine and the host
   mirror), `bass.ts` (bass pitch strip — pentatonic table shared by the
-  phone looper and the host engine), `tempo.ts` (DEFAULT_BPM)
+  phone looper and the host engine), `tempo.ts` (DEFAULT_BPM),
+  `gate.ts` (pad volume gate resolution — 64ths)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
   `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext,
   instrument bus + FX insert), `instruments.ts` (InstrumentEngine +
   registry + newerParam), `engine.ts` (pad synth),
+  `gate.ts` (the pad's per-player volume gate: drawn curve playback),
   `transport.ts` (shared tempo grid — one BPM, bar-aligned loops),
   `drums.ts` (drum machine: synth one-shots + the host-side looper),
   `bass.ts` (mono bass synth + the host-side bassline looper),
@@ -47,6 +49,7 @@ hub logic lives in the host tab, NOT on the server.
   `shaker.ts` (motion-energy envelope, live stream, looper commands,
   tap fallback — no DOM),
   `pedal.ts` (pedal knob UI + logic),
+  `gate.ts` (pad volume gate: drawing + looper commands, no DOM),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
 - `test/` — unit tests (`*.test.ts`) and standalone e2e tests (`e2e-*.mjs`)
@@ -215,6 +218,16 @@ stays in the POC repo as a reference.
   cache; the snapshot re-declares pattern + phase, so a reconnect or
   even a host reload restores the loop. Never add per-event host→phone
   looper feedback — the phone owns the timing.
+- The pad's volume gate is DRAWN, not recorded: a gain curve at 64ths
+  (`GATE_CELLS_PER_BAR`) the player draws above the play area; REC is
+  disabled, LOOP/CLEAR/bars work like the loopers. The phone sends the
+  whole curve (`gateloop`, ctrl) on the END of a stroke, on LOOP/CLEAR/a
+  bars change, and in the pad's snapshot — never per pointer move. The
+  host (`GateLoops` inside the pad `Engine`) puts one gain node per
+  player between the pad voices and the channel and schedules the curve
+  on the shared grid; off = fully open. An edit of a playing curve (same
+  start + length) keeps the scheduler cursor; a new run starts at the
+  current cell. A `bye` drops it (`Engine.releaseAll`).
 - The shaker (`shaker`) is ANALOG, not hit-based: the phone's smoothed
   motion energy rides `NoteMsg` (id `shake`, x = energy 0–1, on while
   above a floor — a still phone sends nothing, but a steady shake sends a
@@ -241,5 +254,5 @@ stays in the POC repo as a reference.
 
 - host: `window.__elato` = `{audio, instruments, dashboard, bus, hub}`
 - phone: `window.__elato` = `{instrument, mounted, bus}` (the mounted
-  instrument instance — for pad that is the `Pad`), `window.__pongs`
+  instrument instance — for pad that is `{pad, gate, activeIds, snapshot}`), `window.__pongs`
   counter; held notes are read via `mounted.activeIds()`

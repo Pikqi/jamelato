@@ -298,7 +298,8 @@ const bus = new Bus(
         engineFor(msg.playerId).setLoop?.(msg.playerId, msg)
         break
       }
-      case 'shakeloop': {
+      case 'shakeloop':
+      case 'gateloop': {
         const p = dashboard.get(msg.playerId)
         p?.delay.push(oneWayDelay(msg.playerId, msg.t))
         // rides the ordered ctrl channel — last message wins by arrival
