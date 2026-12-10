@@ -1,0 +1,14 @@
+[Unit]
+Description=Deploy jamelato from origin/main once CI passes
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# a user in the docker group that owns the checkout
+User=jamelato
+WorkingDirectory=/srv/jamelato
+# optional: GITHUB_TOKEN=…, GITHUB_REPO=…, BRANCH=…
+EnvironmentFile=-/etc/jamelato/update.env
+ExecStart=/srv/jamelato/deploy/update.sh
+TimeoutStartSec=15min

@@ -4,3 +4,5 @@ dist
 .github
 test
 *.md
+deploy
+.deploy-state

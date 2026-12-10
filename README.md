@@ -116,6 +116,7 @@ loudly otherwise (shift them via `SIG_PORT`/`HTTP_PORT`/`CDP_BASE`).
   `pedal.ts`, `gate.ts` (gate drawing), `tone.ts` (pad tone panel),
   `instruments.ts` (instrument registry)
 - `scripts/` — `dev.mjs` (dev runner), `e2e-all.mjs` (all e2e suites)
+- `deploy/` — `update.sh` + systemd units (pull-based auto-deploy)
 - `test/` — unit tests (`*.test.ts`, node --experimental-strip-types) +
   standalone e2e suites (`e2e-*.mjs`)
 - `.agents/skills/` — `add-instrument`, `webrtc-invariants`

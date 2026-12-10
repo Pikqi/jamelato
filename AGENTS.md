@@ -68,6 +68,9 @@ hub logic lives in the host tab, NOT on the server.
   only while the player uses a keyboard),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
+- `deploy/` — `update.sh` + `jamelato-update.{service,timer}`: pull-based
+  auto-deploy on the server (rebuilds the compose stack when the newest
+  `main` commit's `ci` check passed; no registry)
 - `test/` — unit tests (`*.test.ts`; `fakes/rtc.ts` — fake WebSocket /
   RTCPeerConnection for the hub and PhoneBus tests; `fakeAudio.ts` — a
   recording Web Audio stub for the host engine tests) and standalone e2e
