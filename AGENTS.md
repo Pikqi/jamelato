@@ -33,7 +33,7 @@ hub logic lives in the host tab, NOT on the server.
   phone looper and the host engine), `tempo.ts` (DEFAULT_BPM),
   `gate.ts` (pad volume gate resolution — 64ths),
   `wakeLock.ts` (screen wake lock — keeps the jam alive on a sleeping
-  screen)
+  screen), `names.ts` (random default player names)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
   `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext,
   instrument bus + FX insert), `instruments.ts` (InstrumentEngine +
@@ -46,6 +46,7 @@ hub logic lives in the host tab, NOT on the server.
   host-side envelope looper),
   `pedal.ts` (shared FX chain engine + the exclusive-owner decision),
   `pedalPanel.ts` (host-side pedal mirror + controls),
+  `mix.ts` (per-player mute/solo channel gain — pure decision),
   `dashboard.ts`, `stats.ts`, `visualizer.ts` (master-output
   oscilloscope on an AnalyserNode)
 - `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
@@ -108,19 +109,21 @@ nix-shell shell.nix --run 'pnpm test'    # all *.test.ts, stops at the first fai
 nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
 
 # e2e (standalone — they start signaling + vite themselves).
-# ALL suites, sequentially, chromium from the PATH (nix-store fallback):
+# ALL suites, sequentially, chromium from the PATH (nix-store fallback);
+# prints a per-suite summary of checks passed at the end — that is the
+# source of the check counts (they are not repeated in the docs):
 nix-shell shell.nix --run 'pnpm test:e2e'
 #   (a subset: node scripts/e2e-all.mjs e2e-rtc e2e-pedal)
 # one suite by hand — CHROME=… for a different binary:
-nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 17 checks
-nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 64 checks (3 chromiums: host + phone + no-hash page)
-nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 47 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
-nix-shell shell.nix --run 'node test/e2e-bass.mjs'   # 31 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
-nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 40 checks (2 chromiums; headless has no devicemotion — the
-                                                     #  tap fallback drives the envelope; host needs --autoplay-policy)
-nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 18 checks (3 chromiums: host + two phones)
-nix-shell shell.nix --run 'node test/e2e-prod.mjs'   # 8 checks (4 chromiums: host + two phones + no-hash page; the
-                                                     #  PROD path — signaling serves dist/, no vite; `pnpm build` first)
+nix-shell shell.nix --run 'node test/e2e-sig.mjs'    # signaling protocol
+nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 3 chromiums: host + phone + no-hash page
+nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 2 chromiums; host needs --autoplay-policy, the test adds it
+nix-shell shell.nix --run 'node test/e2e-bass.mjs'   # 2 chromiums; host needs --autoplay-policy, the test adds it
+nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 2 chromiums; headless has no devicemotion — the
+                                                     #  tap fallback drives the envelope; host needs --autoplay-policy
+nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 3 chromiums: host + two phones
+nix-shell shell.nix --run 'node test/e2e-prod.mjs'   # 4 chromiums: host + two phones + no-hash page; the
+                                                     #  PROD path — signaling serves dist/, no vite; `pnpm build` first
 
 # running alongside another agent/worktree? shift ALL ports via env:
 SIG_PORT=3101 HTTP_PORT=5281 CDP_BASE=9322 nix-shell shell.nix --run 'node test/e2e-rtc.mjs'

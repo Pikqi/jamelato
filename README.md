@@ -82,15 +82,15 @@ exactly as before: STUN only.
 
 ```
 pnpm test               # unit tests (pure logic, no browser)
-pnpm test:e2e           # all e2e suites, sequentially
+pnpm test:e2e           # all e2e suites, sequentially, with a per-suite check count
 
-node test/e2e-sig.mjs     # signaling protocol (17 checks)
-node test/e2e-rtc.mjs     # full transport through 3 headless Chromiums (64)
-node test/e2e-drums.mjs    # drum machine + looper (47)
-node test/e2e-bass.mjs     # bass keys + timeline looper (31)
-node test/e2e-shaker.mjs   # motion shaker + looper (40)
-node test/e2e-pedal.mjs    # shared FX pedal (18)
-node test/e2e-prod.mjs     # prod build served by the signaling (8)
+node test/e2e-sig.mjs     # signaling protocol
+node test/e2e-rtc.mjs     # full transport through 3 headless Chromiums
+node test/e2e-drums.mjs    # drum machine + looper
+node test/e2e-bass.mjs     # bass keys + timeline looper
+node test/e2e-shaker.mjs   # motion shaker + looper
+node test/e2e-pedal.mjs    # shared FX pedal
+node test/e2e-prod.mjs     # prod build served by the signaling
 ```
 
 Ports 3001/5173/9222+ must be free — the e2e tests verify that and fail
