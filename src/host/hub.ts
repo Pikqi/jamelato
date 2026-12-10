@@ -18,6 +18,7 @@
 import type { AnyMsg, ToHostMsg } from '../shared/protocol'
 import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments'
 import { SigClient, type SigMsg } from '../shared/sig'
+import { joinOrigin } from '../shared/joinUrl'
 import {
   CH_CTRL,
   CH_EVENTS,
@@ -137,7 +138,7 @@ export class HostBus {
 
   /** URL for the QR code: the phone reads the room from the #hash. */
   get joinUrl(): string {
-    return `${location.origin}/play#${this.roomCode}`
+    return `${joinOrigin(location.origin, __LAN_HOST__)}/play#${this.roomCode}`
   }
 
   connect(): void {

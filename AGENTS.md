@@ -23,7 +23,8 @@ hub logic lives in the host tab, NOT on the server.
   `dist/` in production
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
   `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade),
-  `instruments.ts` (instrument ids), `pedal.ts` (pedal knob registry —
+  `instruments.ts` (instrument ids), `joinUrl.ts` (phone-reachable join
+  origin), `pedal.ts` (pedal knob registry —
   defined once, iterated by the phone UI, the host engine and the host
   mirror), `bass.ts` (bass pitch strip — pentatonic table shared by the
   phone looper and the host engine), `tempo.ts` (DEFAULT_BPM)
@@ -76,6 +77,10 @@ put it first on the PATH in front of `nix-shell --run`.
 The signaling port honors `SIG_PORT` (then `PORT`, for PaaS hosts);
 vite's `/sig` proxy follows the same variable, so `SIG_PORT=3101 pnpm run
 dev` moves both ends consistently.
+
+In dev, `vite.config.ts` injects `__LAN_HOST__` (this machine's LAN IPv4,
+`LAN_HOST` overrides; `null` in builds) so the join URL/QR swaps a
+loopback origin for an address phones can reach (`src/shared/joinUrl.ts`).
 
 ## Tests
 

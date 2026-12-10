@@ -8,6 +8,7 @@
 // - dashboard renders at 250 ms (not on every message)
 
 import { Bus } from '../shared/bus'
+import { isLoopback } from '../shared/joinUrl'
 import type { HostBus } from './hub'
 import type { AnyMsg, ToHostMsg } from '../shared/protocol'
 import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments'
@@ -370,6 +371,9 @@ hubSlot = hub
 hub.setLog((line) => log(line))
 $('#roomCode').textContent = hub.roomCode
 $('#joinUrl').textContent = hub.joinUrl
+if (isLoopback(hub.joinUrl)) {
+  log('phones cannot reach localhost — open this page via your LAN IP instead')
+}
 const qr = qrcode(0, 'M')
 qr.addData(hub.joinUrl)
 qr.make()

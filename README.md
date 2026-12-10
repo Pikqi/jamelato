@@ -29,6 +29,10 @@ pnpm run dev         # signaling (3001) + vite --host (5173)
 A phone on the same network scans the QR from the host tab (`/play#CODE`)
 or opens `http://<host-ip>:5173/play#CODE`.
 
+The host tab can be opened at `localhost`: in dev the QR code carries this
+machine's LAN IP instead (guessed from the network interfaces; set
+`LAN_HOST=192.168.x.x` to override).
+
 ## Production
 
 ```

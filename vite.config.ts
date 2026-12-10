@@ -1,3 +1,4 @@
+import { networkInterfaces } from 'node:os'
 import { defineConfig } from 'vite'
 
 // Dev: vite serves the pages on :5173 and proxies /sig to the signaling
@@ -7,7 +8,23 @@ import { defineConfig } from 'vite'
 // :3001 (statics + signaling behind one origin).
 const SIG_PORT = Number(process.env.SIG_PORT ?? process.env.PORT ?? 3001) || 3001
 
-export default defineConfig({
+/** The address phones on the WiFi reach this machine at — the QR code
+ *  carries it when the host page is opened at localhost. LAN_HOST
+ *  overrides the guess (several NICs, VPNs). Virtual bridges are skipped. */
+function lanHost(): string | null {
+  if (process.env.LAN_HOST) return process.env.LAN_HOST
+  for (const [name, addrs] of Object.entries(networkInterfaces())) {
+    if (/^(docker|br-|veth|virbr|vboxnet|vmnet|tailscale|wg|tun)/.test(name)) continue
+    const v4 = addrs?.find((a) => a.family === 'IPv4' && !a.internal)
+    if (v4) return v4.address
+  }
+  return null
+}
+
+export default defineConfig(({ command }) => ({
+  define: {
+    __LAN_HOST__: JSON.stringify(command === 'serve' ? lanHost() : null),
+  },
   build: {
     rollupOptions: {
       input: {
@@ -24,4 +41,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))
