@@ -7,6 +7,7 @@ import type { BassIO } from '../src/phone/bass.ts'
 import { Bass as HostBass } from '../src/host/bass.ts'
 import { AudioHost } from '../src/host/audio.ts'
 import { Transport } from '../src/host/transport.ts'
+import { FakeContext, fakeAudioHost, tick } from './fakeAudio.ts'
 import { xToPitch, BASS_PITCH_COUNT } from '../src/shared/bass.ts'
 import type { BassLoopMsg, NoteMsg } from '../src/shared/protocol.ts'
 
@@ -379,6 +380,48 @@ eq('empty pattern → empty snapshot', bass2.snapshot(), [])
   eq('noteOn without ctx still registers the held id', [engine.hasVoice('p1', '7'), engine.activeIds('p1')], [true, ['7']])
   engine.noteOff('p1', '7')
   eq('noteOff clears the held id', engine.hasVoice('p1', '7'), false)
+}
+
+
+// --- host Bass with a fake AudioContext: suspended clock, same run,
+// --- parse-then-commit ---
+
+{
+  let wall = 1000
+  const ctx = new FakeContext()
+  const engine = new HostBass(fakeAudioHost(ctx), new Transport(() => wall))
+  const at = (step: number) => 1100 + step * 150
+  const cursor = () => (engine as unknown as { loops: Map<string, { nextStep: number }> }).loops.get('p1')!.nextStep
+
+  ctx.state = 'suspended'
+  wall = at(16) - 10
+  engine.setLoop('p1', { type: 'bassloop', bars: 1, startStep: 16, hits: [[0, 0, 1]], on: true, t: 0 })
+  tick(engine)
+  eq('suspended context: nothing scheduled', [engine.debugState('p1').played, ctx.of('osc').length], [0, 0])
+  eq('suspended context: the cursor still follows the grid', cursor(), 17)
+  wall = at(32) - 10
+  tick(engine)
+  ctx.state = 'running'
+  ctx.currentTime = 5
+  wall = at(48) - 10
+  tick(engine)
+  eq('resume: only the due step plays, no burst of the missed ones', engine.debugState('p1').played, 1)
+
+  const before = engine.debugState('p1').played
+  engine.setLoop('p1', { type: 'bassloop', bars: 1, startStep: 48, hits: [[0, 0, 1]], on: true, t: 0 })
+  eq('a snapshot start whole cycles later is the same run (cursor kept)', cursor(), 49)
+  tick(engine)
+  eq('the same run does not replay the scheduled note', engine.debugState('p1').played, before)
+  engine.setLoop('p1', { type: 'bassloop', bars: 1, startStep: 40, hits: [[0, 0, 1]], on: true, t: 0 })
+  eq('a start off the cycle is a new run', cursor(), 40)
+
+  engine.setLoop('p1', { type: 'bassloop', bars: 1, startStep: 16, hits: [[0, 0, 1], [4, 1, 2]], on: true, t: 0 })
+  engine.setLoop('p1', { type: 'bassloop', bars: 4, startStep: 16, hits: { length: 1 } as unknown as [number, number, number][], on: true, t: 0 })
+  eq('non-array hits: dropped whole, the loop is untouched', [engine.debugState('p1').bars, engine.debugState('p1').recorded], [1, 2])
+  engine.setLoop('p1', { type: 'bassloop', bars: 4, startStep: Infinity, hits: [[0, 0, 1]], on: true, t: 0 })
+  eq('non-finite start: dropped whole', engine.debugState('p1').bars, 1)
+  engine.setLoop('p1', { type: 'bassloop', bars: 2, startStep: 16, hits: [7, [3, 1, 1]] as unknown as [number, number, number][], on: true, t: 0 })
+  eq('a malformed note is skipped, the rest commits', [engine.debugState('p1').bars, engine.debugState('p1').notes], [2, [[3, 1, 1]]])
 }
 
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)

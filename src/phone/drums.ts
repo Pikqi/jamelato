@@ -340,8 +340,11 @@ export class DrumPads {
     // quantize at the true touch time, into the open window
     if (this.phase !== 'rec') return
     const g = this.gridStep()
-    if (g === null) return
-    const step = Math.round(g - this.recStartStep)
+    if (g === null || g >= this.recEndStep) return
+    // a hit in the window's last half step rounds onto the next cycle's
+    // first step — it belongs to step 0, not outside the take
+    const raw = Math.round(g - this.recStartStep)
+    const step = raw === this.loopSteps() ? 0 : raw
     if (step < 0 || step >= this.loopSteps()) return
     const bucket = this.recPattern?.get(step)
     if (bucket) bucket.push(d)

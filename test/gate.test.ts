@@ -6,6 +6,7 @@ import { GateLoops, validGateLoop } from '../src/host/gate.ts'
 import { Engine } from '../src/host/engine.ts'
 import { AudioHost } from '../src/host/audio.ts'
 import { Transport } from '../src/host/transport.ts'
+import { FakeContext, fakeAudioHost, tick } from './fakeAudio.ts'
 import { GATE_CELLS_PER_BAR } from '../src/shared/gate.ts'
 import type { GateLoopMsg } from '../src/shared/protocol.ts'
 
@@ -118,6 +119,29 @@ eq('NaN rejected', validGateLoop(msg({ env: [...new Array(63).fill(0.5), NaN] })
   engine.releaseAll('p1')
   eq('bye drops the gate', engine.gate!.debugState('p1'), null)
   eq('no transport, no gate (plain engine)', new Engine(new AudioHost()).gate, null)
+}
+
+
+// --- host: a suspended context schedules nothing (no burst on resume) ---
+
+{
+  let wall = 1000
+  const ctx = new FakeContext()
+  const loops = new GateLoops(fakeAudioHost(ctx), new Transport(() => wall))
+  const at = (step: number) => 1100 + step * 150
+  ctx.state = 'suspended'
+  wall = at(16) - 10
+  loops.setLoop('p1', msg({ startStep: 16 }))
+  tick(loops)
+  const node = ctx.of('gain')[0]
+  const targets = () => node.gain.events.filter((e) => e[0] === 'target')
+  eq('suspended: no gain target scheduled', targets().length, 0)
+  eq('suspended: the cursor still follows the grid', loops.debugState('p1')!.nextCell, 68)
+  ctx.state = 'running'
+  ctx.currentTime = 5
+  wall = at(32) - 10
+  tick(loops)
+  eq('resume: only cells due now (+ late grace) are scheduled', [targets().length, targets().every((e) => e[2] >= 5 - 0.05)], [5, true])
 }
 
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)
