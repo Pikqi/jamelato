@@ -1,9 +1,1 @@
-When implemented delete the entry from here.
-
-
-
-Add click to start prompt. because browser will block sound before first interaction from the user.
-
-
-
-Prevent clients from sleeping.
+When implemented delete the entry from here. And only your entries that you completed. Because there might be some entries entered while you were working.

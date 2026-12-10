@@ -157,6 +157,19 @@ try {
   check('host: join URL with #hash', String(joinUrl).endsWith(`#${room}`), String(joinUrl))
   check('host: QR drawn', (await host.evalJs('document.querySelector("#qr svg") !== null')) === true)
 
+  // --- click-to-start: autoplay policy keeps the AudioContext suspended
+  // until the first user gesture — the overlay says so and lifts on one ---
+  check(
+    'host: start overlay covers the page before the first interaction',
+    (await host.evalJs('document.querySelector("#startOverlay") !== null')) === true,
+  )
+  await host.evalJs('document.querySelector("#startOverlay").click()')
+  await sleep(200)
+  check(
+    'host: clicking the start overlay lifts it',
+    (await host.evalJs('document.querySelector("#startOverlay") === null')) === true,
+  )
+
   // --- phone ---
   const phone = await openPage(`${BASE}/play#${room}`, CDP_BASE + 1)
 

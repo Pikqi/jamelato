@@ -22,6 +22,11 @@ import { DEFAULT_BPM } from "../shared/tempo";
 import { randomPlayerName } from "../shared/names";
 import type { TransportInfo } from "./drums";
 import { welcomeConfirmed, type AnyMsg } from "../shared/protocol.ts";
+import { keepScreenAwake } from "../shared/wakeLock";
+
+// A sleeping screen kills the touch input (and the shaker's motion) —
+// keep it on for the whole jam.
+keepScreenAwake();
 
 const $ = <T extends HTMLElement>(sel: string) =>
   document.querySelector<T>(sel)!;

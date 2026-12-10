@@ -28,7 +28,9 @@ hub logic lives in the host tab, NOT on the server.
   defined once, iterated by the phone UI, the host engine and the host
   mirror), `bass.ts` (bass pitch strip — pentatonic table shared by the
   phone looper and the host engine), `tempo.ts` (DEFAULT_BPM),
-  `gate.ts` (pad volume gate resolution — 64ths)
+  `gate.ts` (pad volume gate resolution — 64ths),
+  `wakeLock.ts` (screen wake lock — keeps the jam alive on a sleeping
+  screen)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
   `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext,
   instrument bus + FX insert), `instruments.ts` (InstrumentEngine +
@@ -102,8 +104,8 @@ nix-shell shell.nix --run 'pnpm test:e2e'
 #   (a subset: node scripts/e2e-all.mjs e2e-rtc e2e-pedal)
 # one suite by hand — CHROME=… for a different binary:
 nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 17 checks
-nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 54 checks (3 chromiums: host + phone + no-hash page)
-nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 42 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
+nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 56 checks (3 chromiums: host + phone + no-hash page)
+nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 43 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
 nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 37 checks (2 chromiums; headless has no devicemotion — the
                                                      #  tap fallback drives the envelope; host needs --autoplay-policy)
 nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 18 checks (3 chromiums: host + two phones)

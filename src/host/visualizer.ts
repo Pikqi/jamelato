@@ -1,7 +1,9 @@
-// Master-output visualizer: a vertical oscilloscope overlaid on the
-// whole host page — the canvas covers the screen (pointer-events: none),
-// time flows top→down (the newest sample at the bottom) and the waveform
-// is the horizontal displacement of the line running down the middle.
+// Master-output visualizer: a horizontal oscilloscope behind the whole
+// host page — the canvas covers the screen (pointer-events: none, painted
+// under every section), time flows left→right (the newest sample at the
+// right edge) and the waveform is the vertical displacement of the line
+// running across the middle. Sections are semi-opaque with a backdrop
+// blur, so the wave shows through them frosted.
 // Fed by the AnalyserNode tapped off the master gain
 // (AudioHost.analyserNode) — post-compressor, post-gain, i.e. exactly
 // what the speakers get. No library: the AnalyserNode is native Web
@@ -39,8 +41,8 @@ export class Visualizer {
     c.strokeStyle = '#333'
     c.lineWidth = 1
     c.beginPath()
-    c.moveTo(w / 2, 0)
-    c.lineTo(w / 2, h)
+    c.moveTo(0, h / 2)
+    c.lineTo(w, h / 2)
     c.stroke()
 
     const an = this.getAnalyser()
@@ -48,13 +50,13 @@ export class Visualizer {
     if (!this.buf || this.buf.length !== an.fftSize) this.buf = new Float32Array(an.fftSize)
     an.getFloatTimeDomainData(this.buf as Float32Array<ArrayBuffer>)
     const n = this.buf.length
-    const half = w / 2 - 2
+    const half = h / 2 - 2
     c.strokeStyle = '#8f8'
     c.lineWidth = 2
     c.beginPath()
     for (let i = 0; i < n; i++) {
-      const y = (i / (n - 1)) * h
-      const x = w / 2 + this.buf[i] * half
+      const x = (i / (n - 1)) * w
+      const y = h / 2 + this.buf[i] * half
       if (i === 0) c.moveTo(x, y)
       else c.lineTo(x, y)
     }

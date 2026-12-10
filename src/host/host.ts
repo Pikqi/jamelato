@@ -9,6 +9,7 @@
 
 import { Bus } from '../shared/bus'
 import { isLoopback } from '../shared/joinUrl'
+import { keepScreenAwake } from '../shared/wakeLock'
 import type { HostBus } from './hub'
 import type { AnyMsg, ToHostMsg } from '../shared/protocol'
 import { DEFAULT_INSTRUMENT, isInstrumentId, type InstrumentId } from '../shared/instruments'
@@ -26,7 +27,7 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)
 
 const statusEl = $('#status')
 const logEl = $('#log')
-const bpmInput = $<HTMLInputElement>('#bpm')
+const bpmVal = $('#bpmVal')
 
 const audio = new AudioHost()
 const transport = new Transport()
@@ -338,11 +339,29 @@ const pedalPanel = new PedalPanel(
 pedal.onChange = () => pedalPanel.render()
 
 // Audio unlocks on the first user gesture anywhere in the page (browser
-// autoplay policy — any tap, touch or keypress counts); #audioState shows
-// the context state, note messages still create it lazily (AudioHost.ensure).
-for (const ev of ['pointerdown', 'keydown', 'touchstart'] as const) {
-  document.addEventListener(ev, () => void audio.resume(), { once: true })
+// autoplay policy — any tap, touch or keypress counts); note messages
+// still create the context lazily (AudioHost.ensure). #startOverlay tells
+// the user the same thing: it covers the page while the context is
+// suspended and lifts on the first gesture — or right away when the
+// context runs already (a browser/flag that does not block audio).
+const startEl = $('#startOverlay')
+const hideStart = () => startEl.remove()
+void audio.resume().then(() => {
+  if (audio.ctxState === 'running') hideStart()
+})
+for (const ev of ['pointerdown', 'keydown', 'touchstart', 'click'] as const) {
+  document.addEventListener(
+    ev,
+    () => {
+      void audio.resume()
+      hideStart()
+    },
+    { once: true },
+  )
 }
+
+// The host screen must stay on: a display sleep silences the whole jam.
+keepScreenAwake()
 
 /** Host audio output latency (ms, 0 when the browser does not report it)
  *  — broadcast with the grid so the phone playhead shows what is
@@ -355,14 +374,15 @@ const outMs = () => {
 // Shared tempo: one BPM for the whole jam. The broadcast carries the
 // whole grid (bpm + a [t, step] sample) — the phones re-anchor locally
 // and the running loops keep their musical positions on the host.
-const setBpm = () => {
-  const v = clampBpm(Number(bpmInput.value))
-  bpmInput.value = String(v)
+const nudgeBpm = (delta: number): void => {
+  const v = clampBpm(transport.bpmValue + delta)
+  bpmVal.textContent = String(v)
   const t = Date.now()
   transport.setBpm(v)
   bus.send({ type: 'transport', bpm: v, t, step: transport.stepAt(t), outMs: outMs() })
 }
-bpmInput.addEventListener('input', setBpm)
+$('#bpmUp').addEventListener('click', () => nudgeBpm(5))
+$('#bpmDown').addEventListener('click', () => nudgeBpm(-5))
 
 bus.connect()
 

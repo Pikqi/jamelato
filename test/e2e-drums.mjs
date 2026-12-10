@@ -182,6 +182,14 @@ try {
   const host = await openPage(`${BASE}/host`, CDP_BASE, true)
   const room = await host.evalJs('document.querySelector("#roomCode").textContent')
   check('host: room code shown', /^[A-Z0-9]{6}$/.test(String(room)), String(room))
+  // autoplay policy off — the context runs from load, so the
+  // click-to-start overlay must lift itself without any interaction
+  let overlayGone = false
+  for (let i = 0; i < 20 && !overlayGone; i++) {
+    await sleep(100)
+    overlayGone = (await host.evalJs('document.querySelector("#startOverlay") === null')) === true
+  }
+  check('host: no start overlay when audio is not blocked', overlayGone)
 
   // --- phone with the drums instrument preselected from the URL ---
   const phone = await openPage(`${BASE}/play?instrument=drums#${room}`, CDP_BASE + 1, false)
@@ -240,11 +248,9 @@ try {
     `${offset} ms`,
   )
 
-  // host BPM input change → broadcast → the phone header follows
+  // host BPM buttons → broadcast → the phone header follows (100 + 4×5)
   await host.evalJs(`(function () {
-    const el = document.querySelector('#bpm')
-    el.value = '120'
-    el.dispatchEvent(new Event('input'))
+    for (let i = 0; i < 4; i++) document.querySelector('#bpmUp').click()
   })()`)
   let bpmAfter = ''
   for (let i = 0; i < 20; i++) {
@@ -252,7 +258,7 @@ try {
     bpmAfter = await phone.evalJs('document.querySelector("#bpm").textContent')
     if (bpmAfter === '120bpm') break
   }
-  check('host BPM input → transport broadcast → phone header', bpmAfter === '120bpm', JSON.stringify(String(bpmAfter)))
+  check('host BPM buttons → transport broadcast → phone header', bpmAfter === '120bpm', JSON.stringify(String(bpmAfter)))
 
   // --- free play: a hit rides the events channel and plays host-side ---
   await phone.evalJs('window.__elato.mounted.hit(101, 0)')

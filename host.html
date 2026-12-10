@@ -10,14 +10,16 @@
       margin: 0; font: 17px/1.5 system-ui, sans-serif;
       background: #0d0d0f; color: #ecebe9;
     }
-    /* visualizer: vertical oscilloscope overlay, 80% of the viewport wide,
-       centered — does not block clicks */
+    /* visualizer: horizontal oscilloscope behind the whole page —
+       full viewport, painted under every section, does not block clicks */
     #visualizer {
-      position: fixed; top: 0; left: 10%; width: 80%; height: 100vh;
-      pointer-events: none; z-index: 3;
+      position: fixed; inset: 0; width: 100vw; height: 100vh;
+      pointer-events: none; z-index: -1;
     }
     header {
       display: flex; gap: 16px; padding: 22px 36px; align-items: baseline;
+      background: rgba(13, 13, 15, .72);
+      backdrop-filter: blur(10px);
     }
     h1 { font-size: 26px; margin: 0; font-weight: 600; }
     #status { margin-left: auto; font-size: 16px; color: #8f8; }
@@ -25,9 +27,12 @@
       max-width: 1240px; margin: 0 auto; padding: 0 36px 44px;
       display: flex; flex-direction: column; gap: 24px;
     }
+    /* frosted glass: the background oscilloscope shows through the
+       sections, blurred behind their semi-opaque surfaces */
     section.panel {
-      background: #17171b; border: 1px solid #2a2a30; border-radius: 16px;
-      padding: 22px 28px;
+      background: rgba(23, 23, 27, .82); border: 1px solid #2a2a30;
+      border-radius: 16px; padding: 22px 28px;
+      backdrop-filter: blur(12px);
     }
     h2 {
       font-size: 15px; font-weight: 600; color: #8a8a92;
@@ -43,9 +48,9 @@
     #joinUrl { font: 16px monospace; color: #8f8; margin-top: 8px; }
     #audioState { font: 16px/1.7 monospace; color: #cec; margin: 0; }
     .tempo { display: flex; gap: 14px; align-items: center; }
-    #bpm {
-      background: #101014; color: #eee; border: 1px solid #3a3a42;
-      border-radius: 8px; padding: 8px 12px; font: 18px monospace; width: 6em;
+    #bpmVal {
+      font: 700 22px monospace; color: #8f8; min-width: 3ch;
+      text-align: center; font-variant-numeric: tabular-nums;
     }
     /* the pedal rack: same amp-knob geometry as the phone (shared/pedal.ts) */
     #pedal { user-select: none; }
@@ -94,8 +99,8 @@
       gap: 16px; align-items: start;
     }
     .pcard {
-      background: #101014; border: 1px solid #2a2a30; border-radius: 12px;
-      padding: 16px 20px;
+      background: rgba(16, 16, 20, .75); border: 1px solid #2a2a30;
+      border-radius: 12px; padding: 16px 20px;
     }
     .phead { color: #fff; font-size: 17px; }
     .pins { color: #ff8; margin-left: 8px; }
@@ -121,6 +126,16 @@
     .pbtn:hover { border-color: #666; }
     .pbtn.mute.on { color: #111; background: #e05d5d; border-color: #e05d5d; }
     .pbtn.solo.on { color: #111; background: #ffd24a; border-color: #ffd24a; }
+    /* click-to-start: browsers keep the AudioContext suspended until the
+       first user gesture — this covers the page until then */
+    #startOverlay {
+      position: fixed; inset: 0; z-index: 10; cursor: pointer;
+      background: rgba(13, 13, 15, .92);
+      display: flex; flex-direction: column; gap: 10px;
+      align-items: center; justify-content: center; text-align: center;
+    }
+    #startOverlay .start-title { font: 600 30px/1.3 system-ui, sans-serif; color: #ecebe9; }
+    #startOverlay .start-hint { font: 16px/1.5 system-ui, sans-serif; color: #8a8a92; }
     #log {
       margin: 0; font: 13px/1.6 monospace; color: #b9b9bd;
       height: 26vh; overflow: auto; white-space: pre-wrap;
@@ -128,6 +143,10 @@
   </style>
 </head>
 <body>
+  <div id="startOverlay">
+    <div class="start-title">tap to start the jam</div>
+    <div class="start-hint">browsers keep sound off until the first interaction</div>
+  </div>
   <canvas id="visualizer"></canvas>
   <header>
     <h1>Jam Elato — host tab</h1>
@@ -152,8 +171,10 @@
       <section class="panel">
         <h2>Tempo (shared by everyone — the drums align to it)</h2>
         <div class="tempo">
-          <label for="bpm" style="font-size: 17px;">BPM:</label>
-          <input id="bpm" type="number" min="60" max="180" step="1" value="100">
+          <span style="font-size: 17px;">BPM:</span>
+          <button id="bpmDown" class="pbtn">-5</button>
+          <span id="bpmVal">100</span>
+          <button id="bpmUp" class="pbtn">+5</button>
         </div>
       </section>
     </div>
