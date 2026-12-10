@@ -53,6 +53,10 @@ export class Dashboard {
       toggleMute: (id: string) => void
       toggleSolo: (id: string) => void
     } | null = null,
+    /** Per-player ICE-failure flag — drives the card's connection-failed
+     *  state (a failed connection must be visible mid-party, not just a
+     *  line in the log). */
+    private readonly getConnFailed: (id: string) => boolean = () => false,
   ) {}
 
   upsert(id: string, name: string, instrument: InstrumentId): PlayerInfo {
@@ -106,6 +110,8 @@ export class Dashboard {
         card.classList.toggle('muted', m.muted)
         card.classList.toggle('soloed', m.soloed)
       }
+      const failed = this.getConnFailed(p.id)
+      if (failed) card.classList.add('conn-failed')
       const s = p.delay.summary
       const head = document.createElement('div')
       head.className = 'phead'
@@ -116,6 +122,12 @@ export class Dashboard {
       ins.className = 'pins'
       ins.textContent = ` · ${INSTRUMENT_LABELS[p.instrument]}`
       head.append(ins)
+      if (failed) {
+        const f = document.createElement('div')
+        f.className = 'pfailed'
+        f.textContent = 'connection failed — no usable network path; waiting for the phone to reconnect…'
+        head.append(f)
+      }
       const stats = document.createElement('span')
       stats.className = 'pstats'
       stats.textContent = `  (ping: ${p.pings}${

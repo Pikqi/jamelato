@@ -27,10 +27,24 @@ function lanHost(): string | null {
 // the certificate warning once.
 const HTTPS = process.env.HTTPS === '1'
 
+// TURN relay (opt-in, see README "TURN for hostile networks"): injected in
+// dev AND baked into dist/ at build time — a build with TURN_URL set
+// carries the relay (and its credentials) in the bundle.
+const TURN: RTCIceServer | null = process.env.TURN_URL
+  ? process.env.TURN_USERNAME
+    ? {
+        urls: process.env.TURN_URL,
+        username: process.env.TURN_USERNAME,
+        credential: process.env.TURN_PASSWORD ?? '',
+      }
+    : { urls: process.env.TURN_URL }
+  : null
+
 export default defineConfig(({ command }) => ({
   plugins: command === 'serve' && HTTPS ? [basicSsl()] : [],
   define: {
     __LAN_HOST__: JSON.stringify(command === 'serve' ? lanHost() : null),
+    __TURN__: JSON.stringify(TURN),
   },
   build: {
     rollupOptions: {

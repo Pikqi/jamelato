@@ -33,10 +33,17 @@ export function channelFor(msg: Record<string, unknown> | null | undefined): str
 
 /** Public STUN fallback (exported for the config test): on a healthy LAN
  *  the mDNS host candidates win and STUN is never contacted; on guest or
- *  isolated networks srflx candidates are the only possible path. */
+ *  isolated networks srflx candidates are the only possible path.
+ *  TURN is the last resort for networks where even srflx cannot connect:
+ *  injected by vite from TURN_URL (+ TURN_USERNAME/TURN_PASSWORD) — the
+ *  typeof guard keeps the node-run unit tests importable (no injection
+ *  there). */
+const TURN: RTCIceServer | null = typeof __TURN__ === 'undefined' ? null : __TURN__
+
 export const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
+  ...(TURN ? [TURN] : []),
 ]
 
 export function newPeerConnection(): RTCPeerConnection {

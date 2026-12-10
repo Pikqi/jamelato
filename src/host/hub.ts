@@ -307,7 +307,10 @@ export class HostBus {
         this.logSink?.(
           `${peer.playerId}: ICE failed — no usable network path (guest/isolated WiFi often blocks direct connections)`,
         )
-        dead()
+        // 'failed' is terminal — nothing can arrive on this PC — but the
+        // peer is kept so its dashboard card shows the failed state until
+        // the phone re-joins through signaling (same sid → destroy + a
+        // fresh peer) or the heartbeat watchdog drops it
       } else if (pc.iceConnectionState === 'closed') dead()
     }
 

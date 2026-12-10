@@ -570,6 +570,39 @@ try {
   )
   await host.evalJs(`document.querySelector('.pcard button.mute').click()`) // back to unmuted
 
+  // --- ICE failure surfaced on the card: a failed connection must be
+  // visible mid-party — the card shows a persistent connection-failed
+  // state until the peer recovers or is dropped. Driven through the hub
+  // stats handle (the host reads its ICE state from there); the real
+  // connection underneath stays up.
+  await host.evalJs('window.__realStats = window.__elato.hub.stats')
+  await host.evalJs(`window.__elato.hub.stats = () => ({ rttMs: null, sent: 0, received: 0, ice: 'failed' })`)
+  let failedDom = ''
+  for (let i = 0; i < 20; i++) {
+    await sleep(300)
+    failedDom = await host.evalJs('document.querySelector("#players").textContent')
+    if (failedDom.includes('connection failed')) break
+  }
+  check(
+    'ice failure: the player card shows a connection-failed state',
+    failedDom.includes('connection failed') &&
+      (await host.evalJs('document.querySelector(".pcard.conn-failed") !== null')) === true,
+    JSON.stringify(failedDom.slice(0, 80)),
+  )
+  await host.evalJs('window.__elato.hub.stats = window.__realStats')
+  let recoveredDom = ''
+  for (let i = 0; i < 20; i++) {
+    await sleep(300)
+    recoveredDom = await host.evalJs('document.querySelector("#players").textContent')
+    if (!recoveredDom.includes('connection failed')) break
+  }
+  check(
+    'ice failure: the failed state clears when the connection recovers',
+    !recoveredDom.includes('connection failed') &&
+      (await host.evalJs('document.querySelector(".pcard.conn-failed") === null')) === true,
+    JSON.stringify(recoveredDom.slice(0, 80)),
+  )
+
   // --- reconnect probe: ONLY signaling drops while P2P is alive ---
   // The phone's signaling WS is killed; the P2P channels stay. The host
   // must recognize the same sid when the phone quietly re-joins (~2 s) —

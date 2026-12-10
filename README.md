@@ -14,8 +14,8 @@ sees no traffic.
 - two data channels per connection: `ctrl` (ordered/reliable —
   hello/welcome, ping/pong) and `events` (unordered,
   `maxRetransmits: 0` — notes)
-- no STUN/TURN (mDNS `*.local` host candidates); a public STUN is only a
-  fallback for networks where multicast fails
+- public STUN in the ICE config as a fallback (mDNS `*.local` host
+  candidates win on a healthy LAN); TURN is opt-in — see below
 - hub logic lives in the host tab (`src/host/hub.ts`), not on the server
 
 ## Development
@@ -43,6 +43,40 @@ phone accepts the warning once; without it the shaker falls back to taps.
 pnpm build           # dist/ (entries: host, play)
 pnpm start           # signaling serves dist/ + /sig on :3001
 ```
+
+## TURN for hostile networks
+
+A healthy LAN needs no relay: the phones connect over mDNS host
+candidates, and the configured public STUN servers cover networks where
+multicast is blocked. On the rare guest/isolated WiFi where neither works
+(station-to-station traffic blocked, srflx paths blocked too) ICE fails —
+the host dashboard shows the player as **connection failed** and the log
+names the peer. A TURN relay fixes those: both sides connect outbound to
+the relay, so it must be reachable by the host AND the phones — typically
+the same public server as the signaling (the jam laptop itself is usually
+isolated too, so a relay on it does not help).
+
+Run coturn with the bundled compose service — opt-in via a compose
+profile, the default `docker compose up` is unchanged:
+
+```
+docker compose --profile turn up --build -d
+```
+
+Edit the static credential pair in `docker-compose.yml` (`--user elato:…`)
+first, and open UDP 3478 plus the relay port range 49160-49200 on that
+server. Then point the app at the relay — the URL and credentials are
+injected from the environment at dev/build time:
+
+```
+TURN_URL='turn:turn.example.com:3478' \
+TURN_USERNAME=elato TURN_PASSWORD='…' \
+pnpm run dev
+```
+
+A `pnpm build` with the variables set bakes the same relay into `dist/`
+(the credentials ship in the bundle). Without `TURN_URL` the app behaves
+exactly as before: STUN only.
 
 ## Tests
 

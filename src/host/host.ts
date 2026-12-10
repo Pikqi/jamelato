@@ -132,7 +132,7 @@ const dashboard = new Dashboard($('#players'), $('#audioState'), () => ({
     applyMix()
     dashboard.render()
   },
-})
+}, (id) => hubSlot?.stats(id)?.ice === 'failed')
 
 function log(msg: unknown): void {
   const line = `${new Date().toLocaleTimeString()} ${JSON.stringify(msg)}\n`

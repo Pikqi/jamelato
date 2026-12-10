@@ -1,5 +1,7 @@
 # Self-host: docker compose up --build -d
 # Override the port end to end: PORT=8080 docker compose up --build
+# TURN relay (opt-in, only for hostile networks — see README "TURN for
+# hostile networks"): docker compose --profile turn up --build -d
 services:
   jamelato:
     build:
@@ -12,3 +14,20 @@ services:
       PORT: ${PORT:-3001}
     ports:
       - "${PORT:-3001}:${PORT:-3001}"
+  # Static credential pair (--user below) — change the password, then pass
+  # the same values to the app: TURN_URL='turn:<this-host>:3478'
+  # TURN_USERNAME=elato TURN_PASSWORD=… . host networking: the relay must
+  # see the phones' real source IPs; keep UDP 3478 and 49160-49200 open.
+  coturn:
+    image: coturn/coturn:alpine
+    profiles: ["turn"]
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - -n
+      - --realm=elato
+      - --lt-cred-mech
+      - --user=elato:change-me
+      - --min-port=49160
+      - --max-port=49200
+      - --no-cli
