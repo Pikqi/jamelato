@@ -88,6 +88,7 @@ node test/e2e-sig.mjs     # signaling protocol
 node test/e2e-rtc.mjs     # full transport through 3 headless Chromiums
 node test/e2e-drums.mjs    # drum machine + looper
 node test/e2e-bass.mjs     # bass keys + timeline looper
+node test/e2e-piano.mjs    # piano chords, arpeggiator + timeline looper
 node test/e2e-shaker.mjs   # motion shaker + looper
 node test/e2e-pedal.mjs    # shared FX pedal
 node test/e2e-prod.mjs     # prod build served by the signaling

@@ -141,6 +141,7 @@ nix-shell shell.nix --run 'node test/e2e-sig.mjs'    # signaling protocol
 nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 3 chromiums: host + phone + no-hash page
 nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 2 chromiums; host needs --autoplay-policy, the test adds it
 nix-shell shell.nix --run 'node test/e2e-bass.mjs'   # 2 chromiums; host needs --autoplay-policy, the test adds it
+nix-shell shell.nix --run 'node test/e2e-piano.mjs'  # 2 chromiums; host needs --autoplay-policy, the test adds it
 nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 2 chromiums; headless has no devicemotion — the
                                                      #  tap fallback drives the envelope; host needs --autoplay-policy
 nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 3 chromiums: host + two phones
