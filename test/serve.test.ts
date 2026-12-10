@@ -1,4 +1,4 @@
-// Unit tests for the static serving of signaling.ts: node --experimental-strip-types test/serve.test.ts
+// Unit tests for the static serving of serve.ts: node --experimental-strip-types test/serve.test.ts
 // Starts the real server on a free port against a throwaway dist directory.
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
@@ -33,7 +33,7 @@ writeFileSync(join(root, 'dist', 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x4
 writeFileSync(join(root, 'secret.txt'), 'top secret')
 
 const port = await freePort()
-const child = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
+const child = spawn(process.execPath, ['--experimental-strip-types', 'src/server/serve.ts'], {
   env: { ...process.env, SIG_PORT: String(port), DIST_DIR: join(root, 'dist') },
   stdio: ['ignore', 'pipe', 'inherit'],
 })

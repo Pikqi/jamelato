@@ -7,11 +7,11 @@
 // state), not internal objects — that is the point of e2e: what the user
 // sees. The phone is asserted via the window.__pongs counter (phone.ts).
 //
-// Standalone: starts the signaling server and vite itself. Ports are
-// configurable via env so parallel worktrees do not fight over the
-// defaults: SIG_PORT (default 3001), HTTP_PORT (default 5173, vite),
-// CDP_BASE (default 9222; one debug port per browser, +1 each). Ports
-// must be free (no leftover servers/chromium).
+// Standalone: starts vite itself (signaling rides its server on /sig).
+// Ports are configurable via env so parallel worktrees do not fight over
+// the defaults: HTTP_PORT (default 5173, vite), CDP_BASE (default 9222;
+// one debug port per browser, +1 each). Ports must be free (no leftover
+// servers/chromium).
 // Run: node test/e2e-rtc.mjs  (or CHROME=… for a different binary)
 
 import { spawn } from 'node:child_process'
@@ -19,7 +19,6 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const SIG_PORT = Number(process.env.SIG_PORT) || 3001
 const HTTP_PORT = Number(process.env.HTTP_PORT) || 5173
 const CDP_BASE = Number(process.env.CDP_BASE) || 9222
 const BASE = `http://localhost:${HTTP_PORT}`
@@ -45,7 +44,6 @@ async function portFree(port) {
 }
 
 for (const [port, name] of [
-  [SIG_PORT, 'signaling'],
   [HTTP_PORT, 'vite'],
   [CDP_BASE, 'host CDP'],
   [CDP_BASE + 1, 'phone CDP'],
@@ -53,20 +51,15 @@ for (const [port, name] of [
 ]) {
   if (!(await portFree(port))) {
     console.log(
-      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set SIG_PORT/HTTP_PORT/CDP_BASE)`,
+      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set HTTP_PORT/CDP_BASE)`,
     )
     process.exit(1)
   }
 }
 
 // --- servers ---
-const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
-  stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
-})
 const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(HTTP_PORT), '--strictPort'], {
   stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
 async function waitHttp(url, ms = 20000) {
   const t0 = Date.now()
@@ -80,7 +73,6 @@ async function waitHttp(url, ms = 20000) {
 }
 if (!(await waitHttp(`${BASE}/play`))) {
   console.log(`FAIL  vite did not come up on :${HTTP_PORT}`)
-  sig.kill('SIGKILL')
   vite.kill('SIGKILL')
   process.exit(1)
 }
@@ -937,7 +929,6 @@ try {
 
   host.chrome.kill('SIGKILL')
 } finally {
-  sig.kill('SIGKILL')
   vite.kill('SIGKILL')
 }
 
