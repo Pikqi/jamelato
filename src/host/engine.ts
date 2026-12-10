@@ -1,20 +1,24 @@
 // Audio engine for the `pad` instrument. A polyphonic subtractive synth:
-// two detunable oscillators → lowpass → ADSR, one voice per note id per
-// player. x → pitch (range + optional pentatonic scale from the tone
-// settings), y → filter cutoff. Each player shapes their own synth through
-// the tone controls (src/shared/padsynth.ts), received as `param` messages:
-// wave/detune/resonance/range/scale apply to held voices live, attack and
-// release shape the envelope of new voices. Connects into the player's
-// channel on the shared AudioHost (src/host/audio.ts) — the mute/solo
-// point — through the player's volume gate (src/host/gate.ts) when there
-// is a transport.
+// two detunable oscillators → lowpass → ADSR → tremolo → volume, one voice
+// per note id per player. x → pitch (range + optional pentatonic scale),
+// y → whatever the player's Y AXIS mode drives (cutoff, resonance, LFO
+// depth, volume or filter-envelope amount). Each player shapes their own
+// synth through the tone controls (src/shared/padsynth.ts), received as
+// `param` messages and applied to that player's held voices live. One
+// tempo-synced LFO per player (all their voices wobble in phase, aligned
+// to the bar grid). Connects into the player's channel on the shared
+// AudioHost (src/host/audio.ts) — the mute/solo point — through the
+// player's volume gate (src/host/gate.ts) when there is a transport.
 
 import { AudioHost } from './audio.ts'
 import { GateLoops } from './gate.ts'
 import type { Transport } from './transport.ts'
 import type { BassLoopMsg, DrumLoopMsg, GateLoopMsg, ParamMsg, ShakeLoopMsg } from '../shared/protocol.ts'
+import { BAR_STEPS, DEFAULT_BPM } from '../shared/tempo.ts'
 import {
+  LFO_TARGET,
   WAVE_OSC_TYPES,
+  Y_AXIS,
   applyToneValues,
   defaultPadTone,
   quantizeFreq,
@@ -37,6 +41,21 @@ export function yToCutoff(y: number): number {
   return 8000 * (200 / 8000) ** c
 }
 
+/** y → filter Q 20 (top) … 0.5 (bottom), exponential like the cutoff. */
+export function yToResonance(y: number): number {
+  return 0.5 * 40 ** (1 - clamp01(y))
+}
+
+/** y → voice volume: top full, bottom silent, squared for an even fade. */
+export function yToVolume(y: number): number {
+  return (1 - clamp01(y)) ** 2
+}
+
+/** y → 0–1 amount (LFO depth, envelope amount): top = 1. */
+export function yToAmount(y: number): number {
+  return 1 - clamp01(y)
+}
+
 /** The voice's pitch from the stored x under the player's tone settings:
  *  the octave range rescales it, SCALE snaps it to the pentatonic grid. */
 function voiceFreq(x: number, tone: ToneState): number {
@@ -45,40 +64,80 @@ function voiceFreq(x: number, tone: ToneState): number {
   return tone.scale >= 0.5 ? quantizeFreq(f, octaves) : f
 }
 
-const DECAY = 0.15 // s
-const SUSTAIN = 0.6
+export interface VoiceParams {
+  freq: number
+  /** Base cutoff — the filter envelope and the LFO ride on top as detune. */
+  cutoff: number
+  q: number
+  vol: number
+  envAmt: number
+}
+
+/** Everything the voice's x/y decide under the player's tone: Y replaces
+ *  the knob of the parameter its mode owns, the rest come from the knobs. */
+export function voiceParams(x: number, y: number, tone: ToneState): VoiceParams {
+  const mode = tone.yAxis
+  return {
+    freq: voiceFreq(x, tone),
+    cutoff: mode === Y_AXIS.cutoff ? yToCutoff(y) : tone.cutoff,
+    q: mode === Y_AXIS.resonance ? yToResonance(y) : tone.resonance,
+    vol: mode === Y_AXIS.volume ? yToVolume(y) : 1,
+    envAmt: mode === Y_AXIS.env ? yToAmount(y) : tone.envAmt,
+  }
+}
+
+const ENV_OCTAVES = 4
+const ENV_MAX_HZ = 16000
+
+/** Filter-envelope peak in cents above the base cutoff: linear in octaves
+ *  (envAmt 1 = +4 oct), capped so the peak stays at or below 16 kHz. */
+export function envCents(envAmt: number, baseCutoff: number): number {
+  const room = Math.max(0, Math.log2(ENV_MAX_HZ / baseCutoff))
+  return 1200 * Math.min(ENV_OCTAVES * clamp01(envAmt), room)
+}
+
+/** LFO frequency: `rate` cycles per bar of 4 beats. */
+export function lfoHz(rate: number, bpm: number): number {
+  return (rate * bpm) / 240
+}
+
+/** LFO phase (0–1 cycles) at a grid step — 0 on every bar boundary. */
+export function lfoPhase(step: number, rate: number): number {
+  const c = (step / BAR_STEPS) * rate
+  return ((c % 1) + 1) % 1
+}
+
+const LFO_PITCH_CENTS = 100
+const LFO_FILTER_CENTS = 2400
+
+export interface LfoDepths {
+  /** Vibrato amplitude, cents. */
+  pitch: number
+  /** Filter wobble amplitude, cents. */
+  filter: number
+  /** Tremolo depth 0–1 (1 = the gain swings all the way to silence). */
+  amp: number
+}
+
+/** Per-target LFO amplitudes; `y` is the player's latest finger y, which
+ *  replaces the DEPTH knob under Y AXIS = LFO. */
+export function lfoDepths(tone: ToneState, y: number): LfoDepths {
+  const depth = tone.yAxis === Y_AXIS.lfo ? yToAmount(y) : tone.lfoDepth
+  const t = tone.lfoTarget
+  return {
+    pitch: t === LFO_TARGET.pitch ? depth * LFO_PITCH_CENTS : 0,
+    filter: t === LFO_TARGET.filter ? depth * LFO_FILTER_CENTS : 0,
+    amp: t === LFO_TARGET.amp ? depth : 0,
+  }
+}
+
 const RELEASE = 0.18 // s
 const VOICE_GAIN = 0.18
+const PEAK = VOICE_GAIN / 2
 const MAX_VOICES = 24
-
-/** The tone-relevant slice of a voice — structural, so unit tests drive
- *  applyToneToVoice with stub nodes (there is no Web Audio in node). */
-interface Param {
-  setTargetAtTime(value: number, startTime: number, timeConstant: number): unknown
-}
-
-export interface ToneVoice {
-  osc: { type: string; frequency: Param; detune: Param }
-  osc2: { type: string; frequency: Param; detune: Param }
-  filter: { Q: Param }
-  x: number
-}
-
-/** Applies the player's tone settings to a live voice: wave, symmetric
- *  detune, filter resonance and a re-pitched frequency (RANGE/SCALE
- *  changes re-evaluate the stored x). Attack/release only shape new
- *  voices — an attack already under way cannot be retroactively edited. */
-export function applyToneToVoice(v: ToneVoice, tone: ToneState, now: number): void {
-  const wave = WAVE_OSC_TYPES[tone.wave] ?? WAVE_OSC_TYPES[0]
-  v.osc.type = wave
-  v.osc2.type = wave
-  v.osc.detune.setTargetAtTime(tone.detune / 2, now, 0.03)
-  v.osc2.detune.setTargetAtTime(-tone.detune / 2, now, 0.03)
-  v.filter.Q.setTargetAtTime(tone.resonance, now, 0.03)
-  const f = voiceFreq(v.x, tone)
-  v.osc.frequency.setTargetAtTime(f, now, 0.03)
-  v.osc2.frequency.setTargetAtTime(f, now, 0.03)
-}
+/** Smoothing of live knob/Y changes. */
+const SMOOTH = 0.03
+const LFO_SYNC_MS = 250
 
 // --- Web Audio part ---
 
@@ -87,8 +146,44 @@ interface Voice {
   osc: OscillatorNode
   osc2: OscillatorNode
   filter: BiquadFilterNode
-  gain: GainNode
+  /** ADSR. */
+  env: GainNode
+  /** LFO amp target: intrinsic 1 − depth/2, the LFO adds ±depth/2. */
+  trem: GainNode
+  /** Y AXIS = VOLUME. */
+  vol: GainNode
   x: number
+  y: number
+  /** ctx time of the note-on — where the attack/decay stand. */
+  start: number
+}
+
+interface Lfo {
+  osc: OscillatorNode | null
+  /** Depth stages: LFO (±1) → amplitude in each target's unit. */
+  pitch: GainNode
+  filter: GainNode
+  amp: GainNode
+  /** What the running oscillator was built for — rebuilt on a change. */
+  sig: string
+  /** The player's most recently played/moved y (Y AXIS = LFO depth). */
+  y: number
+}
+
+/** The ADSR level for a held voice: re-targets the sustain (and a decay
+ *  still under way) without a jump, whatever stage the voice is in. */
+function scheduleEnvLevel(g: AudioParam, v: Voice, tone: ToneState, now: number): void {
+  const attackEnd = v.start + tone.attack
+  const level = PEAK * tone.sustain
+  g.cancelScheduledValues(now)
+  if (now < attackEnd) {
+    g.setValueAtTime(PEAK * Math.max(0, (now - v.start) / tone.attack), now)
+    g.linearRampToValueAtTime(PEAK, attackEnd)
+    g.setTargetAtTime(level, attackEnd, tone.decay / 3)
+  } else {
+    const inDecay = now < attackEnd + tone.decay
+    g.setTargetAtTime(level, now, inDecay ? tone.decay / 3 : SMOOTH)
+  }
 }
 
 export class Engine {
@@ -99,14 +194,24 @@ export class Engine {
    *  params; dropped on the player's bye (their snapshot re-declares it). */
   private readonly tones = new Map<string, ToneState>()
 
+  private readonly lfos = new Map<string, Lfo>()
+
   /** Shared per-tab audio — several instrument engines feed one chain. */
   private readonly audio: AudioHost
+  private readonly transport: Transport | null
   /** Per-player volume gates — absent without a transport (unit tests). */
   readonly gate: GateLoops | null
 
   constructor(audio: AudioHost, transport?: Transport) {
     this.audio = audio
+    this.transport = transport ?? null
     this.gate = transport ? new GateLoops(audio, transport) : null
+    if (transport) {
+      // the Transport has no change event: a BPM change is caught by this
+      // poll (and by every noteOn/param) and rebuilds the LFOs on the new grid
+      const t = setInterval(() => this.syncLfos(), LFO_SYNC_MS)
+      ;(t as { unref?: () => void }).unref?.()
+    }
   }
 
   private toneOf(playerId: string): ToneState {
@@ -124,7 +229,9 @@ export class Engine {
   }
 
   /** Tone control turns from the phone: clamp into the player's state,
-   *  then apply to every held voice of the player (live). */
+   *  then apply to every held voice of the player (live). ENV AMT is the
+   *  exception — the sweep is fired at note-on, so a change shapes the
+   *  next note (the running sweep is left alone, no jump). */
   setParam(playerId: string, msg: ParamMsg): void {
     if (msg.id !== 'tone') return
     const tone = this.toneOf(playerId)
@@ -133,7 +240,21 @@ export class Engine {
     if (!ctx) return
     const now = ctx.currentTime
     for (const v of this.voices.values()) {
-      if (v.player === playerId) applyToneToVoice(v, tone, now)
+      if (v.player !== playerId) continue
+      const wave = (WAVE_OSC_TYPES[tone.wave] ?? WAVE_OSC_TYPES[0]) as OscillatorType
+      if (v.osc.type !== wave) {
+        v.osc.type = wave
+        v.osc2.type = wave
+      }
+      v.osc.detune.setTargetAtTime(tone.detune / 2, now, SMOOTH)
+      v.osc2.detune.setTargetAtTime(-tone.detune / 2, now, SMOOTH)
+      this.applyXY(v, tone, now)
+      scheduleEnvLevel(v.env.gain, v, tone, now)
+    }
+    const lfo = this.lfos.get(playerId)
+    if (lfo) {
+      this.syncLfo(playerId, lfo, ctx)
+      this.applyLfoDepths(playerId, lfo, now)
     }
   }
 
@@ -173,7 +294,7 @@ export class Engine {
     }
     const tone = this.toneOf(playerId)
     const now = ctx.currentTime
-    const freq = voiceFreq(x, tone)
+    const p = voiceParams(x, y, tone)
     const wave = (WAVE_OSC_TYPES[tone.wave] ?? WAVE_OSC_TYPES[0]) as OscillatorType
     // two oscillators per voice, detuned symmetrically around the pitch;
     // at detune 0 they are identical and sum to the classic single saw
@@ -181,51 +302,171 @@ export class Engine {
     const osc2 = ctx.createOscillator()
     osc.type = wave
     osc2.type = wave
-    osc.frequency.value = freq
-    osc2.frequency.value = freq
+    osc.frequency.value = p.freq
+    osc2.frequency.value = p.freq
     osc.detune.value = tone.detune / 2
     osc2.detune.value = -tone.detune / 2
     const filter = ctx.createBiquadFilter()
     filter.type = 'lowpass'
-    filter.Q.value = tone.resonance
-    filter.frequency.value = yToCutoff(y)
-    const gain = ctx.createGain()
-    gain.gain.setValueAtTime(0, now)
-    gain.gain.linearRampToValueAtTime(VOICE_GAIN / 2, now + tone.attack)
-    gain.gain.setTargetAtTime((VOICE_GAIN / 2) * SUSTAIN, now + tone.attack, DECAY / 3)
+    filter.Q.value = p.q
+    filter.frequency.value = p.cutoff
+    // the envelope sweeps detune, so Y/CUTOFF keep moving the base under it
+    filter.detune.setValueAtTime(envCents(p.envAmt, p.cutoff), now)
+    filter.detune.setTargetAtTime(0, now, tone.envDecay / 3)
+    const env = ctx.createGain()
+    const trem = ctx.createGain()
+    const vol = ctx.createGain()
+    vol.gain.value = p.vol
     osc.connect(filter)
     osc2.connect(filter)
-    filter.connect(gain).connect(out)
+    filter.connect(env).connect(trem).connect(vol).connect(out)
+    const v: Voice = { player: playerId, osc, osc2, filter, env, trem, vol, x, y, start: now }
+    env.gain.setValueAtTime(0, now)
+    env.gain.linearRampToValueAtTime(PEAK, now + tone.attack)
+    env.gain.setTargetAtTime(PEAK * tone.sustain, now + tone.attack, tone.decay / 3)
+
+    const lfo = this.lfoOf(playerId, ctx)
+    lfo.y = y
+    lfo.pitch.connect(osc.detune)
+    lfo.pitch.connect(osc2.detune)
+    lfo.filter.connect(filter.detune)
+    lfo.amp.connect(trem.gain)
+    trem.gain.value = 1 - lfoDepths(tone, y).amp / 2
+    osc.onended = () => this.detach(v, lfo)
+
     osc.start(now)
     osc2.start(now)
-    this.voices.set(key, { player: playerId, osc, osc2, filter, gain, x })
+    this.voices.set(key, v)
+    this.syncLfo(playerId, lfo, ctx)
+    this.applyLfoDepths(playerId, lfo, now)
   }
 
-  /** Finger dragging: pitch glide + new cutoff, without resetting the ADSR. */
+  /** Finger dragging: pitch glide (GLIDE) + the Y target, without
+   *  resetting the ADSR. */
   noteMove(playerId: string, id: string, x: number, y: number): void {
     const v = this.voices.get(`${playerId}:${id}`)
     const ctx = this.audio.ensure()
     if (!v || !ctx) return
+    const tone = this.toneOf(playerId)
     const now = ctx.currentTime
-    const f = voiceFreq(x, this.toneOf(playerId))
-    v.osc.frequency.setTargetAtTime(f, now, 0.03)
-    v.osc2.frequency.setTargetAtTime(f, now, 0.03)
-    v.filter.frequency.setTargetAtTime(yToCutoff(y), now, 0.03)
     v.x = x
+    v.y = y
+    this.applyXY(v, tone, now)
+    const lfo = this.lfos.get(playerId)
+    if (lfo && tone.yAxis === Y_AXIS.lfo) {
+      lfo.y = y
+      this.applyLfoDepths(playerId, lfo, now)
+    }
   }
 
   noteOff(playerId: string, id: string): void {
     this.killVoice(`${playerId}:${id}`)
   }
 
-  /** All of a player's voices, their gate and their tone settings (phone
+  /** All of a player's voices, their gate, LFO and tone settings (phone
    *  drop — the snapshot re-declares them on the next link-up), or everything. */
   releaseAll(playerId?: string): void {
     for (const key of [...this.voices.keys()]) {
       if (playerId === undefined || key.startsWith(`${playerId}:`)) this.killVoice(key)
     }
+    for (const [pid, lfo] of [...this.lfos]) {
+      if (playerId !== undefined && pid !== playerId) continue
+      this.lfos.delete(pid)
+      try {
+        lfo.osc?.stop()
+        lfo.osc?.disconnect()
+        lfo.pitch.disconnect()
+        lfo.filter.disconnect()
+        lfo.amp.disconnect()
+      } catch {
+        // already torn down
+      }
+    }
     if (playerId !== undefined) this.tones.delete(playerId)
     this.gate?.release(playerId)
+  }
+
+  /** Pitch (with GLIDE), base cutoff, Q and volume from the stored x/y. */
+  private applyXY(v: Voice, tone: ToneState, now: number): void {
+    const p = voiceParams(v.x, v.y, tone)
+    v.osc.frequency.setTargetAtTime(p.freq, now, tone.glide)
+    v.osc2.frequency.setTargetAtTime(p.freq, now, tone.glide)
+    v.filter.frequency.setTargetAtTime(p.cutoff, now, SMOOTH)
+    v.filter.Q.setTargetAtTime(p.q, now, SMOOTH)
+    v.vol.gain.setTargetAtTime(p.vol, now, SMOOTH)
+  }
+
+  private lfoOf(playerId: string, ctx: AudioContext): Lfo {
+    let lfo = this.lfos.get(playerId)
+    if (!lfo) {
+      const mk = () => {
+        const g = ctx.createGain()
+        g.gain.value = 0
+        return g
+      }
+      lfo = { osc: null, pitch: mk(), filter: mk(), amp: mk(), sig: '', y: 0.5 }
+      this.lfos.set(playerId, lfo)
+    }
+    return lfo
+  }
+
+  private syncLfos(): void {
+    const ctx = this.audio.ensure()
+    if (!ctx) return
+    for (const [pid, lfo] of this.lfos) this.syncLfo(pid, lfo, ctx)
+  }
+
+  /** (Re)builds the player's LFO oscillator when its rate or the grid
+   *  changed. A sine with an explicit start phase (PeriodicWave) lands it
+   *  on the bar grid at once instead of waiting for the next boundary. */
+  private syncLfo(playerId: string, lfo: Lfo, ctx: AudioContext): void {
+    const rate = this.toneOf(playerId).lfoRate
+    const t = this.transport
+    const bpm = t ? t.bpmValue : DEFAULT_BPM
+    const sig = t ? `${rate}:${bpm}:${t.timeOfStep(0)}` : `${rate}`
+    if (lfo.osc && lfo.sig === sig) return
+    const phase = t ? lfoPhase(t.stepAt(t.now()), rate) : 0
+    const a = 2 * Math.PI * phase
+    // sin(ωt + a) = sin(a)·cos(ωt) + cos(a)·sin(ωt)
+    const wave = ctx.createPeriodicWave([0, Math.sin(a)], [0, Math.cos(a)], { disableNormalization: true })
+    const osc = ctx.createOscillator()
+    osc.setPeriodicWave(wave)
+    osc.frequency.value = lfoHz(rate, bpm)
+    osc.connect(lfo.pitch)
+    osc.connect(lfo.filter)
+    osc.connect(lfo.amp)
+    osc.start(ctx.currentTime)
+    try {
+      lfo.osc?.stop()
+      lfo.osc?.disconnect()
+    } catch {
+      // already stopped
+    }
+    lfo.osc = osc
+    lfo.sig = sig
+  }
+
+  private applyLfoDepths(playerId: string, lfo: Lfo, now: number): void {
+    const d = lfoDepths(this.toneOf(playerId), lfo.y)
+    lfo.pitch.gain.setTargetAtTime(d.pitch, now, SMOOTH)
+    lfo.filter.gain.setTargetAtTime(d.filter, now, SMOOTH)
+    lfo.amp.gain.setTargetAtTime(d.amp / 2, now, SMOOTH)
+    for (const v of this.voices.values()) {
+      if (v.player === playerId) v.trem.gain.setTargetAtTime(1 - d.amp / 2, now, SMOOTH)
+    }
+  }
+
+  /** A stopped voice must not stay referenced by the player's LFO. */
+  private detach(v: Voice, lfo: Lfo): void {
+    v.vol.disconnect()
+    try {
+      lfo.pitch.disconnect(v.osc.detune)
+      lfo.pitch.disconnect(v.osc2.detune)
+      lfo.filter.disconnect(v.filter.detune)
+      lfo.amp.disconnect(v.trem.gain)
+    } catch {
+      // the LFO was torn down first (releaseAll)
+    }
   }
 
   private killVoice(key: string): void {
@@ -236,12 +477,12 @@ export class Engine {
     const release = this.tones.get(v.player)?.release ?? RELEASE
     const now = ctx.currentTime
     try {
-      v.gain.gain.cancelScheduledValues(now)
-      v.gain.gain.setTargetAtTime(0, now, release / 3)
+      v.env.gain.cancelScheduledValues(now)
+      v.env.gain.setTargetAtTime(0, now, release / 3)
       v.osc.stop(now + release + 0.05)
       v.osc2.stop(now + release + 0.05)
     } catch {
-      // node already torn down — irrelevant
+      // node already torn down
     }
   }
 }

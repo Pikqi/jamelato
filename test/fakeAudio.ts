@@ -38,6 +38,10 @@ export class FakeNode {
   readonly gain = new FakeParam()
   readonly frequency = new FakeParam()
   readonly Q = new FakeParam()
+  readonly detune = new FakeParam()
+  /** Every connect() target, in order — nodes and params alike. */
+  readonly connections: unknown[] = []
+  periodicWave: { real: number[]; imag: number[] } | null = null
   buffer: unknown = null
   loop = false
   startedAt: number | null = null
@@ -47,10 +51,18 @@ export class FakeNode {
     this.kind = kind
   }
   connect<T>(node: T): T {
+    this.connections.push(node)
     return node
   }
-  disconnect(): void {
-    this.disconnected = true
+  disconnect(target?: unknown): void {
+    if (target === undefined) this.disconnected = true
+    else {
+      const i = this.connections.indexOf(target)
+      if (i >= 0) this.connections.splice(i, 1)
+    }
+  }
+  setPeriodicWave(w: { real: number[]; imag: number[] }): void {
+    this.periodicWave = w
   }
   start(t = 0): void {
     this.startedAt = t
@@ -82,6 +94,9 @@ export class FakeContext {
   }
   createOscillator(): FakeNode {
     return this.make('osc')
+  }
+  createPeriodicWave(real: ArrayLike<number>, imag: ArrayLike<number>): { real: number[]; imag: number[] } {
+    return { real: Array.from(real), imag: Array.from(imag) }
   }
   createBuffer(_channels: number, length: number): { getChannelData: () => Float32Array } {
     const data = new Float32Array(length)
