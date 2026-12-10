@@ -1,4 +1,5 @@
 import { networkInterfaces } from 'node:os'
+import basicSsl from '@vitejs/plugin-basic-ssl'
 import { defineConfig } from 'vite'
 
 // Dev: vite serves the pages on :5173 and proxies /sig to the signaling
@@ -21,7 +22,13 @@ function lanHost(): string | null {
   return null
 }
 
+// HTTPS=1: a self-signed cert, so phones get a secure context — they only
+// deliver devicemotion (the shaker) to https pages. Each phone must accept
+// the certificate warning once.
+const HTTPS = process.env.HTTPS === '1'
+
 export default defineConfig(({ command }) => ({
+  plugins: command === 'serve' && HTTPS ? [basicSsl()] : [],
   define: {
     __LAN_HOST__: JSON.stringify(command === 'serve' ? lanHost() : null),
   },

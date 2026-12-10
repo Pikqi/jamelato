@@ -33,6 +33,10 @@ The host tab can be opened at `localhost`: in dev the QR code carries this
 machine's LAN IP instead (guessed from the network interfaces; set
 `LAN_HOST=192.168.x.x` to override).
 
+Phones only deliver motion sensors (the shaker) to https pages.
+`HTTPS=1 pnpm run dev` serves vite with a self-signed certificate — each
+phone accepts the warning once; without it the shaker falls back to taps.
+
 ## Production
 
 ```

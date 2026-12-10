@@ -81,6 +81,8 @@ dev` moves both ends consistently.
 In dev, `vite.config.ts` injects `__LAN_HOST__` (this machine's LAN IPv4,
 `LAN_HOST` overrides; `null` in builds) so the join URL/QR swaps a
 loopback origin for an address phones can reach (`src/shared/joinUrl.ts`).
+`HTTPS=1 pnpm run dev` adds `@vitejs/plugin-basic-ssl` (self-signed cert):
+phones expose `devicemotion` only in a secure context.
 
 ## Tests
 
