@@ -1,13 +1,7 @@
 // Unit tests for instrumentation pure logic (Cristian offset, delay stats,
 // sparkline): node --experimental-strip-types test/stats.test.ts
-import {
-  DelayStats,
-  OffsetEstimator,
-  Window,
-  median,
-  quantile,
-  sparklinePath,
-} from '../src/host/stats.ts'
+import { DelayStats, quantile, sparklinePath } from '../src/host/stats.ts'
+import { OffsetEstimator, Window, median } from '../src/shared/clock.ts'
 
 let pass = 0
 const fail: string[] = []
@@ -59,6 +53,23 @@ eq('quantile interpolation (p95 over 20 samples)', quantile(Array.from({ length:
   for (let i = 0; i < 9; i++) big.observe(1000, 2000, 2002) // offset = 1001 each
   big.observe(99999, 100000, 100002) // outlier: offset = 2
   ok('median ignores the outlier', Math.abs(big.offset - 1001) < 1, `offset=${big.offset}`)
+}
+
+// --- phone side: the sample midpoint is the send/receive midpoint ---
+{
+  // host clock +100 ms; ping sent at 1000, pong received at 1020 (rtt 20),
+  // host stamped t0 = t1 = 1110 → offset = 1110 − 1010 = 100
+  const est = new OffsetEstimator(15)
+  const pair = (sent: number, recv: number, host: number) =>
+    est.observe((sent + recv) / 2, host, host)
+  for (let i = 0; i < 9; i++) pair(1000 + i * 1000, 1020 + i * 1000, 1110 + i * 1000)
+  eq('steady link', est.offset, 100)
+  // one asymmetric spike: the pong comes back 200 ms late
+  est.observe((20000 + 20220) / 2, 20110, 20110)
+  eq('a late pong does not move the offset', est.offset, 100)
+  // a real clock step wins once most of the window carries it
+  for (let i = 0; i < 15; i++) est.observe(30000 + i * 1000 + 10, 30110 + i * 1000 + 50, 30110 + i * 1000 + 50)
+  eq('a sustained shift is followed', est.offset, 150)
 }
 
 // --- DelayStats: min/med/p95/max + sparkline buffer ---

@@ -7,6 +7,7 @@
 // - dashboard renders at 250 ms (not on every message)
 
 import { Bus } from '../shared/bus'
+import { parseToHost } from '../shared/validate'
 import { isLoopback } from '../shared/joinUrl'
 import { keepScreenAwake } from '../shared/wakeLock'
 import type { HostBus } from './hub'
@@ -161,10 +162,17 @@ const lastParam = new Map<string, { seq?: number; t: number }>()
 const heldSince = new Map<string, number>()
 const HELD_TIMEOUT_MS = 2000
 
+let droppedMsgs = 0
+
 const bus = new Bus(
   true,
   (raw: AnyMsg) => {
-    const msg = raw as ToHostMsg
+    const msg = parseToHost(raw) as ToHostMsg | null
+    if (!msg) {
+      droppedMsgs++
+      if (droppedMsgs === 1) log('dropped a malformed message from a phone (further ones are not logged)')
+      return
+    }
     switch (msg.type) {
       case 'hello': {
         const declared = isInstrumentId(msg.instrument) ? msg.instrument : DEFAULT_INSTRUMENT

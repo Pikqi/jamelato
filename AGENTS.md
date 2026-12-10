@@ -31,7 +31,9 @@ hub logic lives in the host tab, NOT on the server.
   `bass.ts` (bass pitch strip — pentatonic table shared by the
   phone looper and the host engine), `tempo.ts` (DEFAULT_BPM),
   `gate.ts` (pad volume gate resolution — 64ths),
-  `wakeLock.ts` (screen wake lock — keeps the jam alive on a sleeping
+  `validate.ts` (host-side shape validation of phone messages, applied
+  before routing), `clock.ts` (median Cristian offset estimator — host
+  dashboard and phone grid), `wakeLock.ts` (screen wake lock — keeps the jam alive on a sleeping
   screen)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
   `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext,
