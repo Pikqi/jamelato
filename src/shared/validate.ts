@@ -4,6 +4,8 @@
 // engines' business (they clamp); this layer guarantees types, finiteness,
 // array shapes and bounded sizes. The wire format is unchanged.
 
+import { KIT_PARAM } from './drumkits.ts'
+
 export const MAX_NAME_LEN = 32
 export const MAX_ID_LEN = 64
 export const MAX_HELD = 32
@@ -66,6 +68,9 @@ export function parseToHost(raw: unknown): Record<string, unknown> | null {
       const keys = Object.keys(values)
       if (keys.length > MAX_PARAMS) return null
       for (const k of keys) if (!isNum((values as Record<string, unknown>)[k])) return null
+      // a kit choice without its value has nothing to apply; the engine
+      // resolves an unknown index to the default kit (kitIndex)
+      if (m.id === KIT_PARAM && !('kit' in values)) return null
       return m
     }
     case 'drumloop':

@@ -30,7 +30,9 @@ hub logic lives in the host tab, NOT on the server.
   mirror), `padsynth.ts` (pad tone controls — knob registry iterated by
   the phone panel and the host pad engine, plus the pentatonic quantize),
   `bass.ts` (bass pitch strip — pentatonic table shared by the
-  phone looper and the host engine), `tempo.ts` (DEFAULT_BPM),
+  phone looper and the host engine), `drumkits.ts` (drum kit registry —
+  ids, labels and per-lane pad names, iterated by the phone KIT button
+  and the host voices; DRUM_COUNT), `tempo.ts` (DEFAULT_BPM),
   `gate.ts` (pad volume gate resolution — 64ths),
   `validate.ts` (host-side shape validation of phone messages, applied
   before routing), `clock.ts` (median Cristian offset estimator — host
@@ -42,7 +44,8 @@ hub logic lives in the host tab, NOT on the server.
   registry + newerParam), `engine.ts` (pad synth),
   `gate.ts` (the pad's per-player volume gate: drawn curve playback),
   `transport.ts` (shared tempo grid — one BPM, bar-aligned loops),
-  `drums.ts` (drum machine: synth one-shots + the host-side looper),
+  `drums.ts` (drum machine: per-player kit + the host-side looper),
+  `drumkits.ts` (synthesized one-shot voices for every kit — no samples),
   `bass.ts` (mono bass synth + the host-side bassline looper),
   `shaker.ts` (analog motion shaker: energy-driven noise voice + the
   host-side envelope looper),
@@ -281,6 +284,17 @@ stays in the POC repo as a reference.
   button swaps the gate timeline for the tone band (either/or — never
   both on screen), so the play area stays live and the player shapes the
   tone mid-play.
+- The drums KIT (`src/shared/drumkits.ts`) is PLAYER-owned state, the
+  tone pattern again: a pick sends one `param` commit (`id: 'kit'`,
+  `values.kit` = index in `DRUM_KITS` — append kits, never reorder), the
+  drums snapshot re-declares it on every link-up (before the drumloop),
+  and it survives switches and reloads in the drums localStorage cache.
+  The host keeps it per player behind `newerParam`, resolves an unknown
+  index to the default kit (`kitIndex`) and voices BOTH free play and the
+  player's loop with it — a switch re-voices the loop from the next
+  scheduled hit, the pattern is untouched (every kit has `DRUM_COUNT`
+  lanes). A `bye` drops it. `validate.ts` drops a `kit` param without a
+  numeric `kit` value.
 - The shaker (`shaker`) is ANALOG, not hit-based: the phone's smoothed
   motion energy rides `NoteMsg` (id `shake`, x = energy 0–1, on while
   above a floor — a still phone sends nothing, but a steady shake sends a

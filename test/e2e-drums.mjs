@@ -442,6 +442,34 @@ try {
   const loopBack = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === true', 3000)
   check('LOOP button starts the loop again (next bar boundary)', loopBack === true)
 
+  // --- drum kits: the KIT button cycles the player's kit; the pads
+  // relabel, the host voices free play AND the playing loop with it ---
+  const padLabels = `[...document.querySelectorAll('.drum-pad .drum-label')].map((el) => el.textContent).join(',')`
+  const kit0 = await phone.evalJs(`({ btn: document.querySelector('.drum-kit').textContent, labels: ${padLabels} })`)
+  check('kit: Classic by default, pads labelled with its lanes',
+    kit0.btn === 'Classic' && kit0.labels === 'kick,snare,hihat,open hihat,clap,high tom,low tom,cowbell', JSON.stringify(kit0))
+  await phone.evalJs('document.querySelector(".drum-kit").click()')
+  const kit1 = await pollJs(phone, `document.querySelector('.drum-kit').textContent === '808' ? { labels: ${padLabels}, caps: document.querySelectorAll('.drum-pad .keycap').length } : null`, 2000)
+  check('kit: KIT switches to 808 and relabels the pads (keycaps kept)',
+    kit1?.labels === 'boom,snare,hat,open hat,clap,conga hi,conga lo,rim' && kit1?.caps === 8, JSON.stringify(kit1))
+  const hostKit = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").kit === "808"', 3000)
+  check('kit: the host keeps the player kit (param commit over ctrl)', hostKit === true)
+  const cardKit = await pollJs(host, 'document.querySelector("#players .loopkit")?.textContent === "kit: 808"', 3000)
+  check('kit: the host card names the loop kit', cardKit === true)
+  {
+    const p0 = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
+    const regrown = await hostDrums(host, `(() => { const s = window.__elato.instruments.get("drums").debugState("p1"); return s.loopOn && s.played > ${p0} })()`, 4000)
+    const s = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
+    check('kit: the loop keeps playing through the switch, pattern untouched', regrown === true && s.recorded === recState.recorded, JSON.stringify(s))
+  }
+  {
+    const p0 = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
+    await phone.evalJs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' }))`)
+    await phone.evalJs(`window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w' }))`)
+    const keyed = await hostDrums(host, `window.__elato.instruments.get("drums").debugState("p1").played > ${p0}`, 2000)
+    check('kit: keyboard bindings still play after the switch', keyed === true)
+  }
+
   // --- mid-jam instrument switch: the loop KEEPS playing while the
   // player is on another instrument (the phone caches the pattern for
   // the way back) — the switch rides the same path as a first-visit pick.
@@ -459,6 +487,8 @@ try {
   await switchTo('drums')
   const backLoop = await pollJs(phone, 'window.__elato.instrument === "drums" && document.querySelector(".drum-phase").textContent === "LOOP"', 5000)
   check('switch back: the cached pattern re-mounts into LOOP', backLoop === true)
+  const kitBack = await phone.evalJs('document.querySelector(".drum-kit").textContent')
+  check('switch back: the kit survives the instrument switch', kitBack === '808', JSON.stringify(kitBack))
 
   // --- phone reload: the pattern cache + snapshot restore the loop ---
   // The reloaded phone is a NEW peer (fresh sid → p2); its drums cache
@@ -473,6 +503,10 @@ try {
   check('phone reload: snapshot restores the loop on the new peer (p2)', reloadedLoop === true)
   const uiKept = await pollJs(phone, 'document.querySelectorAll(".drum-hit").length > 0 && document.querySelector(".drum-phase").textContent === "LOOP"', 5000)
   check('phone reload: the cached pattern redraws the phone timeline', uiKept === true)
+  const kitReloaded = await phone.evalJs('document.querySelector(".drum-kit").textContent')
+  const hostKitReloaded = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p2").kit === "808"', 5000)
+  check('phone reload: the kit survives (cache) and the snapshot re-declares it to the host',
+    kitReloaded === '808' && hostKitReloaded === true, JSON.stringify(kitReloaded))
 
   // --- CLEAR: the loop is dropped ---
   await phone.evalJs('document.querySelector(".drum-clear").click()')

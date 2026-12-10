@@ -230,10 +230,13 @@ export class Dashboard {
     return wrap
   }
 
-  /** Loop lanes × 16th steps with hit cells; a playhead line rides on top
-   *  at the currently audible step. */
+  /** The loop's kit over lanes × 16th steps with hit cells; a playhead
+   *  line rides on top at the currently audible step. */
   private loopGrid(playerId: string, loop: LoopView): HTMLElement {
     const steps = loop.bars * BAR_STEPS
+    const kit = document.createElement('div')
+    kit.className = 'loopkit'
+    kit.textContent = `kit: ${loop.kit}`
     const wrap = document.createElement('div')
     wrap.className = 'loopwrap'
     const grid = document.createElement('div')
@@ -254,7 +257,9 @@ export class Dashboard {
       wrap.append(line)
       this.playheads.set(playerId, line)
     }
-    return wrap
+    const box = document.createElement('div')
+    box.append(kit, wrap)
+    return box
   }
 
   private setPlayhead(el: HTMLElement, loop: LoopView): void {

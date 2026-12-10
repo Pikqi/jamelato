@@ -7,7 +7,7 @@ import { Drums, xToDrum } from '../src/host/drums.ts'
 import { AudioHost } from '../src/host/audio.ts'
 import { Transport } from '../src/host/transport.ts'
 import { FakeContext, fakeAudioHost, tick } from './fakeAudio.ts'
-import type { DrumLoopMsg, NoteMsg } from '../src/shared/protocol.ts'
+import type { DrumLoopMsg, NoteMsg, ParamMsg } from '../src/shared/protocol.ts'
 import type { DrumsIO } from '../src/phone/drums.ts'
 
 let pass = 0
@@ -28,7 +28,7 @@ eq('xToDrum clamps', [xToDrum(-1), xToDrum(2)], [0, 7])
 
 // --- DrumPads: notes (free play) ---
 
-const sent: (NoteMsg | DrumLoopMsg)[] = []
+const sent: (NoteMsg | DrumLoopMsg | ParamMsg)[] = []
 let vibes = 0
 let t = 1000
 // the grid sample: at wall time 1000 the grid is at step 8 — 120 bpm
@@ -151,7 +151,7 @@ eq('cancel returns to hold, the old pattern survives', [pads.phase, pads.pattern
 // --- REC over a PLAYING loop stops it on the host (re-record) ---
 
 {
-  const m2: (NoteMsg | DrumLoopMsg)[] = []
+  const m2: (NoteMsg | DrumLoopMsg | ParamMsg)[] = []
   const p = new DrumPads(
     { send: (m) => m2.push(m), now: () => 1000, transport: { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true } },
     { bars: 1, pattern: [[0, 0]], on: true, startStep: 32 },
@@ -191,18 +191,19 @@ eq('hydrated instance can stop the host loop', (sent.at(-1) as DrumLoopMsg).on, 
 t = 1000 + 300 * 125 // deep into a loop whose cycle is 16 steps
 const g = pads2.gridStep()!
 const snap = pads2.snapshot()
-const snapMsg = snap[0]
+eq('snapshot re-declares the kit first', [snap.length, snap[0].type, (snap[0] as ParamMsg).id], [2, 'param', 'kit'])
+const snapMsg = snap[1] as DrumLoopMsg
 const span = 16
 eq('snapshot keeps the loop phase (start ≡ original, at/just before now)', ((snapMsg.startStep - 64) % span + span) % span, 0)
 eq('snapshot start is not in the future', snapMsg.startStep <= g, true)
 eq('snapshot carries pattern and state', [snapMsg.on, snapMsg.hits], [false, [[2, 5]]])
 pads2.clear()
-eq('empty pattern → empty snapshot', pads2.snapshot(), [])
+eq('empty pattern → the snapshot carries only the kit', pads2.snapshot().map((m) => m.type), ['param'])
 
 // --- seq via io.nextSeq: page-level, shared with notes ---
 
 {
-  const sw: (NoteMsg | DrumLoopMsg)[] = []
+  const sw: (NoteMsg | DrumLoopMsg | ParamMsg)[] = []
   let sharedSeq = 0
   const mk = () =>
     new DrumPads({
@@ -223,7 +224,7 @@ eq('empty pattern → empty snapshot', pads2.snapshot(), [])
 // --- timeline taps: toggle a note in the pattern ---
 
 {
-  const m: (NoteMsg | DrumLoopMsg)[] = []
+  const m: (NoteMsg | DrumLoopMsg | ParamMsg)[] = []
   const tr = { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true }
   const p = new DrumPads({ send: (x) => m.push(x), now: () => 1000, transport: tr })
   p.setBars(1)
@@ -318,7 +319,7 @@ eq('empty pattern → empty snapshot', pads2.snapshot(), [])
 // --- phone: a hit in the window's last half step wraps to step 0 ---
 
 {
-  const m: (NoteMsg | DrumLoopMsg)[] = []
+  const m: (NoteMsg | DrumLoopMsg | ParamMsg)[] = []
   let now = 1000
   const p = new DrumPads({
     send: (msg) => m.push(msg),

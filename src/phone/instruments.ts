@@ -12,7 +12,7 @@ import type { HapticsIO } from './haptics'
 import { Pad } from './pad'
 import { Gate, type GateCache, type GatePhase } from './gate'
 import { GATE_CELLS_PER_BAR } from '../shared/gate'
-import { DrumPads, DRUM_LABELS, type DrumCache, type DrumPhase, type TransportInfo } from './drums'
+import { DrumPads, DRUM_COUNT, type DrumCache, type DrumPhase, type TransportInfo } from './drums'
 import { Bass, type BassCache, type BassPhase } from './bass'
 import { Shaker, type ShakerCache, type ShakerPhase } from './shaker'
 import { mountPedal } from './pedal.ts'
@@ -524,6 +524,11 @@ const drumsInstrument: PhoneInstrument = {
     const ui = document.createElement('div')
     ui.className = 'instrument accent-drums drums'
     const { controls, barsSel, recBtn, loopBtn, clearBtn } = buildLooperControls('drum', pads.bars)
+    // the kit picker: one compact button in the looper bar, cycling the
+    // registry — the pads and the timeline keep all their room
+    const kitBtn = document.createElement('button')
+    kitBtn.className = 'ctl drum-kit'
+    controls.append(kitBtn)
 
     // live timeline: 8 lanes (one per drum), hit blocks as they are
     // recorded, playhead sweeping the window
@@ -532,14 +537,20 @@ const drumsInstrument: PhoneInstrument = {
     const grid = document.createElement('div')
     grid.className = 'play-grid drum-grid'
     const padEls: HTMLElement[] = []
-    DRUM_LABELS.forEach((label, i) => {
+    const padLabels: HTMLElement[] = []
+    for (let i = 0; i < DRUM_COUNT; i++) {
       const pad = document.createElement('div')
       pad.className = 'play-tile drum-pad'
-      pad.textContent = label
       pad.dataset.drum = String(i)
+      // the label sits in its own node — the keycap cue is a sibling the
+      // kit relabel must not wipe
+      const label = document.createElement('span')
+      label.className = 'drum-label'
+      pad.append(label)
       grid.append(pad)
       padEls.push(pad)
-    })
+      padLabels.push(label)
+    }
     const countdownEl = buildCountdown('drum')
     ui.append(controls, timeline, grid, countdownEl)
     root.append(ui)
@@ -554,6 +565,12 @@ const drumsInstrument: PhoneInstrument = {
     let blocksSig = '' // rebuild the hit blocks only when they change
 
     const render = () => {
+      const kit = pads.kitInfo()
+      kitBtn.textContent = kit.label
+      kitBtn.setAttribute('aria-label', `Drum kit: ${kit.label} (tap for the next kit)`)
+      kit.lanes.forEach((name, i) => {
+        if (padLabels[i].textContent !== name) padLabels[i].textContent = name
+      })
       recBtn.textContent = pads.phase === 'wait' || pads.phase === 'rec' ? 'RECORDING…' : 'REC'
       recBtn.classList.toggle('rec-on', pads.phase === 'wait' || pads.phase === 'rec')
       loopBtn.textContent = pads.loopOn ? 'LOOP ●' : 'LOOP'
@@ -572,8 +589,8 @@ const drumsInstrument: PhoneInstrument = {
         el.className = 'drum-hit'
         el.style.left = `calc(${(step / steps) * 100}% + 1px)`
         el.style.width = `calc(${100 / steps}% - 2px)`
-        el.style.top = `${(drum / DRUM_LABELS.length) * 100 + 4}%`
-        el.style.height = `${100 / DRUM_LABELS.length - 8}%`
+        el.style.top = `${(drum / DRUM_COUNT) * 100 + 4}%`
+        el.style.height = `${100 / DRUM_COUNT - 8}%`
         el.style.background = `hsl(${drum * 45}, 60%, 55%)`
         track.append(el)
       }
@@ -629,7 +646,7 @@ const drumsInstrument: PhoneInstrument = {
       const steps = pads.viewBars() * 16
       pads.toggleStep(
         ((e.clientX - r.left) / r.width) * steps,
-        ((e.clientY - r.top) / r.height) * DRUM_LABELS.length,
+        ((e.clientY - r.top) / r.height) * DRUM_COUNT,
       )
       syncCache()
       render()
@@ -661,6 +678,11 @@ const drumsInstrument: PhoneInstrument = {
     const onBars = () => {
       pads.setBars(Number(barsSel.value))
     }
+    const onKit = () => {
+      pads.cycleKit()
+      syncCache()
+      render()
+    }
 
     grid.addEventListener('pointerdown', down)
     track.addEventListener('pointerdown', onTrack)
@@ -670,6 +692,7 @@ const drumsInstrument: PhoneInstrument = {
     loopBtn.addEventListener('click', onLoop)
     clearBtn.addEventListener('click', onClear)
     barsSel.addEventListener('change', onBars)
+    kitBtn.addEventListener('click', onKit)
     // keyboard (touch-free machines): keys ride the same hit/lift flow
     // as a finger — a synthetic pointer id no touch can reach
     const onKeyHit = (e: KeyboardEvent) => {
@@ -712,6 +735,7 @@ const drumsInstrument: PhoneInstrument = {
         loopBtn.removeEventListener('click', onLoop)
         clearBtn.removeEventListener('click', onClear)
         barsSel.removeEventListener('change', onBars)
+        kitBtn.removeEventListener('click', onKit)
         window.removeEventListener('keydown', onKeyHit)
         window.removeEventListener('keyup', onKeyLift)
         removeKeyHint?.()

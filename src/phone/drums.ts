@@ -19,10 +19,18 @@
 //                the very grid step the window ended on — seamless)
 //   loop ↔ hold (LOOP button: stop/start; the pattern stays)
 //   hold/idle ← clear (CLEAR: empty pattern + off)
+//
+// The kit (src/shared/drumkits.ts) is the player's own setting, like the
+// pad's tone: a pick goes out as one `kit` param commit (ctrl), the
+// snapshot re-declares it on every link-up and the page cache keeps it
+// across switches and reloads. The pattern never changes with the kit.
 
-import type { DrumLoopMsg, NoteMsg } from '../shared/protocol.ts'
+import type { DrumLoopMsg, NoteMsg, ParamMsg } from '../shared/protocol.ts'
 import type { HapticsIO } from './haptics.ts'
 import { BAR_STEPS, DEFAULT_BPM, STEPS_PER_BEAT } from '../shared/tempo.ts'
+import { DRUM_COUNT, DRUM_KITS, KIT_PARAM, kitIndex, nextKit, type DrumKit } from '../shared/drumkits.ts'
+
+export { DRUM_COUNT }
 
 export interface TransportInfo {
   bpm: number
@@ -38,7 +46,7 @@ export interface TransportInfo {
 }
 
 export interface DrumsIO extends HapticsIO {
-  send: (msg: NoteMsg | DrumLoopMsg) => void
+  send: (msg: NoteMsg | DrumLoopMsg | ParamMsg) => void
   /** Local acknowledge — vibration, does not wait for the host. */
   vibrate?: () => void
   now?: () => number
@@ -64,21 +72,9 @@ export interface DrumCache {
   on: boolean
   /** Phase anchor of the playing loop (grid step of the pattern start). */
   startStep: number
+  /** Kit index in DRUM_KITS (absent in a cache from before kits). */
+  kit?: number
 }
-
-export const DRUM_COUNT = 8
-
-/** Must match the host drum order (src/host/drums.ts playAt cases). */
-export const DRUM_LABELS = [
-  'kick',
-  'snare',
-  'hihat',
-  'open hihat',
-  'clap',
-  'high tom',
-  'low tom',
-  'cymbal',
-] as const
 
 /** First bar-boundary grid step at or after the fractional step g. */
 export function nextBarStep(g: number): number {
@@ -92,6 +88,8 @@ export class DrumPads {
   patternBars = 2
   phase: DrumPhase = 'idle'
   loopOn = false
+  /** Index of the player's kit in DRUM_KITS. */
+  kit: number
 
   private readonly io: DrumsIO
   /** pointerId → drum index. */
@@ -113,6 +111,7 @@ export class DrumPads {
   constructor(io: DrumsIO, cache?: DrumCache) {
     this.io = io
     this.now = io.now ?? (() => Date.now())
+    this.kit = kitIndex(cache?.kit)
     if (cache && cache.pattern.length > 0) {
       this.patternBars = cache.bars
       for (const [step, drum] of cache.pattern) {
@@ -205,7 +204,37 @@ export class DrumPads {
 
   /** Snapshot of the state for the page-level cache (instrument switch). */
   cache(): DrumCache {
-    return { bars: this.patternBars, pattern: this.patternHits(), on: this.loopOn, startStep: this.startStep }
+    return {
+      bars: this.patternBars,
+      pattern: this.patternHits(),
+      on: this.loopOn,
+      startStep: this.startStep,
+      kit: this.kit,
+    }
+  }
+
+  // --- the kit ---
+
+  kitInfo(): DrumKit {
+    return DRUM_KITS[this.kit]
+  }
+
+  /** Pick a kit: one commit (ctrl) — a lost final choice would leave the
+   *  host on the old sound. */
+  setKit(kit: number): void {
+    const k = kitIndex(kit)
+    if (k === this.kit) return
+    this.kit = k
+    this.io.send(this.kitMsg())
+  }
+
+  /** The KIT button: the next kit of the registry, wrapping around. */
+  cycleKit(): void {
+    this.setKit(nextKit(this.kit))
+  }
+
+  private kitMsg(): ParamMsg {
+    return { type: 'param', id: KIT_PARAM, values: { kit: this.kit }, t: this.now(), seq: this.nextSeq(), commit: true }
   }
 
   // --- phase machine (drive from the UI timer) ---
@@ -367,13 +396,16 @@ export class DrumPads {
     })
   }
 
-  /** The full looper state for a link-up — one drumloop message
-   *  re-declares pattern + phase + on/off, so a silent reconnect or a
-   *  host reload restores the loop. The start step keeps the loop's
-   *  PHASE: the first cycle start at or before now that is congruent
-   *  with the original one (the host scheduler skips past steps). */
-  snapshot(): DrumLoopMsg[] {
-    if (this.pattern.size === 0) return []
+  /** The full state for a link-up — the kit (fresh seq, or newerParam
+   *  drops it as a duplicate) and one drumloop message re-declaring
+   *  pattern + phase + on/off, so a silent reconnect or a host reload
+   *  restores both. The kit goes first: the restored loop's first hits
+   *  already play with it. The start step keeps the loop's PHASE: the
+   *  first cycle start at or before now that is congruent with the
+   *  original one (the host scheduler skips past steps). */
+  snapshot(): (ParamMsg | DrumLoopMsg)[] {
+    const kit = this.kitMsg()
+    if (this.pattern.size === 0) return [kit]
     const g = this.gridStep()
     const span = this.loopSteps()
     const startStep =
@@ -381,6 +413,7 @@ export class DrumPads {
         ? this.startStep
         : g - ((((g - this.startStep) % span) + span) % span)
     return [
+      kit,
       {
         type: 'drumloop',
         bars: this.patternBars,
