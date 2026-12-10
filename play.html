@@ -5,93 +5,248 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>Jam Elato — phone</title>
   <style>
-    :root { color-scheme: dark; }
+    /* design tokens: every phone surface (header, loopers, pad, tone,
+       pedal, picker) draws from these — no per-instrument palettes */
+    :root {
+      color-scheme: dark;
+      --bg: #111;
+      --surface: #161616;
+      --surface-2: #1e1e1e;
+      --surface-3: #262626;
+      --chip-bg: rgba(20, 20, 20, .85);
+      --border: #333;
+      --border-strong: #444;
+      --text: #eee;
+      --text-dim: #bbb;
+      --text-mute: #888;
+      --info: #8cf;
+      --value: #bf8;
+      --ok: #82e89c;
+      --warn: #ffd666;
+      --danger: #ff7b7b;
+      --rec: #d33;
+      --on: #2a5;
+      --pad: #35d0dd;
+      --drums: #e8913c;
+      --pedal: #b18cf5;
+      --bass: #8fd15f;
+      --shaker: #f0c14b;
+      --radius-s: 6px;
+      --radius: 10px;
+      --radius-l: 14px;
+      --gap: 8px;
+      --edge: 12px;
+      --fs-xs: 11px;
+      --fs-s: 12px;
+      --fs: 14px;
+      --fs-l: 17px;
+      --font: system-ui, sans-serif;
+      /* 44 px: the minimum comfortable touch target */
+      --control-h: 44px;
+      --header-h: calc(var(--control-h) + 2 * var(--gap));
+      --track-h: 160px;
+      --gate-h: 120px;
+      /* the pad: the looper bar, the gate (or tone) band, then the play area */
+      --band-top: calc(var(--header-h) + var(--control-h) + var(--gap));
+      --play-top: calc(var(--band-top) + var(--gate-h) + 24px + var(--gap));
+    }
+    @media (max-height: 480px) {
+      :root { --track-h: 96px; }
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #111; color: #eee; }
+    body { margin: 0; font: var(--fs)/1.4 var(--font); background: var(--bg); color: var(--text); }
+    button, select, input { font: inherit; color: inherit; }
     #pad {
       position: fixed; inset: 0;
       touch-action: none; user-select: none; -webkit-user-select: none;
     }
+
+    /* one control look for every button and select on the phone */
+    .ctl {
+      height: var(--control-h); padding: 0 10px; min-width: 0;
+      border-radius: var(--radius); border: 1px solid var(--border-strong);
+      background: var(--chip-bg); color: var(--text);
+      font: var(--fs-s)/1 var(--font); font-weight: 600; letter-spacing: .04em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .ctl:active { background: var(--surface-3); }
+    .ctl:disabled { opacity: .35; }
+    .ctl.on { background: var(--accent, var(--on)); border-color: var(--accent, var(--on)); color: #111; }
+
     header {
       position: fixed; top: 0; left: 0; right: 0;
-      display: flex; gap: 6px; padding: 10px 12px; align-items: center;
+      display: flex; gap: var(--gap); padding: var(--gap) var(--edge); align-items: center;
       pointer-events: none; z-index: 2;
     }
-    /* every header item is the same 32 px chip: one height, one border,
-       one font — they differ only in color */
+    /* every header item is the same chip: one height, one border, one
+       font — they differ only in color */
     header > * {
-      height: 32px; display: inline-flex; align-items: center; flex: none;
-      padding: 0 10px; border-radius: 8px; border: 1px solid #444;
-      background: rgba(20,20,20,.8); color: #eee;
-      font: 13px/1 system-ui, sans-serif; white-space: nowrap;
+      height: var(--control-h); display: inline-flex; align-items: center; flex: none;
+      padding: 0 10px; border-radius: var(--radius); border: 1px solid var(--border-strong);
+      background: var(--chip-bg); color: var(--text);
+      font: 13px/1 var(--font); white-space: nowrap;
     }
     #bpm:empty, #note:empty, #back[hidden] { display: none; }
     #name { pointer-events: auto; flex: 1 1 64px; min-width: 64px; width: 0; }
     #back {
-      pointer-events: auto; width: 32px; padding: 0;
+      pointer-events: auto; width: var(--control-h); padding: 0;
       justify-content: center; font-size: 18px;
-    }
-    /* the looper bar (drums, bass, shaker): the header's chip style, one
-       row flush with the timeline below it */
-    .looper-controls { display: flex; gap: 6px; padding: 0 12px 10px; }
-    .looper-controls > * {
-      flex: 1 1 0; min-width: 0; height: 32px; padding: 0 8px;
-      border-radius: 8px; border: 1px solid #444; background: rgba(20,20,20,.8);
-      color: #eee; font: 13px/1 system-ui, sans-serif;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .looper-controls > .rec-on { background: #c33; border-color: #c33; color: #fff; }
-    .looper-controls > :disabled { opacity: .35; }
-    .looper-controls > .loop-on { background: #2a5; border-color: #2a5; color: #111; }
-    /* z-index 10: the picker is modal — it must cover the instrument UIs,
-       including overlays that sit above the play surface (pad tone panel) */
-    .picker { position: fixed; inset: 0; z-index: 10; background: #111;
-      display: flex; flex-direction: column; gap: 14px; align-items: center;
-      justify-content: safe center; padding: 56px 16px 16px;
-      overflow-y: auto; }
-    .picker-title { font-size: 20px; color: #eee; }
-    .picker-cards { display: grid; gap: 12px; width: 100%; max-width: 480px;
-      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
-    .picker-card { --accent: #999; padding: 14px 10px;
-      background: #1d1d1d; color: #eee; border: 1px solid #3a3a3a;
-      border-top: 3px solid var(--accent); border-radius: 14px;
-      text-align: center; font: inherit; }
-    .picker-card:active { background: #2c2c2c; }
-    .picker-card[data-instrument="pad"] { --accent: #35d0dd; }
-    .picker-card[data-instrument="drums"] { --accent: #e8913c; }
-    .picker-card[data-instrument="pedal"] { --accent: #b18cf5; }
-    .picker-card[data-instrument="bass"] { --accent: #8fd15f; }
-    .picker-card[data-instrument="shaker"] { --accent: #f0c14b; }
-    .picker-icon { display: block; width: 48px; height: 32px; margin: 0 auto 6px;
-      color: var(--accent); }
-    .picker-name { font-size: 17px; }
-    .picker-hint { font-size: 12px; color: #999; margin-top: 6px; }
-    .picker-card.picker-current { border-color: var(--accent); background: #232323; }
-    .picker-now { font-size: 11px; color: var(--accent); margin-top: 6px; }
-    @media (max-height: 480px) {
-      .picker { padding-top: 52px; gap: 10px; }
-      .picker-cards { max-width: none;
-        grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); }
     }
     /* a long stage text shrinks into an ellipsis instead of pushing the
        header off-screen */
     #status {
-      display: block; line-height: 30px; flex: 0 1 auto; min-width: 0;
+      display: block; line-height: calc(var(--control-h) - 2px); flex: 0 1 auto; min-width: 0;
       overflow: hidden; text-overflow: ellipsis;
-      background: rgba(255, 214, 102, .12); color: #ffd666;
+      background: rgba(255, 214, 102, .12); color: var(--warn);
     }
     #status::before {
       content: ""; display: inline-block; vertical-align: middle;
       width: 7px; height: 7px; margin: -2px 7px 0 0; border-radius: 50%;
       background: currentColor; animation: pulse 1.4s ease-in-out infinite;
     }
-    #status.up { background: rgba(110, 219, 130, .14); color: #82e89c; }
+    #status.up { background: rgba(110, 219, 130, .14); color: var(--ok); }
     #status.up::before { animation: none; }
-    #status.lost { background: rgba(255, 107, 107, .14); color: #ff9a9a; }
+    #status.lost { background: rgba(255, 107, 107, .14); color: var(--danger); }
     #status.lost::before { animation: pulse .7s ease-in-out infinite; }
     @keyframes pulse { 50% { opacity: .25; } }
-    #bpm { color: #8cf; }
+    #bpm { color: var(--info); font-variant-numeric: tabular-nums; }
     #note { color: #fb8; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+
+    /* an instrument screen: below the header, colored by its accent */
+    .instrument {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      padding-top: var(--header-h); z-index: 1;
+    }
+    .accent-pad { --accent: var(--pad); }
+    .accent-drums { --accent: var(--drums); }
+    .accent-pedal { --accent: var(--pedal); }
+    .accent-bass { --accent: var(--bass); }
+    .accent-shaker { --accent: var(--shaker); }
+
+    /* the looper (drums, bass, shaker, pad gate): the control bar, the
+       timeline track with beat/bar lines and the playhead, the phase line
+       and the big pre-roll countdown */
+    .looper-controls { display: flex; gap: var(--gap); padding: 0 var(--edge) var(--gap); }
+    .looper-controls > * { flex: 1 1 0; }
+    .looper-controls > select { padding: 0 4px 0 8px; }
+    .looper-controls > .rec-on { background: var(--rec); border-color: var(--rec); color: #fff; }
+    .looper-controls > .loop-on { background: var(--on); border-color: var(--on); color: #111; }
+    .looper-timeline { padding: 0 var(--edge); }
+    .looper-track {
+      position: relative; height: var(--track-h); background: var(--surface);
+      border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+      touch-action: none; cursor: pointer;
+    }
+    .looper-beat { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--surface-3); }
+    .looper-barline { position: absolute; top: 0; bottom: 0; width: 2px; background: #3a3a3a; }
+    .looper-line {
+      position: absolute; top: 0; bottom: 0; width: 2px;
+      background: #fff; z-index: 2; display: none;
+    }
+    .looper-phase {
+      font-size: var(--fs-s); color: var(--info); padding: 4px 2px; min-height: 24px;
+    }
+    .looper-countdown {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      font-size: 96px; font-weight: bold; color: #fff; z-index: 3;
+      display: none; pointer-events: none; font-variant-numeric: tabular-nums;
+      text-shadow: 0 2px 16px rgba(0, 0, 0, .8);
+    }
+
+    /* playing surfaces: drum pads and bass keys share one tile */
+    .play-grid {
+      flex: 1; display: grid; grid-auto-rows: 1fr;
+      gap: var(--gap); padding: 0 var(--edge) var(--edge);
+    }
+    .play-tile {
+      position: relative; display: flex; align-items: center; justify-content: center;
+      text-align: center; background: var(--surface-2); color: var(--text-dim);
+      border: 1px solid var(--border); border-radius: var(--radius);
+      font-size: var(--fs); touch-action: none; user-select: none; -webkit-user-select: none;
+    }
+    .play-tile.hit { background: var(--accent); border-color: var(--accent); color: #111; }
+    .surface {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    }
+
+    /* amp-style knob (pedal + pad tone): same look, size set per use */
+    .dial {
+      --size: 80px;
+      position: relative; width: var(--size); height: var(--size); margin: 0 auto;
+      border-radius: 50%; border: 3px solid #0a0a0a;
+      background: radial-gradient(circle at 35% 30%, #4d4d4d, #191919 65%);
+      box-shadow: 0 4px 8px rgba(0, 0, 0, .55), inset 0 2px 3px rgba(255, 255, 255, .18);
+    }
+    .dial-ind {
+      position: absolute; left: 50%; top: calc(var(--size) * .075);
+      width: calc(var(--size) * .07); height: calc(var(--size) * .2);
+      margin-left: calc(var(--size) * -.035); border-radius: 3px; background: #f5f5f5;
+      transform-origin: 50% calc(var(--size) / 2 - var(--size) * .075 - 3px);
+      box-shadow: 0 0 2px #000;
+    }
+    .dial-val {
+      position: absolute; inset: 0; display: flex; align-items: center;
+      justify-content: center; padding-top: calc(var(--size) * .12);
+      font-size: max(9px, calc(var(--size) * .14)); color: var(--value);
+      font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000;
+      pointer-events: none;
+    }
+    .dial-name {
+      font-size: var(--fs-xs); color: var(--text-dim); margin-top: 6px;
+      text-transform: uppercase; letter-spacing: .06em;
+    }
+
+    /* keyboard cues: shown only while <html> has .key-cues (keyCues.ts) */
+    .keycap, .key-hint { display: none; }
+    .key-cues .keycap {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 20px; height: 20px; padding: 0 5px;
+      font: 600 var(--fs-xs)/1 ui-monospace, monospace; color: var(--text-dim);
+      background: rgba(0, 0, 0, .3); border: 1px solid var(--border-strong);
+      border-bottom-width: 2px; border-radius: var(--radius-s);
+    }
+    .key-cues .play-tile > .keycap { position: absolute; top: 6px; right: 6px; }
+    .key-cues .play-tile.hit > .keycap { color: #111; border-color: rgba(0, 0, 0, .4); background: rgba(255, 255, 255, .25); }
+    .key-cues .key-hint {
+      display: flex; gap: 6px; align-items: center; justify-content: center;
+      position: fixed; bottom: 0; left: 0; right: 0; height: 24px;
+      font-size: var(--fs-xs); color: var(--text-mute);
+      pointer-events: none; z-index: 4;
+    }
+    .key-cues .key-hint > .keycap { height: 16px; min-width: 16px; font-size: 10px; }
+    /* the hint needs a row of its own under the playing surface */
+    .key-cues .play-grid, .key-cues .shaker-trace { margin-bottom: 12px; }
+
+    /* z-index 10: the picker is modal — it must cover the instrument UIs,
+       including overlays that sit above the play surface (pad tone panel) */
+    .picker { position: fixed; inset: 0; z-index: 10; background: var(--bg);
+      display: flex; flex-direction: column; gap: var(--edge); align-items: center;
+      justify-content: safe center; padding: calc(var(--header-h) + 4px) 16px 16px;
+      overflow-y: auto; }
+    .picker-title { font-size: 20px; color: var(--text); }
+    .picker-cards { display: grid; gap: var(--edge); width: 100%; max-width: 480px;
+      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+    .picker-card { --accent: #999; padding: 14px 10px;
+      background: var(--surface-2); color: var(--text); border: 1px solid #3a3a3a;
+      border-top: 3px solid var(--accent); border-radius: var(--radius-l);
+      text-align: center; font: inherit; }
+    .picker-card:active { background: #2c2c2c; }
+    .picker-card[data-instrument="pad"] { --accent: var(--pad); }
+    .picker-card[data-instrument="drums"] { --accent: var(--drums); }
+    .picker-card[data-instrument="pedal"] { --accent: var(--pedal); }
+    .picker-card[data-instrument="bass"] { --accent: var(--bass); }
+    .picker-card[data-instrument="shaker"] { --accent: var(--shaker); }
+    .picker-icon { display: block; width: 48px; height: 32px; margin: 0 auto 6px;
+      color: var(--accent); }
+    .picker-name { font-size: var(--fs-l); }
+    .picker-hint { font-size: var(--fs-s); color: var(--text-mute); margin-top: 6px; }
+    .picker-card.picker-current { border-color: var(--accent); background: #232323; }
+    .picker-now { font-size: var(--fs-xs); color: var(--accent); margin-top: 6px; }
+    @media (max-height: 480px) {
+      .picker { gap: var(--gap); }
+      .picker-cards { max-width: none;
+        grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); }
+    }
   </style>
 </head>
 <body>

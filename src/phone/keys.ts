@@ -47,3 +47,29 @@ const KEY_ORDER: readonly string[] = [...new Set([...DRUM_KEYS, ...BASS_KEYS])]
 export function keyNoteId(key: string): number {
   return KEY_ID_BASE + KEY_ORDER.indexOf(key.toLowerCase())
 }
+
+/** Label printed on a keycap cue. */
+export function keyCapLabel(key: string): string {
+  return key === ' ' ? 'Space' : key.toUpperCase()
+}
+
+/** What can flip the keycap cues on or off. */
+export type KeyCueEvent =
+  | { kind: 'media'; fine: boolean }
+  | { kind: 'pointer'; pointerType: string }
+  | { kind: 'key' }
+
+/** Cue visibility: they follow a fine hovering pointer (a laptop's mouse or
+ *  trackpad), a touch hides them and a key press brings them back — the
+ *  last input the player actually used wins. A mouse click changes
+ *  nothing: it does not say whether the player uses the keyboard. */
+export function keyCuesVisible(visible: boolean, ev: KeyCueEvent): boolean {
+  switch (ev.kind) {
+    case 'media':
+      return ev.fine
+    case 'pointer':
+      return ev.pointerType === 'touch' ? false : visible
+    case 'key':
+      return true
+  }
+}
