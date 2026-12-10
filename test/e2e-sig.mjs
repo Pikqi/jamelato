@@ -33,7 +33,7 @@ if (!(await portFree(PORT))) {
   process.exit(1)
 }
 
-const server = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
+const server = spawn(process.execPath, ['--experimental-strip-types', 'src/server/serve.ts'], {
   stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, SIG_PORT: String(PORT), SIG_PING_MS: String(PING_MS) },
 })

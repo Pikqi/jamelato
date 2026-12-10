@@ -63,7 +63,7 @@ if (!existsSync('dist/play.html')) {
 }
 
 // --- server: signaling, which also serves dist/ in production ---
-const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
+const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/serve.ts'], {
   stdio: ['ignore', 'ignore', 'inherit'],
   env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })

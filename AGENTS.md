@@ -19,9 +19,12 @@ hub logic lives in the host tab, NOT on the server.
 
 - `host.html`, `play.html` — vite entry pages (root, kept there for clean
   `/host`, `/play` URLs)
-- `src/server/signaling.ts` — stateless signaling server; also serves
-  `dist/` in production (ETag/304, gzip/br compressed once and cached,
-  immutable `/assets/`, `GET /healthz`; `DIST_DIR` overrides the root)
+- `src/server/signaling.ts` — stateless signaling (`attachSignaling`:
+  WS on `/sig`, attached to any node HTTP server — the vite dev server
+  via the plugin in `vite.config.ts`, the production server below)
+- `src/server/serve.ts` — production server: serves `dist/` (ETag/304,
+  gzip/br compressed once and cached, immutable `/assets/`,
+  `GET /healthz`; `DIST_DIR` overrides the root) + attached signaling
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
   `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade),
   `instruments.ts` (instrument ids), `joinUrl.ts` (phone-reachable join
@@ -76,7 +79,6 @@ hub logic lives in the host tab, NOT on the server.
   `keyCues.ts` (keycap cues on the bound pads/keys + hint strip, shown
   only while the player uses a keyboard),
   `instruments.ts` (phone instrument contract + registry)
-- `scripts/dev.mjs` — runs signaling + vite together for development
 - `deploy/` — `update.sh` + `jamelato-update.{service,timer}`: pull-based
   auto-deploy on the server (rebuilds the compose stack when the newest
   `main` commit's `ci` check passed; no registry)
@@ -100,8 +102,8 @@ nix-shell:
 nix-shell shell.nix --run 'pnpm install'
 nix-shell shell.nix --run 'pnpm check'    # tsc --noEmit, must be clean
 nix-shell shell.nix --run 'pnpm build'    # vite → dist/ (inputs host/play)
-nix-shell shell.nix --run 'pnpm run dev'  # signaling (3001) + vite --host (5173)
-nix-shell shell.nix --run 'pnpm start'    # signaling serves dist/ on :3001 (prod)
+nix-shell shell.nix --run 'pnpm run dev'  # vite --host (5173), signaling on its /sig
+nix-shell shell.nix --run 'pnpm start'    # serve.ts: dist/ + /sig on :3001 (prod)
 ```
 
 E2e tests need `chromium` — it is installed globally (`/usr/bin/chromium`)
@@ -109,9 +111,11 @@ and the suites take it from the PATH; `scripts/e2e-all.mjs` falls back to
 the nix store (`ls /nix/store/*-chromium-*/bin/chromium`) if the system
 binary is missing (`CHROME=…` overrides both).
 
-The signaling port honors `SIG_PORT` (then `PORT`, for PaaS hosts);
-vite's `/sig` proxy follows the same variable, so `SIG_PORT=3101 pnpm run
-dev` moves both ends consistently.
+Dev is one process on one port: vite serves the pages and signaling
+rides its HTTP server on `/sig` (`pnpm run dev --port 5281 --strictPort`
+moves everything). `signaling.ts` is a vite config dependency — editing it
+restarts the dev server (rooms reset, clients re-join on their own). The
+production server's port honors `SIG_PORT` (then `PORT`, for PaaS hosts).
 
 In dev, `vite.config.ts` injects `__LAN_HOST__` (this machine's LAN IPv4,
 `LAN_HOST` overrides; `null` in builds) so the join URL/QR swaps a
@@ -128,13 +132,12 @@ browser, because its WebRTC returns no ICE candidates and phones never link.
 
 - Pick free ports first (`ss -tlnp`; other agents/worktrees run servers too).
   Never kill a server you did not start.
-- Start both servers together, in the background, logging to a file:
-  `SIG_PORT=<sig> nix-shell shell.nix --run 'pnpm run dev --port <http>
-  --strictPort'` (the extra args go to vite). Vite runs with `--host`
-  (0.0.0.0) and signaling listens on all interfaces, so phones on the
-  WiFi can reach both.
-- Wait for vite's `Network:` line, then tell the user both ports and the
-  host URL `http://<lan-ip>:<http>/host` (LAN IP from the `Network:` line
+- Start it in the background, logging to a file:
+  `nix-shell shell.nix --run 'pnpm run dev --port <port> --strictPort'`.
+  Vite binds 0.0.0.0 (`server.host`) and carries signaling on `/sig`, so
+  one port serves phones on the WiFi.
+- Wait for vite's `Network:` line, then tell the user the port and the
+  host URL `http://<lan-ip>:<port>/host` (LAN IP from the `Network:` line
   or `hostname -I`, never localhost). Phones join through the QR on that page.
 - Leave the server running until the user says they are done, then stop it
   by pid (from `ss -tlnp`).
@@ -147,7 +150,7 @@ nix-shell shell.nix --run 'pnpm test'    # all *.test.ts, stops at the first fai
 # a single unit file:
 nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
 
-# e2e (standalone — they start signaling + vite themselves).
+# e2e (standalone — they start vite (or the prod server) themselves).
 # ALL suites, sequentially, chromium from the PATH (nix-store fallback);
 # prints a per-suite summary of checks passed at the end — that is the
 # source of the check counts (they are not repeated in the docs):
@@ -162,16 +165,16 @@ nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 2 chromiums; headless has
                                                      #  tap fallback drives the envelope; host needs --autoplay-policy
 nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 3 chromiums: host + two phones
 nix-shell shell.nix --run 'node test/e2e-prod.mjs'   # 4 chromiums: host + two phones + no-hash page; the
-                                                     #  PROD path — signaling serves dist/, no vite; `pnpm build` first
+                                                     #  PROD path — serve.ts serves dist/, no vite; `pnpm build` first
 
 # running alongside another agent/worktree? shift ALL ports via env:
 SIG_PORT=3101 HTTP_PORT=5281 CDP_BASE=9322 nix-shell shell.nix --run 'node test/e2e-rtc.mjs'
 ```
 
-- E2E ports are configurable via env: **`SIG_PORT`** (signaling, default
-  3001 — also read by vite's `/sig` proxy), **`HTTP_PORT`** (vite dev
-  server, default 5173; e2e-prod ignores it — prod serves the pages from
-  the signaling port), **`CDP_BASE`** (first chromium debug port, default
+- E2E ports are configurable via env: **`SIG_PORT`** (the production
+  server in e2e-sig and e2e-prod, default 3001), **`HTTP_PORT`** (vite dev
+  server with signaling on `/sig`, default 5173 — the other suites),
+  **`CDP_BASE`** (first chromium debug port, default
   9222; each browser takes the next one). The defaults collide between
   parallel worktrees/agents — shift all three before running concurrently.
   The tests check the ports themselves and fail loudly. Kill leftover
@@ -195,7 +198,7 @@ SIG_PORT=3101 HTTP_PORT=5281 CDP_BASE=9322 nix-shell shell.nix --run 'node test/
 - `esModuleInterop: true` is REQUIRED (the CJS dependency
   `qrcode-generator`).
 - `strict` — the only run-time dependency is `qrcode-generator`; the server
-  (`src/server/signaling.ts`) is deliberately dependency-free (WS
+  (`src/server/{signaling,serve}.ts`) is deliberately dependency-free (WS
   hand-rolled on `node:http`).
 
 ## What is copied, what is new
@@ -210,7 +213,7 @@ mounts instruments through `src/phone/instruments.ts`, page-level `seq`
 via `io.nextSeq` for mid-jam instrument switching) — every change must
 come with a test.
 
-New (WebRTC branch): `src/server/signaling.ts`,
+New (WebRTC branch): `src/server/{signaling,serve}.ts`,
 `src/shared/{protocol,sig,rtc,bus}.ts`, `src/host/hub.ts`, all
 e2e tests. The old WS transport (`server.ts`) does NOT exist here — it
 stays in the POC repo as a reference.

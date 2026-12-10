@@ -25,7 +25,7 @@ Reference implementation: `pad` (`src/phone/pad.ts` + the `padInstrument` entry 
 6. **Tests & checks** — everything goes through nix-shell (see AGENTS.md, commands are NOT on the global PATH):
    - `nix-shell shell.nix --run 'pnpm check'`
    - unit: `node --experimental-strip-types test/<name>.test.ts` — note: node strip-only mode forbids TypeScript parameter properties (`constructor(private x)`) in any node-imported file; declare fields explicitly
-   - e2e if the transport path changed: `node scripts/e2e-all.mjs e2e-rtc` (chromium from the PATH, nix-store fallback; ports 3001/5173/9222+ free, or shift them with `SIG_PORT`/`HTTP_PORT`/`CDP_BASE` — check `ss -tlnp` first, kill leftovers by pid, never `pkill -f`); add an `e2e-<name>.mjs` suite for the instrument's own flow
+   - e2e if the transport path changed: `node scripts/e2e-all.mjs e2e-rtc` (chromium from the PATH, nix-store fallback; port 5173/9222+ free, or shift them with `HTTP_PORT`/`CDP_BASE` — check `ss -tlnp` first, kill leftovers by pid, never `pkill -f`); add an `e2e-<name>.mjs` suite for the instrument's own flow
 7. Update the layout list in AGENTS.md if you added files.
 
 Optional polish: let the host hand out per-instrument join URLs — `?instrument=` in the URL preselects the phone's instrument and skips the picker (`urlInstrument()` in `phone.ts`). The dashboard already shows each player's instrument next to their name, and the phone's card picker lists everything in `phoneInstruments` automatically.
