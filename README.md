@@ -84,7 +84,7 @@ exactly as before: STUN only.
 pnpm test               # unit tests (pure logic, no browser)
 pnpm test:e2e           # all e2e suites, sequentially
 
-node test/e2e-sig.mjs     # signaling protocol (17 checks)
+node test/e2e-sig.mjs     # signaling protocol (24 checks)
 node test/e2e-rtc.mjs     # full transport through 3 headless Chromiums (64)
 node test/e2e-drums.mjs    # drum machine + looper (47)
 node test/e2e-bass.mjs     # bass keys + timeline looper (31)

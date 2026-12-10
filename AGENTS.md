@@ -62,7 +62,9 @@ hub logic lives in the host tab, NOT on the server.
   and shaker only, pure mapping tables),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
-- `test/` — unit tests (`*.test.ts`) and standalone e2e tests (`e2e-*.mjs`)
+- `test/` — unit tests (`*.test.ts`; `fakes/rtc.ts` — fake WebSocket /
+  RTCPeerConnection for the hub and PhoneBus tests) and standalone e2e
+  tests (`e2e-*.mjs`)
 - `.agents/skills/` — `add-instrument` (recipe for new instruments),
   `webrtc-invariants` (transport rules)
 
@@ -111,7 +113,7 @@ nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
 nix-shell shell.nix --run 'pnpm test:e2e'
 #   (a subset: node scripts/e2e-all.mjs e2e-rtc e2e-pedal)
 # one suite by hand — CHROME=… for a different binary:
-nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 17 checks
+nix-shell shell.nix --run 'node test/e2e-sig.mjs'   # 24 checks
 nix-shell shell.nix --run 'node test/e2e-rtc.mjs'    # 64 checks (3 chromiums: host + phone + no-hash page)
 nix-shell shell.nix --run 'node test/e2e-drums.mjs'  # 47 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
 nix-shell shell.nix --run 'node test/e2e-bass.mjs'   # 31 checks (2 chromiums; host needs --autoplay-policy, the test adds it)
@@ -273,10 +275,24 @@ stays in the POC repo as a reference.
   host releases a voice unconfirmed for longer than 2 s
   (`HELD_TIMEOUT_MS`) — that is the safety net for every lost off. Pings
   also feed the watchdog: 3 s of silence = a dead peer (both ends,
-  independently).
+  independently). A host peer that has not sent its first message is
+  still negotiating: it gets the setup deadline (the phone's
+  `SETUP_TIMEOUT_MS` + 3 s) instead, or the host kills setups the phone
+  would still finish.
 - After a connection drop the phone does NOT revive the old PC session —
   it goes through signaling again, with the same `sid` (the host dedups
-  by sid in `hub.onPeer` and does NOT create a duplicate peer).
+  by sid in `hub.onPeer` and does NOT create a duplicate peer). The join
+  carries `alive` (the phone's link is up); the hub reuses the peer only
+  when `alive` AND its own ctrl is open, otherwise destroy + fresh offer —
+  a phone that tore its link down before the host noticed must not wait
+  for an offer that never comes. A new offer always re-links the phone
+  (hello + snapshot again).
+- A signaling `leave` is routing only, on BOTH ends: the hub drops the
+  phone's route, the phone with a live link just re-joins signaling (an
+  idle proxy may have closed the host's socket; the pong watchdog decides
+  whether the link is dead). The server pings every socket (WS ping,
+  `SIG_PING_MS`, default 25 s) and drops one silent for a whole interval;
+  it relays only offer/answer/ice and caps a room at 32 phones.
 - The host keeps its room code in `sessionStorage` (a tab reload = same
   room); a second host in the room is rejected by the server.
 - Signaling protocol: the first message on a socket must be `join`; the

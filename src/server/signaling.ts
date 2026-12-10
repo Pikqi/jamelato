@@ -5,15 +5,25 @@
 // the server only ever sees reconnects.
 //
 // WS protocol:
-//   client → server:  join {room, role, sid?} · offer/answer/ice {to, ...}
-//                     · leave
-//   server → client:  joined {room, id} · peer {id, sid} (host only)
+//   client → server:  join {room, role, sid?, alive?} · offer/answer/ice
+//                     {to, ...} · leave
+//   server → client:  joined {room, id} · peer {id, sid, alive?} (host only)
 //                     · offer/answer/ice {from, ...} · leave {id}
 //                     · error {reason} (e.g. room already has a host)
 //
 // `sid` is the phone's stable id (per page load). The host uses it to
 // recognize a phone that dropped and re-joined through signaling while its
-// P2P connection was still alive, and to not create a duplicate peer.
+// P2P connection was still alive, and to not create a duplicate peer;
+// `alive` is the phone's own claim that its P2P link is still up (a phone
+// that tore its link down must get a fresh offer, whatever the host thinks).
+//
+// Only offer/answer/ice are relayed: `peer`/`leave` come from the server
+// alone, so a phone cannot spoof them for another phone.
+//
+// Every socket is pinged (WS ping frame) every SIG_PING_MS; one that has
+// sent nothing since the previous ping is dropped. Proxies and PaaS
+// routers close idle sockets (~60 s), and the /sig socket is idle for
+// the whole jam once P2P is up.
 //
 // Serves static files from dist/ behind the same origin; in production a
 // TLS reverse proxy sits in front (wss required).
@@ -37,6 +47,9 @@ const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const MAX_BUFFER_BYTES = 1024 * 1024
 /** A socket that never joins is parked dead weight (slowloris) — drop it. */
 const JOIN_TIMEOUT_MS = 10 * 60 * 1000
+const PING_MS = Number(process.env.SIG_PING_MS) || 25000
+const MAX_PHONES_PER_ROOM = 32
+const RELAYED = new Set(['offer', 'answer', 'ice'])
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -160,7 +173,7 @@ function onMessage(socket: Socket, text: string): void {
     socket.destroy()
     return
   }
-  if (typeof msg.to !== 'string') return
+  if (typeof msg.to !== 'string' || !RELAYED.has(msg.type as string)) return
   // in-room routing: to the host via "host", to a phone via its id
   if (msg.to === 'host') {
     if (room.host !== null && room.host !== socket) {
@@ -194,7 +207,7 @@ function phoneGone(code: string, room: Room, socket: Socket): void {
   )
 }
 
-function joinRoom(socket: Socket, roomCode: string, role: string, sid: string): void {
+function joinRoom(socket: Socket, roomCode: string, role: string, sid: string, alive: boolean): void {
   const code = roomCode.toUpperCase()
   if (!/^[A-Z0-9]{4,6}$/.test(code)) {
     send(socket, { type: 'error', reason: `invalid room code: ${JSON.stringify(roomCode)}` })
@@ -220,13 +233,18 @@ function joinRoom(socket: Socket, roomCode: string, role: string, sid: string): 
     }
     console.log(`[sig] + host in room ${code}  (${room.phones.size} phones waiting)`)
   } else {
+    if (room && room.phones.size >= MAX_PHONES_PER_ROOM) {
+      send(socket, { type: 'error', reason: `room ${code} is full` })
+      socket.destroy()
+      return
+    }
     if (!room) room = { host: null, phones: new Map(), counter: 0 }
     const id = `s${++room.counter}`
     room.phones.set(socket, { id, sid })
     rooms.set(code, room)
     memberOf.set(socket, { room, code })
     send(socket, { type: 'joined', room: code, id })
-    send(room.host, { type: 'peer', id, sid })
+    send(room.host, { type: 'peer', id, sid, alive })
     console.log(`[sig] + phone ${id} in room ${code} (sid ${sid})`)
   }
 }
@@ -237,7 +255,18 @@ function handleSocket(socket: Socket): void {
   let joined = false
   const joinTimer = setTimeout(() => socket.destroy(), JOIN_TIMEOUT_MS)
   joinTimer.unref()
+  let heard = true
+  const pingTimer = setInterval(() => {
+    if (!heard) {
+      socket.destroy()
+      return
+    }
+    heard = false
+    if (!socket.destroyed) wsSend(socket, 0x9, Buffer.alloc(0))
+  }, PING_MS)
+  pingTimer.unref()
   socket.on('data', (chunk: Buffer) => {
+    heard = true
     buffer = Buffer.concat([buffer, chunk])
     if (buffer.length > MAX_BUFFER_BYTES) {
       socket.destroy()
@@ -258,6 +287,7 @@ function handleSocket(socket: Socket): void {
               msg.room,
               typeof msg.role === 'string' ? msg.role : 'phone',
               typeof msg.sid === 'string' ? msg.sid.slice(0, 64) : '',
+              msg.alive === true,
             )
           } else {
             send(socket, { type: 'error', reason: 'first message must be join' })
@@ -276,6 +306,7 @@ function handleSocket(socket: Socket): void {
 
   const gone = () => {
     clearTimeout(joinTimer)
+    clearInterval(pingTimer)
     const where = roomOf(socket)
     if (!where) return
     if (where.room.host === socket) destroyRoom(where.code, where.room)
