@@ -13,7 +13,8 @@ import { Pad } from './pad'
 import { Gate, type GateCache, type GatePhase } from './gate'
 import { GATE_CELLS_PER_BAR } from '../shared/gate'
 import { DrumPads, DRUM_LABELS, type DrumCache, type DrumPhase, type TransportInfo } from './drums'
-import { Bass, type BassCache, type BassPhase } from './bass'
+import { Bass } from './bass'
+import type { LineCache, LinePhase } from './lineLooper'
 import { Shaker, type ShakerCache, type ShakerPhase } from './shaker'
 import { mountPedal } from './pedal.ts'
 import { mountTonePanel, type Tone } from './tone.ts'
@@ -731,22 +732,22 @@ const drumsInstrument: PhoneInstrument = {
  *  cache pattern as the drums. */
 const BASS_CACHE_KEY = 'elato-bass-cache'
 
-const bassCache: { state: BassCache | null } = { state: loadBassCache() }
+const bassCache: { state: LineCache | null } = { state: loadLineCache(BASS_CACHE_KEY) }
 
-function loadBassCache(): BassCache | null {
+function loadLineCache<C extends LineCache>(key: string): C | null {
   try {
-    const raw = localStorage.getItem(BASS_CACHE_KEY)
+    const raw = localStorage.getItem(key)
     if (raw === null) return null
-    const c = JSON.parse(raw) as BassCache
+    const c = JSON.parse(raw) as C
     return Array.isArray(c.pattern) ? c : null
   } catch {
     return null
   }
 }
 
-function saveBassCache(cache: BassCache): void {
+function saveLineCache(key: string, cache: LineCache): void {
   try {
-    localStorage.setItem(BASS_CACHE_KEY, JSON.stringify(cache))
+    localStorage.setItem(key, JSON.stringify(cache))
   } catch {
     // storage unavailable — the line just won't survive a reload
   }
@@ -789,7 +790,7 @@ const bassInstrument: PhoneInstrument = {
     ui.append(controls, timeline, keys, countdownEl)
     root.append(ui)
 
-    const PHASE_TEXT: Record<BassPhase, string> = {
+    const PHASE_TEXT: Record<LinePhase, string> = {
       idle: 'nothing recorded',
       wait: 'waiting for the bar…',
       rec: 'RECORDING — play!',
@@ -831,7 +832,7 @@ const bassInstrument: PhoneInstrument = {
       const raw = JSON.stringify(bassCache.state)
       if (raw !== cacheSig) {
         cacheSig = raw
-        saveBassCache(bassCache.state as BassCache)
+        saveLineCache(BASS_CACHE_KEY, bassCache.state as LineCache)
       }
     }
     const lineTimer = setInterval(() => {

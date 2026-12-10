@@ -56,7 +56,9 @@ hub logic lives in the host tab, NOT on the server.
   scale/octave grid, Y-axis label, LFO pulse — rAF only while animating;
   the pitch/note-name math is pure and unit-tested),
   `drums.ts` (drum pads logic + looper commands),
-  `bass.ts` (bass keys logic + looper commands),
+  `lineLooper.ts` (the step × row × length looper shared by the bass and
+  the piano — phase machine, timeline edits, loop snapshot),
+  `bass.ts` (bass keys: the line looper over the pitch strip),
   `shaker.ts` (motion-energy envelope, live stream, looper commands,
   tap fallback — no DOM),
   `pedal.ts` (pedal knob UI + logic),
