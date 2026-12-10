@@ -59,7 +59,9 @@ hub logic lives in the host tab, NOT on the server.
   `haptics.ts` (shared navigator.vibrate pulses: REC arm + loop tick —
   feature-detected, a no-op on iOS Safari),
   `keys.ts` (keyboard bindings for touch-free machines — drums, bass
-  and shaker only, pure mapping tables),
+  and shaker only, pure mapping tables + the keycap-cue visibility rule),
+  `keyCues.ts` (keycap cues on the bound pads/keys + hint strip, shown
+  only while the player uses a keyboard),
   `instruments.ts` (phone instrument contract + registry)
 - `scripts/dev.mjs` — runs signaling + vite together for development
 - `test/` — unit tests (`*.test.ts`) and standalone e2e tests (`e2e-*.mjs`)

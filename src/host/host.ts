@@ -309,6 +309,7 @@ const bus = new Bus(
   },
   (up) => {
     statusEl.textContent = up ? 'connected (host)' : 'connection lost — reconnecting…'
+    statusEl.classList.toggle('lost', !up)
   },
 )
 // the hub consults the veto on every hello — BEFORE echoing welcome (the
@@ -401,7 +402,6 @@ const qr = qrcode(0, 'M')
 qr.addData(hub.joinUrl)
 qr.make()
 $('#qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 1, scalable: true })
-$('#qr svg')?.setAttribute('style', 'width:176px;height:176px;background:#fff;padding:8px;border-radius:10px')
 
 // Dashboard refresh: 4x per second is enough for the human eye here.
 setInterval(() => {

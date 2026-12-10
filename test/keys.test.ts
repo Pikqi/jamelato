@@ -9,6 +9,8 @@ import {
   bassPitchOfKey,
   drumIndexOfKey,
   isShakerKey,
+  keyCapLabel,
+  keyCuesVisible,
   keyNoteId,
 } from '../src/phone/keys.ts'
 import { DRUM_COUNT } from '../src/phone/drums.ts'
@@ -56,6 +58,15 @@ eq('key note ids are stable', keyNoteId('q'), keyNoteId('q'))
 eq('key note ids are case-insensitive', keyNoteId('Q'), keyNoteId('q'))
 const ids = [...DRUM_KEYS, ...BASS_KEYS].map(keyNoteId)
 eq('every mapped key has its own note id', new Set(ids).size, new Set([...DRUM_KEYS, ...BASS_KEYS]).size)
+
+// --- keycap cues: labels and when they show ---
+
+eq('keycap labels are upper-case, space is spelled out', [keyCapLabel('q'), keyCapLabel(' ')], ['Q', 'Space'])
+eq('a fine hovering pointer shows the cues', keyCuesVisible(false, { kind: 'media', fine: true }), true)
+eq('a coarse pointer hides them', keyCuesVisible(true, { kind: 'media', fine: false }), false)
+eq('a touch hides them', keyCuesVisible(true, { kind: 'pointer', pointerType: 'touch' }), false)
+eq('a mouse click changes nothing', [keyCuesVisible(true, { kind: 'pointer', pointerType: 'mouse' }), keyCuesVisible(false, { kind: 'pointer', pointerType: 'mouse' })], [true, false])
+eq('a key press brings them back after a touch', keyCuesVisible(false, { kind: 'key' }), true)
 
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL: ${fail.join('; ')} (${pass} passed)`)
 process.exit(fail.length === 0 ? 0 : 1)

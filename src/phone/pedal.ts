@@ -106,29 +106,16 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
   style.textContent = `
     .pedal { position: absolute; inset: 0; display: flex; flex-wrap: wrap;
       gap: 20px; justify-content: center; align-content: center;
-      padding-top: 56px; z-index: 1; }
+      padding: var(--header-h) var(--edge) var(--edge); z-index: 1; }
     .pedal-knob { width: 96px; text-align: center; touch-action: none;
       user-select: none; -webkit-user-select: none; }
-    .pedal-dial { position: relative; width: 80px; height: 80px; margin: 0 auto;
-      border-radius: 50%; border: 3px solid #0a0a0a;
-      background: radial-gradient(circle at 35% 30%, #4d4d4d, #191919 65%);
-      box-shadow: 0 4px 8px rgba(0,0,0,.55), inset 0 2px 3px rgba(255,255,255,.18); }
-    .pedal-ind { position: absolute; left: 50%; top: 6px; width: 5px; height: 16px;
-      margin-left: -2.5px; border-radius: 3px; background: #f5f5f5;
-      transform-origin: 50% 34px; box-shadow: 0 0 2px #000; }
-    .pedal-val { position: absolute; inset: 0; display: flex; align-items: center;
-      justify-content: center; font-size: 11px; color: #bf8; padding-top: 10px;
-      font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000;
-      pointer-events: none; }
-    .pedal-name { font-size: 13px; color: #bbb; margin-top: 6px; }
-    .pedal-switch { width: 84px; padding: 14px 0; font-size: 13px; color: #ddd;
-      background: #262626; border: 1px solid #3a3a3a; border-radius: 10px; }
-    .pedal-switch.on { color: #111; background: #e05d5d; border-color: #e05d5d; }
+    .pedal-switch { width: 96px; height: 56px; align-self: center; }
+    .pedal-switch.on { --accent: var(--danger); }
   `
   document.head.append(style)
 
   const ui = document.createElement('div')
-  ui.className = 'pedal'
+  ui.className = 'pedal accent-pedal'
   root.append(ui)
 
   const inds = new Map<string, HTMLElement>()
@@ -137,7 +124,7 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
   for (const knob of PEDAL_KNOBS) {
     if (knob.toggle) {
       const btn = document.createElement('button')
-      btn.className = 'pedal-switch'
+      btn.className = 'ctl pedal-switch'
       btn.dataset.knob = knob.id
       btn.textContent = knob.label
       btn.addEventListener('click', () => {
@@ -149,14 +136,14 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
       el.className = 'pedal-knob'
       el.dataset.knob = knob.id
       const dial = document.createElement('div')
-      dial.className = 'pedal-dial'
+      dial.className = 'dial pedal-dial'
       const ind = document.createElement('div')
-      ind.className = 'pedal-ind'
+      ind.className = 'dial-ind pedal-ind'
       const val = document.createElement('div')
-      val.className = 'pedal-val'
+      val.className = 'dial-val pedal-val'
       dial.append(ind, val)
       const name = document.createElement('div')
-      name.className = 'pedal-name'
+      name.className = 'dial-name pedal-name'
       name.textContent = knob.label
       el.append(dial, name)
       inds.set(knob.id, ind)

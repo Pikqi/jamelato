@@ -18,12 +18,16 @@ import { Shaker, type ShakerCache, type ShakerPhase } from './shaker'
 import { mountPedal } from './pedal.ts'
 import { mountTonePanel, type Tone } from './tone.ts'
 import {
+  BASS_KEYS,
+  DRUM_KEYS,
+  SHAKER_KEY,
   bassPitchOfKey,
   drumIndexOfKey,
   hasTouchscreen,
   isShakerKey,
   keyNoteId,
 } from './keys.ts'
+import { keycap, mountKeyCues } from './keyCues.ts'
 
 export interface InstrumentIO extends HapticsIO {
   send: (msg: NoteMsg | ParamMsg | DrumLoopMsg | BassLoopMsg | ShakeLoopMsg | GateLoopMsg) => void
@@ -86,24 +90,80 @@ function keyEventBindable(e: KeyboardEvent): boolean {
   )
 }
 
-/** Subtle fixed hint that the keyboard drives this instrument — mounted
- *  only on a touch-free machine; returns its removal. */
-let keyHintStyle: HTMLStyleElement | null = null
-function mountKeyHint(text: string): () => void {
-  if (keyHintStyle === null) {
-    keyHintStyle = document.createElement('style')
-    keyHintStyle.textContent = `
-      .key-hint { position: fixed; bottom: 3px; left: 0; right: 0;
-        text-align: center; font-size: 11px; color: #667;
-        pointer-events: none; z-index: 4; }
-    `
-    document.head.append(keyHintStyle)
+/** The looper control bar shared by every looper: bars select, REC, LOOP,
+ *  CLEAR. Each control also carries a `<prefix>-…` class, the handle the
+ *  e2e suites select by. */
+function buildLooperControls(prefix: string, bars: number) {
+  const controls = document.createElement('div')
+  controls.className = `looper-controls ${prefix}-controls`
+  const barsSel = document.createElement('select')
+  barsSel.className = `ctl ${prefix}-bars`
+  for (const b of [1, 2, 4]) {
+    const opt = document.createElement('option')
+    opt.value = String(b)
+    opt.textContent = b === 1 ? '1 bar' : `${b} bars`
+    barsSel.append(opt)
   }
+  barsSel.value = String(bars)
+  const button = (name: string, label: string) => {
+    const btn = document.createElement('button')
+    btn.className = `ctl ${prefix}-${name}`
+    btn.textContent = label
+    return btn
+  }
+  const recBtn = button('rec', 'REC')
+  const loopBtn = button('loop', 'LOOP')
+  const clearBtn = button('clear', 'CLEAR')
+  controls.append(barsSel, recBtn, loopBtn, clearBtn)
+  return { controls, barsSel, recBtn, loopBtn, clearBtn }
+}
+
+/** The looper timeline: the track (with the playhead line) over the phase
+ *  text. */
+function buildLooperTimeline(prefix: string) {
+  const timeline = document.createElement('div')
+  timeline.className = `looper-timeline ${prefix}-timeline`
+  const track = document.createElement('div')
+  track.className = `looper-track ${prefix}-track`
+  const line = document.createElement('div')
+  line.className = `looper-line ${prefix}-line`
+  track.append(line)
+  const phaseEl = document.createElement('div')
+  phaseEl.className = `looper-phase ${prefix}-phase`
+  timeline.append(track, phaseEl)
+  return { timeline, track, line, phaseEl }
+}
+
+/** Big seconds until the recording window opens — wait phase only;
+ *  pointer-events: none so free play keeps working under it. */
+function buildCountdown(prefix: string): HTMLElement {
   const el = document.createElement('div')
-  el.className = 'key-hint'
-  el.textContent = text
-  document.body.append(el)
-  return () => el.remove()
+  el.className = `looper-countdown ${prefix}-countdown`
+  return el
+}
+
+/** A design token (play.html :root, or an accent class) for canvas drawing. */
+function cssVar(el: Element, name: string): string {
+  return getComputedStyle(el).getPropertyValue(name).trim()
+}
+
+/** Redraws the bar and 16th lines on a track for a window of `bars`. */
+function drawLooperGrid(track: HTMLElement, bars: number): void {
+  for (const el of [...track.querySelectorAll('.looper-beat, .looper-barline')]) el.remove()
+  const steps = bars * 16
+  for (let b = 1; b < bars; b++) {
+    const el = document.createElement('div')
+    el.className = 'looper-barline'
+    el.style.left = `${(b / bars) * 100}%`
+    track.append(el)
+  }
+  for (let s = 1; s < steps; s++) {
+    if (s % 16 === 0) continue // bar lines are stronger
+    const el = document.createElement('div')
+    el.className = 'looper-beat'
+    el.style.left = `${(s / steps) * 100}%`
+    track.append(el)
+  }
 }
 
 /** XY pad: a play area (one pointer = one note id) under a drawable
@@ -145,63 +205,31 @@ const padInstrument: PhoneInstrument = {
 
     const style = document.createElement('style')
     style.textContent = `
-      .gate { position: absolute; top: 52px; left: 0; right: 0; z-index: 1; }
-      .gate-timeline { padding: 0 12px; }
-      .gate-track { position: relative; height: 120px; border: 1px solid #333;
-        border-radius: 8px; overflow: hidden; touch-action: none; cursor: crosshair; }
+      .gate { position: absolute; top: var(--header-h); left: 0; right: 0; z-index: 1; }
+      .gate-track { height: var(--gate-h); cursor: crosshair; }
       .gate-graph { position: absolute; inset: 0; width: 100%; height: 100%; }
-      .gate-line { position: absolute; top: 0; bottom: 0; width: 2px;
-        background: #fff; display: none; }
-      .gate-phase { font-size: 12px; color: #8cf; padding: 4px 2px; min-height: 20px; }
-      .pad-area { position: absolute; top: 240px; left: 12px; right: 12px; bottom: 12px;
-        border: 1px solid #333; border-radius: 10px; background: #141414;
-        touch-action: none; }
+      .pad-area { position: absolute; top: var(--play-top); left: var(--edge);
+        right: var(--edge); bottom: var(--edge); touch-action: none; }
     `
     document.head.append(style)
 
     const ui = document.createElement('div')
-    ui.className = 'gate'
-    const controls = document.createElement('div')
-    controls.className = 'looper-controls gate-controls'
-    const barsSel = document.createElement('select')
-    barsSel.className = 'gate-bars'
-    for (const b of [1, 2, 4]) {
-      const opt = document.createElement('option')
-      opt.value = String(b)
-      opt.textContent = b === 1 ? '1 bar' : `${b} bars`
-      barsSel.append(opt)
-    }
-    barsSel.value = String(gate.bars)
-    const recBtn = document.createElement('button')
-    recBtn.className = 'gate-rec'
-    recBtn.textContent = 'REC'
+    ui.className = 'gate accent-pad'
+    const { controls, barsSel, recBtn, loopBtn, clearBtn } = buildLooperControls('gate', gate.bars)
     recBtn.disabled = true
-    const loopBtn = document.createElement('button')
-    loopBtn.className = 'gate-loop'
-    const clearBtn = document.createElement('button')
-    clearBtn.className = 'gate-clear'
-    clearBtn.textContent = 'CLEAR'
     const toneBtn = document.createElement('button')
-    toneBtn.className = 'gate-tone'
+    toneBtn.className = 'ctl gate-tone'
     toneBtn.textContent = 'TONE'
-    controls.append(barsSel, recBtn, loopBtn, clearBtn, toneBtn)
+    controls.append(toneBtn)
 
-    const timeline = document.createElement('div')
-    timeline.className = 'gate-timeline'
-    const track = document.createElement('div')
-    track.className = 'gate-track'
+    const { timeline, track, line, phaseEl } = buildLooperTimeline('gate')
     const canvas = document.createElement('canvas')
     canvas.className = 'gate-graph'
-    const line = document.createElement('div')
-    line.className = 'gate-line'
-    track.append(canvas, line)
-    const phaseEl = document.createElement('div')
-    phaseEl.className = 'gate-phase'
-    timeline.append(track, phaseEl)
+    track.prepend(canvas)
     ui.append(controls, timeline)
 
     const area = document.createElement('div')
-    area.className = 'pad-area'
+    area.className = 'pad-area surface'
     root.append(ui, area)
 
     const PHASE_TEXT: Record<GatePhase, string> = {
@@ -217,6 +245,7 @@ const padInstrument: PhoneInstrument = {
 
     // the graph: bar and beat lines, the curve as a filled line (top =
     // full volume, bottom = silence)
+    const colors = { bg: cssVar(ui, '--surface'), beat: cssVar(ui, '--surface-3'), accent: cssVar(ui, '--accent') }
     const draw = () => {
       const w = canvas.clientWidth
       const h = canvas.clientHeight
@@ -228,11 +257,11 @@ const padInstrument: PhoneInstrument = {
       const g = canvas.getContext('2d')
       if (!g) return
       g.setTransform(dpr, 0, 0, dpr, 0, 0)
-      g.fillStyle = '#161616'
+      g.fillStyle = colors.bg
       g.fillRect(0, 0, w, h)
       const beats = gate.bars * 4
       for (let b = 1; b < beats; b++) {
-        g.fillStyle = b % 4 === 0 ? '#3a3a3a' : '#262626'
+        g.fillStyle = b % 4 === 0 ? '#3a3a3a' : colors.beat
         g.fillRect(Math.round((b / beats) * w), 0, b % 4 === 0 ? 2 : 1, h)
       }
       const env = gate.env
@@ -250,13 +279,15 @@ const padInstrument: PhoneInstrument = {
       trace()
       g.lineTo(w, h)
       g.closePath()
-      g.fillStyle = 'rgba(53, 208, 221, 0.18)'
+      g.fillStyle = colors.accent
+      g.globalAlpha = 0.18
       g.fill()
+      g.globalAlpha = 1
       g.beginPath()
       g.moveTo(0, yOf(env[0]))
       trace()
       g.lineJoin = 'round'
-      g.strokeStyle = '#35d0dd'
+      g.strokeStyle = colors.accent
       g.lineWidth = 2
       g.stroke()
     }
@@ -341,11 +372,11 @@ const padInstrument: PhoneInstrument = {
       if (panel.isOpen()) {
         panel.close()
         timeline.style.display = ''
-        toneBtn.classList.remove('loop-on')
+        toneBtn.classList.remove('on')
       } else {
         timeline.style.display = 'none'
         panel.open()
-        toneBtn.classList.add('loop-on')
+        toneBtn.classList.add('on')
       }
     }
 
@@ -470,88 +501,33 @@ const drumsInstrument: PhoneInstrument = {
 
     const style = document.createElement('style')
     style.textContent = `
-      .drums { position: absolute; inset: 0; display: flex; flex-direction: column;
-        padding-top: 52px; z-index: 1; }
-      .drum-timeline { padding: 0 12px; }
-      .drum-track { position: relative; height: 160px;
-        /* alternate shading marks the 8 drum lanes a tap lands in */
-        background: repeating-linear-gradient(#161616 0 12.5%, #1c1c1c 12.5% 25%);
-        border: 1px solid #333; border-radius: 8px; overflow: hidden;
-        touch-action: none; cursor: pointer; }
+      /* alternate shading marks the 8 drum lanes a tap lands in */
+      .drum-track { background: repeating-linear-gradient(var(--surface) 0 12.5%, #1c1c1c 12.5% 25%); }
       .drum-hit { position: absolute; border-radius: 2px; }
-      .drum-beat { position: absolute; top: 0; bottom: 0; width: 1px;
-        background: #262626; }
-      .drum-barline { position: absolute; top: 0; bottom: 0; width: 2px;
-        background: #3a3a3a; }
-      .drum-line { position: absolute; top: 0; bottom: 0; width: 2px;
-        background: #fff; z-index: 2; display: none; }
-      .drum-phase { font-size: 12px; color: #8cf; padding: 4px 2px; min-height: 20px; }
-      .drum-countdown { position: absolute; top: 50%; left: 50%;
-        transform: translate(-50%, -50%); font-size: 96px; font-weight: bold;
-        color: #fff; z-index: 3; display: none; pointer-events: none;
-        font-variant-numeric: tabular-nums; text-shadow: 0 2px 16px rgba(0,0,0,0.8); }
-      .drum-grid { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr);
-        grid-auto-rows: 1fr; gap: 6px; padding: 0 12px 12px; }
-      .drum-pad { background: #1e1e1e; border: 1px solid #333; border-radius: 10px;
-        display: flex; align-items: center; justify-content: center; text-align: center;
-        font-size: 13px; color: #bbb; touch-action: none; user-select: none;
-        -webkit-user-select: none; }
-      .drum-pad.hit { background: #3a5; color: #111; }
+      .drum-grid { grid-template-columns: repeat(4, 1fr); }
     `
     document.head.append(style)
 
     const ui = document.createElement('div')
-    ui.className = 'drums'
-
-    const controls = document.createElement('div')
-    controls.className = 'looper-controls drum-controls'
-    const barsSel = document.createElement('select')
-    barsSel.className = 'drum-bars'
-    for (const b of [1, 2, 4]) {
-      const opt = document.createElement('option')
-      opt.value = String(b)
-      opt.textContent = b === 1 ? '1 bar' : `${b} bars`
-      barsSel.append(opt)
-    }
-    barsSel.value = String(pads.bars)
-    const recBtn = document.createElement('button')
-    recBtn.className = 'drum-rec'
-    const loopBtn = document.createElement('button')
-    loopBtn.className = 'drum-loop'
-    const clearBtn = document.createElement('button')
-    clearBtn.className = 'drum-clear'
-    clearBtn.textContent = 'CLEAR'
-    controls.append(barsSel, recBtn, loopBtn, clearBtn)
+    ui.className = 'instrument accent-drums drums'
+    const { controls, barsSel, recBtn, loopBtn, clearBtn } = buildLooperControls('drum', pads.bars)
 
     // live timeline: 8 lanes (one per drum), hit blocks as they are
-    // recorded, playhead sweeping the window — host truth via drumsstate
-    const timeline = document.createElement('div')
-    timeline.className = 'drum-timeline'
-    const track = document.createElement('div')
-    track.className = 'drum-track'
-    const line = document.createElement('div')
-    line.className = 'drum-line'
-    track.append(line)
-    const phaseEl = document.createElement('div')
-    phaseEl.className = 'drum-phase'
-    phaseEl.textContent = 'nothing recorded'
-    timeline.append(track, phaseEl)
+    // recorded, playhead sweeping the window
+    const { timeline, track, line, phaseEl } = buildLooperTimeline('drum')
 
     const grid = document.createElement('div')
-    grid.className = 'drum-grid'
+    grid.className = 'play-grid drum-grid'
     const padEls: HTMLElement[] = []
     DRUM_LABELS.forEach((label, i) => {
       const pad = document.createElement('div')
-      pad.className = 'drum-pad'
+      pad.className = 'play-tile drum-pad'
       pad.textContent = label
       pad.dataset.drum = String(i)
       grid.append(pad)
       padEls.push(pad)
     })
-    // big seconds until the recording window opens — wait phase only;
-    // pointer-events: none so free play keeps working under it
-    const countdownEl = document.createElement('div')
-    countdownEl.className = 'drum-countdown'
+    const countdownEl = buildCountdown('drum')
     ui.append(controls, timeline, grid, countdownEl)
     root.append(ui)
 
@@ -574,24 +550,10 @@ const drumsInstrument: PhoneInstrument = {
 
     const rebuildBlocks = (sig: string) => {
       blocksSig = sig
-      for (const el of [...track.querySelectorAll('.drum-hit, .drum-beat, .drum-barline')]) {
-        el.remove()
-      }
+      for (const el of [...track.querySelectorAll('.drum-hit')]) el.remove()
       const bars = pads.viewBars()
       const steps = bars * 16
-      for (let b = 1; b < bars; b++) {
-        const el = document.createElement('div')
-        el.className = 'drum-barline'
-        el.style.left = `${(b / bars) * 100}%`
-        track.append(el)
-      }
-      for (let b = 1; b < steps; b++) {
-        if (b % 16 === 0) continue // bar lines are stronger
-        const el = document.createElement('div')
-        el.className = 'drum-beat'
-        el.style.left = `${(b / steps) * 100}%`
-        track.append(el)
-      }
+      drawLooperGrid(track, bars)
       for (const [step, drum] of pads.patternHits()) {
         const el = document.createElement('div')
         el.className = 'drum-hit'
@@ -717,7 +679,10 @@ const drumsInstrument: PhoneInstrument = {
     if (!hasTouchscreen()) {
       window.addEventListener('keydown', onKeyHit)
       window.addEventListener('keyup', onKeyLift)
-      removeKeyHint = mountKeyHint('keys play: Q W E R · A S D F')
+      removeKeyHint = mountKeyCues(
+        padEls.map((el, i) => [el, DRUM_KEYS[i]] as const),
+        'press the key on a pad to play it',
+      )
     }
     render()
 
@@ -781,87 +746,33 @@ const bassInstrument: PhoneInstrument = {
 
     const style = document.createElement('style')
     style.textContent = `
-      .bass { position: absolute; inset: 0; display: flex; flex-direction: column;
-        padding-top: 52px; z-index: 1; }
-      .bass-timeline { padding: 0 12px; }
-      .bass-track { position: relative; height: 160px;
-        /* alternate shading marks the 10 pitch rows a tap lands in */
-        background: repeating-linear-gradient(#161616 0 10%, #1c1c1c 10% 20%);
-        border: 1px solid #333; border-radius: 8px; overflow: hidden;
-        touch-action: none; cursor: pointer; }
-      .bass-note { position: absolute; border-radius: 3px; background: #d84; }
-      .bass-beat { position: absolute; top: 0; bottom: 0; width: 1px;
-        background: #262626; }
-      .bass-barline { position: absolute; top: 0; bottom: 0; width: 2px;
-        background: #3a3a3a; }
-      .bass-line { position: absolute; top: 0; bottom: 0; width: 2px;
-        background: #fff; z-index: 2; display: none; }
-      .bass-phase { font-size: 12px; color: #8cf; padding: 4px 2px; min-height: 20px; }
-      .bass-countdown { position: absolute; top: 50%; left: 50%;
-        transform: translate(-50%, -50%); font-size: 96px; font-weight: bold;
-        color: #fff; z-index: 3; display: none; pointer-events: none;
-        font-variant-numeric: tabular-nums; text-shadow: 0 2px 16px rgba(0,0,0,0.8); }
-      .bass-keys { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr);
-        grid-auto-rows: 1fr; gap: 6px; padding: 0 12px 12px; }
-      .bass-key { background: #1e1e1e; border: 1px solid #333; border-radius: 10px;
-        display: flex; align-items: center; justify-content: center;
-        font-size: 15px; color: #bbb; touch-action: none; user-select: none;
-        -webkit-user-select: none; }
-      .bass-key.hit { background: #d84; color: #111; }
+      /* alternate shading marks the 10 pitch rows a tap lands in */
+      .bass-track { background: repeating-linear-gradient(var(--surface) 0 10%, #1c1c1c 10% 20%); }
+      .bass-note { position: absolute; border-radius: 3px; background: var(--accent); }
+      .bass-keys { grid-template-columns: repeat(5, 1fr); }
     `
     document.head.append(style)
 
     const ui = document.createElement('div')
-    ui.className = 'bass'
-
-    const controls = document.createElement('div')
-    controls.className = 'looper-controls bass-controls'
-    const barsSel = document.createElement('select')
-    barsSel.className = 'bass-bars'
-    for (const b of [1, 2, 4]) {
-      const opt = document.createElement('option')
-      opt.value = String(b)
-      opt.textContent = b === 1 ? '1 bar' : `${b} bars`
-      barsSel.append(opt)
-    }
-    barsSel.value = String(bass.bars)
-    const recBtn = document.createElement('button')
-    recBtn.className = 'bass-rec'
-    const loopBtn = document.createElement('button')
-    loopBtn.className = 'bass-loop'
-    const clearBtn = document.createElement('button')
-    clearBtn.className = 'bass-clear'
-    clearBtn.textContent = 'CLEAR'
-    controls.append(barsSel, recBtn, loopBtn, clearBtn)
-
-    const timeline = document.createElement('div')
-    timeline.className = 'bass-timeline'
-    const track = document.createElement('div')
-    track.className = 'bass-track'
-    const line = document.createElement('div')
-    line.className = 'bass-line'
-    track.append(line)
-    const phaseEl = document.createElement('div')
-    phaseEl.className = 'bass-phase'
-    phaseEl.textContent = 'nothing recorded'
-    timeline.append(track, phaseEl)
+    ui.className = 'instrument accent-bass bass'
+    const { controls, barsSel, recBtn, loopBtn, clearBtn } = buildLooperControls('bass', bass.bars)
+    const { timeline, track, line, phaseEl } = buildLooperTimeline('bass')
 
     // keyboard: high octave on the top row, low on the bottom (E1 at the
     // lower left — the natural playing position for a thumb)
     const keys = document.createElement('div')
-    keys.className = 'bass-keys'
+    keys.className = 'play-grid bass-keys'
     const keyEls: HTMLElement[] = []
     const order = [...Array(BASS_KEY_LABELS.length).keys()]
     for (const i of [...order.slice(5), ...order.slice(0, 5)]) {
       const key = document.createElement('div')
-      key.className = 'bass-key'
+      key.className = 'play-tile bass-key'
       key.textContent = BASS_KEY_LABELS[i]
       key.dataset.pitch = String(i)
       keys.append(key)
       keyEls[i] = key
     }
-    const countdownEl = document.createElement('div')
-    countdownEl.className = 'bass-countdown'
+    const countdownEl = buildCountdown('bass')
     ui.append(controls, timeline, keys, countdownEl)
     root.append(ui)
 
@@ -884,24 +795,10 @@ const bassInstrument: PhoneInstrument = {
 
     const rebuildBlocks = (sig: string) => {
       blocksSig = sig
-      for (const el of [...track.querySelectorAll('.bass-note, .bass-beat, .bass-barline')]) {
-        el.remove()
-      }
+      for (const el of [...track.querySelectorAll('.bass-note')]) el.remove()
       const bars = bass.viewBars()
       const steps = bars * 16
-      for (let b = 1; b < bars; b++) {
-        const el = document.createElement('div')
-        el.className = 'bass-barline'
-        el.style.left = `${(b / bars) * 100}%`
-        track.append(el)
-      }
-      for (let b = 1; b < steps; b++) {
-        if (b % 16 === 0) continue // bar lines are stronger
-        const el = document.createElement('div')
-        el.className = 'bass-beat'
-        el.style.left = `${(b / steps) * 100}%`
-        track.append(el)
-      }
+      drawLooperGrid(track, bars)
       // pitch rows: high on top, like the keyboard below
       const rows = BASS_KEY_LABELS.length
       for (const [step, pitch, len] of bass.patternNotes()) {
@@ -1039,7 +936,10 @@ const bassInstrument: PhoneInstrument = {
     if (!hasTouchscreen()) {
       window.addEventListener('keydown', onKeyHit)
       window.addEventListener('keyup', onKeyLift)
-      removeKeyHint = mountKeyHint('keys play: Z X C V B (low) · Q W E R T (high)')
+      removeKeyHint = mountKeyCues(
+        keyEls.map((el, i) => [el, BASS_KEYS[i]] as const),
+        'press the key on a pitch to play it',
+      )
     }
     render()
 
@@ -1110,72 +1010,28 @@ const shakerInstrument: PhoneInstrument = {
 
     const style = document.createElement('style')
     style.textContent = `
-      .shaker { position: absolute; inset: 0; display: flex; flex-direction: column;
-        padding-top: 52px; z-index: 1; touch-action: none; user-select: none;
-        -webkit-user-select: none; transition: background 90ms linear; }
-      .shaker.flash { background: #314159; }
-      .shaker-timeline { padding: 0 12px; }
-      .shaker-track { position: relative; height: 64px; background: #161616;
-        border: 1px solid #333; border-radius: 8px; overflow: hidden; }
-      .shaker-envbar { position: absolute; bottom: 0; background: #8bd; }
-      .shaker-beat { position: absolute; top: 0; bottom: 0; width: 1px;
-        background: #262626; }
-      .shaker-barline { position: absolute; top: 0; bottom: 0; width: 2px;
-        background: #3a3a3a; }
-      .shaker-line { position: absolute; top: 0; bottom: 0; width: 2px;
-        background: #fff; z-index: 2; display: none; }
-      .shaker-phase { font-size: 12px; color: #8cf; padding: 4px 2px; min-height: 20px; }
-      .shaker-countdown { position: absolute; top: 50%; left: 50%;
-        transform: translate(-50%, -50%); font-size: 96px; font-weight: bold;
-        color: #fff; z-index: 3; display: none; pointer-events: none;
-        font-variant-numeric: tabular-nums; text-shadow: 0 2px 16px rgba(0,0,0,0.8); }
-      .shaker-trace { flex: 1; margin: 0 12px 12px; background: #161616;
-        border: 1px solid #333; border-radius: 8px; width: calc(100% - 24px); }
+      .shaker { touch-action: none; user-select: none; -webkit-user-select: none;
+        transition: background 90ms linear; }
+      .shaker.flash { background: color-mix(in srgb, var(--accent) 22%, var(--bg)); }
+      .shaker-track { height: 64px; cursor: default; }
+      .shaker-envbar { position: absolute; bottom: 0; background: var(--accent); }
+      .shaker-trace { flex: 1; min-height: 0; margin: 0 var(--edge) var(--edge);
+        width: calc(100% - 2 * var(--edge)); }
     `
     document.head.append(style)
 
     const ui = document.createElement('div')
-    ui.className = 'shaker'
-
-    const controls = document.createElement('div')
-    controls.className = 'looper-controls shaker-controls'
-    const barsSel = document.createElement('select')
-    barsSel.className = 'shaker-bars'
-    for (const b of [1, 2, 4]) {
-      const opt = document.createElement('option')
-      opt.value = String(b)
-      opt.textContent = b === 1 ? '1 bar' : `${b} bars`
-      barsSel.append(opt)
-    }
-    barsSel.value = String(shaker.bars)
-    const recBtn = document.createElement('button')
-    recBtn.className = 'shaker-rec'
-    const loopBtn = document.createElement('button')
-    loopBtn.className = 'shaker-loop'
-    const clearBtn = document.createElement('button')
-    clearBtn.className = 'shaker-clear'
-    clearBtn.textContent = 'CLEAR'
-    controls.append(barsSel, recBtn, loopBtn, clearBtn)
+    ui.className = 'instrument accent-shaker shaker'
+    const { controls, barsSel, recBtn, loopBtn, clearBtn } = buildLooperControls('shaker', shaker.bars)
 
     // loop envelope strip: one bar per 16th step (height = the recorded
     // energy), the playhead sweeping the window during rec/loop
-    const timeline = document.createElement('div')
-    timeline.className = 'shaker-timeline'
-    const track = document.createElement('div')
-    track.className = 'shaker-track'
-    const line = document.createElement('div')
-    line.className = 'shaker-line'
-    track.append(line)
-    const phaseEl = document.createElement('div')
-    phaseEl.className = 'shaker-phase'
-    phaseEl.textContent = 'nothing recorded'
-    timeline.append(track, phaseEl)
+    const { timeline, track, line, phaseEl } = buildLooperTimeline('shaker')
 
     // scrolling live energy trace, ~2 s window
     const canvas = document.createElement('canvas')
-    canvas.className = 'shaker-trace'
-    const countdownEl = document.createElement('div')
-    countdownEl.className = 'shaker-countdown'
+    canvas.className = 'surface shaker-trace'
+    const countdownEl = buildCountdown('shaker')
     ui.append(controls, timeline, canvas, countdownEl)
     root.append(ui)
 
@@ -1200,23 +1056,9 @@ const shakerInstrument: PhoneInstrument = {
     let barEls: HTMLElement[] = []
     let barsSig = ''
     const rebuildBars = (steps: number) => {
-      for (const el of [...track.querySelectorAll('.shaker-envbar, .shaker-beat, .shaker-barline')]) {
-        el.remove()
-      }
+      for (const el of [...track.querySelectorAll('.shaker-envbar')]) el.remove()
       barEls = []
-      for (let b = 1; b < steps / 16; b++) {
-        const el = document.createElement('div')
-        el.className = 'shaker-barline'
-        el.style.left = `${(b / (steps / 16)) * 100}%`
-        track.append(el)
-      }
-      for (let s = 1; s < steps; s++) {
-        if (s % 16 === 0) continue // bar lines are stronger
-        const el = document.createElement('div')
-        el.className = 'shaker-beat'
-        el.style.left = `${(s / steps) * 100}%`
-        track.append(el)
-      }
+      drawLooperGrid(track, steps / 16)
       for (let s = 0; s < steps; s++) {
         const el = document.createElement('div')
         el.className = 'shaker-envbar'
@@ -1230,6 +1072,7 @@ const shakerInstrument: PhoneInstrument = {
     // live trace ring: [t, energy] pairs, trimmed to the window
     const TRACE_MS = 2000
     const trace: [number, number][] = []
+    const traceColor = cssVar(ui, '--accent')
     const drawTrace = () => {
       const r = canvas.getBoundingClientRect()
       const w = Math.max(1, Math.floor(r.width))
@@ -1246,7 +1089,7 @@ const shakerInstrument: PhoneInstrument = {
       const tStart = tEnd - TRACE_MS
       ctx.beginPath()
       ctx.lineWidth = 2
-      ctx.strokeStyle = '#8bd'
+      ctx.strokeStyle = traceColor
       let started = false
       for (const [t, e] of trace) {
         const x = ((t - tStart) / TRACE_MS) * w
@@ -1388,7 +1231,7 @@ const shakerInstrument: PhoneInstrument = {
     let removeKeyHint: (() => void) | null = null
     if (!hasTouchscreen()) {
       window.addEventListener('keydown', onKeyShake)
-      removeKeyHint = mountKeyHint('SPACE shakes')
+      removeKeyHint = mountKeyCues([], keycap(SHAKER_KEY), 'shakes')
     }
     render()
 

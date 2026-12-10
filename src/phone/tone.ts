@@ -151,39 +151,22 @@ export function mountTonePanel(root: HTMLElement, io: ToneIO): { tone: Tone; pan
   style.textContent = `
     /* the band between the looper bar and the play area — exactly where
        the gate timeline lives (the pad mount swaps the two views) */
-    .tone-panel { position: absolute; top: 94px; left: 12px; right: 12px;
-      bottom: calc(100% - 240px);
-      background: #121212; border: 1px solid #333; border-radius: 8px; z-index: 3;
+    .tone-panel { position: absolute; top: var(--band-top); left: var(--edge); right: var(--edge);
+      bottom: calc(100% - var(--play-top) + var(--gap)); z-index: 3;
       display: none; flex-direction: column; justify-content: space-evenly;
-      padding: 8px; }
+      gap: var(--gap); padding: var(--gap); }
     .tone-panel.open { display: flex; }
-    .tone-row { display: flex; gap: 10px; justify-content: space-around; }
+    .tone-row { display: flex; gap: var(--gap); justify-content: space-around; }
     .tone-knob { flex: 1; max-width: 84px; text-align: center; touch-action: none;
       user-select: none; -webkit-user-select: none; }
-    .tone-dial { position: relative; width: 56px; height: 56px; margin: 0 auto;
-      border-radius: 50%; border: 3px solid #0a0a0a;
-      background: radial-gradient(circle at 35% 30%, #4d4d4d, #191919 65%);
-      box-shadow: 0 4px 8px rgba(0,0,0,.55), inset 0 2px 3px rgba(255,255,255,.18); }
-    .tone-ind { position: absolute; left: 50%; top: 4px; width: 4px; height: 11px;
-      margin-left: -2px; border-radius: 3px; background: #f5f5f5;
-      transform-origin: 50% 24px; box-shadow: 0 0 2px #000; }
-    .tone-val { position: absolute; inset: 0; display: flex; align-items: center;
-      justify-content: center; font-size: 9px; color: #bf8; padding-top: 6px;
-      font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000;
-      pointer-events: none; }
-    .tone-name { font-size: 11px; color: #bbb; margin-top: 3px; }
-    .tone-select { flex: 1; max-width: 150px; height: 34px; padding: 0 8px;
-      font-size: 13px; color: #ddd; background: #262626;
-      border: 1px solid #3a3a3a; border-radius: 8px; text-align: center; }
-    .tone-switch { flex: 1; max-width: 150px; height: 34px; padding: 0;
-      font-size: 13px; color: #ddd; background: #262626;
-      border: 1px solid #3a3a3a; border-radius: 8px; }
-    .tone-switch.on { color: #111; background: #35d0dd; border-color: #35d0dd; }
+    .tone-dial { --size: 52px; }
+    .tone-name { margin-top: 3px; }
+    .tone-select, .tone-switch { flex: 1; max-width: 150px; text-align: center; }
   `
   document.head.append(style)
 
   const ui = document.createElement('div')
-  ui.className = 'tone-panel'
+  ui.className = 'tone-panel surface accent-pad'
   root.append(ui)
 
   // stepped controls and the scale switch in one row
@@ -192,7 +175,7 @@ export function mountTonePanel(root: HTMLElement, io: ToneIO): { tone: Tone; pan
   for (const knob of PAD_TONE) {
     if (knob.kind === 'select') {
       const sel = document.createElement('select')
-      sel.className = 'tone-select'
+      sel.className = 'ctl tone-select'
       sel.dataset.knob = knob.id
       for (const opt of knob.options ?? []) {
         const o = document.createElement('option')
@@ -207,7 +190,7 @@ export function mountTonePanel(root: HTMLElement, io: ToneIO): { tone: Tone; pan
       selectsRow.append(sel)
     } else if (knob.kind === 'toggle') {
       const btn = document.createElement('button')
-      btn.className = 'tone-switch'
+      btn.className = 'ctl tone-switch'
       btn.dataset.knob = knob.id
       btn.textContent = knob.label
       btn.addEventListener('click', () => {
@@ -229,14 +212,14 @@ export function mountTonePanel(root: HTMLElement, io: ToneIO): { tone: Tone; pan
     el.className = 'tone-knob'
     el.dataset.knob = knob.id
     const dial = document.createElement('div')
-    dial.className = 'tone-dial'
+    dial.className = 'dial tone-dial'
     const ind = document.createElement('div')
-    ind.className = 'tone-ind'
+    ind.className = 'dial-ind tone-ind'
     const val = document.createElement('div')
-    val.className = 'tone-val'
+    val.className = 'dial-val tone-val'
     dial.append(ind, val)
     const name = document.createElement('div')
-    name.className = 'tone-name'
+    name.className = 'dial-name tone-name'
     name.textContent = knob.label
     el.append(dial, name)
     inds.set(knob.id, ind)
