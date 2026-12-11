@@ -43,7 +43,7 @@ phone accepts the warning once; without it the shaker falls back to taps.
 ## Production
 
 ```
-pnpm build           # dist/ (entries: host, play)
+pnpm build           # dist/ (entries: index, host, play)
 pnpm start           # serve.ts: dist/ + /sig on :3001
 ```
 

@@ -17,8 +17,10 @@ hub logic lives in the host tab, NOT on the server.
 
 ## Project layout
 
-- `host.html`, `play.html` — vite entry pages (root, kept there for clean
-  `/host`, `/play` URLs)
+- `index.html`, `host.html`, `play.html` — vite entry pages (root, kept
+  there for clean `/`, `/host`, `/play` URLs); `index.html` is the static
+  home page (what it is, how to play) whose "Host A Jam" button opens
+  `/host`
 - `src/server/signaling.ts` — stateless signaling (`attachSignaling`:
   WS on `/sig`, attached to any node HTTP server — the vite dev server
   via the plugin in `vite.config.ts`, the production server below)
@@ -101,7 +103,7 @@ nix-shell:
 ```sh
 nix-shell shell.nix --run 'pnpm install'
 nix-shell shell.nix --run 'pnpm check'    # tsc --noEmit, must be clean
-nix-shell shell.nix --run 'pnpm build'    # vite → dist/ (inputs host/play)
+nix-shell shell.nix --run 'pnpm build'    # vite → dist/ (inputs index/host/play)
 nix-shell shell.nix --run 'pnpm run dev'  # vite --host (5173), signaling on its /sig
 nix-shell shell.nix --run 'pnpm start'    # serve.ts: dist/ + /sig on :3001 (prod)
 ```
