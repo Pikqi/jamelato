@@ -619,6 +619,12 @@ try {
   // must not undo a pick made after it — the shaker must stay mounted
   // once its own hello's welcome has arrived ---
   await phone.evalJs('document.querySelector("#back").click()')
+  const shakerCard = await phone.evalJs(`(() => {
+    const card = document.querySelector('.picker-card[data-instrument="shaker"]')
+    return { hidden: card.hidden, shown: card.getClientRects().length > 0, bass: document.querySelector('.picker-card[data-instrument="bass"]').getClientRects().length > 0 }
+  })()`)
+  check('phone: the shaker card is hidden in the picker (the others show)', shakerCard.hidden && !shakerCard.shown && shakerCard.bass, JSON.stringify(shakerCard))
+  // the hidden card still routes a pick (dev/e2e path)
   await phone.evalJs(`document.querySelector('.picker-card[data-instrument="shaker"]').click()`)
   await sleep(800)
   const corr2 = await phone.evalJs(`(() => ({

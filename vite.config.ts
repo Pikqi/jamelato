@@ -13,11 +13,6 @@ const signaling = (): Plugin => ({
   apply: 'serve',
   configureServer(server) {
     if (server.httpServer) attachSignaling(server.httpServer)
-    // `/` serves the host page, as in serve.ts.
-    server.middlewares.use((req, _res, next) => {
-      if (req.url === '/' || req.url?.startsWith('/?')) req.url = '/host.html' + req.url.slice(1)
-      next()
-    })
   },
 })
 
