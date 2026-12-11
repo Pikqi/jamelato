@@ -6,7 +6,7 @@
 // pedal the PLAYER owns this state: each pad player shapes their own
 // synth, and the pad's snapshot re-declares it on every link-up.
 
-import type { DialKnob } from './pedal.ts'
+import { clampPedalValue, type DialKnob } from './pedal.ts'
 
 /** Oscillator type by `wave` value — index into WAVE_OPTIONS. */
 export const WAVE_OSC_TYPES: readonly string[] = ['sawtooth', 'square', 'triangle', 'sine']
@@ -24,7 +24,8 @@ export const TONE_GROUPS: readonly { id: ToneGroup; label: string }[] = [
 export interface ToneKnob extends DialKnob {
   /** drag: continuous knob; select: stepped options; toggle: 0/1 switch. */
   kind: 'drag' | 'select' | 'toggle'
-  group: ToneGroup
+  /** The panel page (a `SynthSpec.groups` id). */
+  group: string
   /** kind 'select' only: the stepped values with their UI labels. */
   options?: readonly { value: number; label: string }[]
 }
@@ -183,12 +184,36 @@ export const PAD_PRESETS: readonly TonePreset[] = [
   },
 ]
 
+/** A player-owned synth's tone controls: the knob registry, its panel
+ *  pages and presets, and the `param` id the phone sends them under. The
+ *  phone panel (src/phone/tone.ts) is built from it — the pad and the
+ *  piano (src/shared/pianosynth.ts) each declare one. */
+export interface SynthSpec {
+  paramId: string
+  knobs: readonly ToneKnob[]
+  groups: readonly { id: string; label: string }[]
+  presets: readonly TonePreset[]
+  /** The instrument's accent class for the panel. */
+  accent: string
+  /** The knob a play-area axis drives in place of its dial, if any. */
+  axisKnob?: (values: ToneState) => string | undefined
+}
+
+export const PAD_SYNTH: SynthSpec = {
+  paramId: 'tone',
+  knobs: PAD_TONE,
+  groups: TONE_GROUPS,
+  presets: PAD_PRESETS,
+  accent: 'accent-pad',
+  axisKnob: (values) => Y_AXIS_KNOB[values.yAxis],
+}
+
 /** A preset's complete tone state (defaults + the preset's values). */
-export function presetTone(id: string): ToneState | undefined {
-  const p = PAD_PRESETS.find((x) => x.id === id)
+export function presetTone(id: string, spec: SynthSpec = PAD_SYNTH): ToneState | undefined {
+  const p = spec.presets.find((x) => x.id === id)
   if (!p) return undefined
-  const state = defaultPadTone()
-  applyToneValues(state, p.values as Record<string, number>)
+  const state = defaultTone(spec.knobs)
+  applyToneValues(state, p.values as Record<string, number>, spec.knobs)
   return state
 }
 
@@ -198,22 +223,27 @@ export function padToneKnob(id: string): ToneKnob | undefined {
 
 export type ToneState = Record<string, number>
 
-export function defaultPadTone(): ToneState {
+export function defaultTone(knobs: readonly ToneKnob[]): ToneState {
   const state: ToneState = {}
-  for (const k of PAD_TONE) state[k.id] = k.default
+  for (const k of knobs) state[k.id] = k.default
   return state
 }
 
-/** Applies incoming `values` onto the state: only known knob ids, clamped —
- *  a hostile or buggy peer must not wedge the engine. */
-export function applyToneValues(state: ToneState, values: Record<string, number>): void {
-  for (const k of PAD_TONE) {
+export function defaultPadTone(): ToneState {
+  return defaultTone(PAD_TONE)
+}
+
+/** Applies incoming `values` onto the state: only known knob ids, clamped
+ *  (and snapped to `step`) — a hostile or buggy peer must not wedge the
+ *  engine. */
+export function applyToneValues(state: ToneState, values: Record<string, number>, knobs: readonly ToneKnob[] = PAD_TONE): void {
+  for (const k of knobs) {
     const v = values[k.id]
     if (typeof v === 'number') {
       state[k.id] =
         k.kind === 'select'
           ? k.options?.find((o) => o.value === v)?.value ?? k.default
-          : Math.min(k.max, Math.max(k.min, v))
+          : clampPedalValue(k, v)
     }
   }
 }

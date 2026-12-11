@@ -12,7 +12,10 @@
 //     on the AudioContext clock (the bass scheme: tick/lookahead/late
 //     grace, same-run edits keep the cursor); an ARP note runs its
 //     arpeggio over its whole length
-// A bye drops the player's loop and arp settings.
+// The voice is shaped by the player's tone (src/shared/pianosynth.ts, the
+// `pianotone` param): RATIO, BODY, WAVE and DETUNE re-shape held chords
+// live; the rest shape new notes, and RELEASE is read at the release.
+// A bye drops the player's loop, arp and tone settings.
 
 import type { BassLoopMsg, ChordLoopMsg, DrumLoopMsg, GateLoopMsg, ParamMsg, ShakeLoopMsg } from '../shared/protocol.ts'
 import type { InstrumentEngine } from './instruments.ts'
@@ -21,6 +24,8 @@ import { CHORDS, xToChord } from '../shared/piano.ts'
 import { midiToFreq } from '../shared/bass.ts'
 import { ARP_PARAM_ID, DEFAULT_ARP, arpFromValues, arpIndex, arpTones, type ArpSettings } from '../shared/arp.ts'
 import { BAR_STEPS } from '../shared/tempo.ts'
+import { applyToneValues, defaultTone, type ToneState } from '../shared/padsynth.ts'
+import { PIANO_TONE, PIANO_TONE_PARAM, PIANO_WAVES } from '../shared/pianosynth.ts'
 import { Transport } from './transport.ts'
 
 const TICK_MS = 60
@@ -29,11 +34,12 @@ const LOOKAHEAD_SEC = 0.15
 const LATE_GRACE_SEC = 0.05
 /** Sanity cap for a pattern — a buggy phone must not wedge the host. */
 const MAX_HITS = 4096
-/** Envelope (seconds): a fast attack, a decay towards a sustain level. */
-const ATTACK_SEC = 0.005
-const DECAY_TAU = 0.4
-const SUSTAIN = 0.35
-const RELEASE_SEC = 0.25
+/** Carrier level per `wave` — the harmonic-rich waves are louder. */
+const WAVE_GAIN = [1, 0.9, 0.45, 0.5]
+/** The tine's peak at TINE 100%. */
+const TINE_GAIN = 0.2
+/** Smoothing for live changes on held chords (time constant, s). */
+const SMOOTH = 0.03
 /** Per-note peak; a single arp note is a bit louder than a chord note. */
 const CHORD_NOTE_GAIN = 0.12
 const ARP_NOTE_GAIN = 0.18
@@ -42,7 +48,11 @@ const ARP_GATE = 0.9
 
 interface VoiceNodes {
   amp: GainNode
+  /** Carrier level (WAVE_GAIN) — re-set when WAVE changes. */
+  level: GainNode
   oscs: OscillatorNode[]
+  /** Per chord note: the parts a live tone change re-shapes. */
+  notes: { freq: number; carrier: OscillatorNode; mod: OscillatorNode; depth: GainNode; spread: number }[]
 }
 
 /** One held tile. `nodes` is the held chord (CHORD mode); an ARP tile
@@ -76,6 +86,7 @@ export class Piano implements InstrumentEngine {
   private readonly transport: Transport
   private readonly loops = new Map<string, Loop>()
   private readonly arps = new Map<string, ArpSettings>()
+  private readonly tones = new Map<string, ToneState>()
   /** Held tiles: `${playerId}:${noteId}`. */
   private readonly voices = new Map<string, LiveVoice>()
   private readonly rnd: () => number
@@ -110,9 +121,37 @@ export class Piano implements InstrumentEngine {
     return this.arps.get(playerId) ?? DEFAULT_ARP
   }
 
+  /** The player's tone settings (defaults until the phone sends them). */
+  toneOf(playerId: string): ToneState {
+    let tone = this.tones.get(playerId)
+    if (!tone) {
+      tone = defaultTone(PIANO_TONE)
+      this.tones.set(playerId, tone)
+    }
+    return tone
+  }
+
   setParam(playerId: string, msg: ParamMsg): void {
-    if (msg.id !== ARP_PARAM_ID) return
-    this.arps.set(playerId, arpFromValues(msg.values, this.arpOf(playerId)))
+    if (msg.id === ARP_PARAM_ID) {
+      this.arps.set(playerId, arpFromValues(msg.values, this.arpOf(playerId)))
+      return
+    }
+    if (msg.id !== PIANO_TONE_PARAM) return
+    const tone = this.toneOf(playerId)
+    applyToneValues(tone, msg.values, PIANO_TONE)
+    const ctx = this.audio.ensure()
+    if (!ctx) return
+    const now = ctx.currentTime
+    for (const voice of this.voices.values()) {
+      if (voice.playerId !== playerId || !voice.nodes) continue
+      voice.nodes.level.gain.setTargetAtTime(WAVE_GAIN[tone.wave] ?? 1, now, SMOOTH)
+      for (const n of voice.nodes.notes) {
+        n.carrier.type = PIANO_WAVES[tone.wave] ?? 'sine'
+        n.carrier.detune.setTargetAtTime(n.spread * tone.detune, now, SMOOTH)
+        n.mod.frequency.setTargetAtTime(n.freq * tone.ratio, now, SMOOTH)
+        n.depth.gain.setTargetAtTime(n.freq * tone.body, now, SMOOTH)
+      }
+    }
   }
 
   // --- free play (polyphonic: one voice per held tile) ---
@@ -136,7 +175,7 @@ export class Piano implements InstrumentEngine {
     voice.arp = { nextStep: (Math.floor(step / arp.rate) + 1) * arp.rate, i: 1, prev: null }
     const first = this.arpNote(arp, chord, 0, null)
     voice.arp.prev = first.index
-    if (ctx) this.buildVoice(playerId, [first.midi], ARP_NOTE_GAIN, now, this.arpGateSec(arp.rate))
+    if (ctx) this.buildVoice(playerId, [first.midi], ARP_NOTE_GAIN, now, this.arpGateSec(arp.rate), first.index)
   }
 
   /** The phone UI sends no moves; a move onto another chord re-triggers. */
@@ -156,6 +195,7 @@ export class Piano implements InstrumentEngine {
       for (const key of [...this.voices.keys()]) this.stopVoice(key)
       this.loops.clear()
       this.arps.clear()
+      this.tones.clear()
       return
     }
     const prefix = `${playerId}:`
@@ -164,6 +204,7 @@ export class Piano implements InstrumentEngine {
     }
     this.loops.delete(playerId)
     this.arps.delete(playerId)
+    this.tones.delete(playerId)
   }
 
   /** A held chord releases; an arp just stops adding notes (the one
@@ -173,7 +214,7 @@ export class Piano implements InstrumentEngine {
     if (!voice) return
     this.voices.delete(key)
     const ctx = this.audio.ensure()
-    if (ctx && voice.nodes) this.fadeOut(voice.nodes, ctx.currentTime)
+    if (ctx && voice.nodes) this.fadeOut(voice.nodes, ctx.currentTime, this.toneOf(voice.playerId).release)
   }
 
   // --- the recorded line ---
@@ -222,6 +263,7 @@ export class Piano implements InstrumentEngine {
     played: number
     notes: [number, number, number][]
     arp: ArpSettings
+    tone: ToneState
   } {
     const lp = this.loopOf(playerId)
     const notes: [number, number, number][] = []
@@ -233,6 +275,7 @@ export class Piano implements InstrumentEngine {
       played: lp.played,
       notes,
       arp: this.arpOf(playerId),
+      tone: { ...this.toneOf(playerId) },
     }
   }
 
@@ -287,7 +330,7 @@ export class Piano implements InstrumentEngine {
         const t = this.ctxTimeOf(cur.nextStep, ctx, wall)
         if (running && t >= late) {
           const note = this.arpNote(arp, voice.chord, cur.i, cur.prev)
-          this.buildVoice(playerId, [note.midi], ARP_NOTE_GAIN, t, this.arpGateSec(arp.rate))
+          this.buildVoice(playerId, [note.midi], ARP_NOTE_GAIN, t, this.arpGateSec(arp.rate), note.index)
           cur.prev = note.index
           cur.i++
         }
@@ -313,7 +356,7 @@ export class Piano implements InstrumentEngine {
       const note = this.arpNote(arp, chord, offset / arp.rate, lp.prevArp)
       lp.prevArp = note.index
       const span = Math.min(arp.rate, start + len - step)
-      this.buildVoice(playerId, [note.midi], ARP_NOTE_GAIN, t, span * stepSec * ARP_GATE)
+      this.buildVoice(playerId, [note.midi], ARP_NOTE_GAIN, t, span * stepSec * ARP_GATE, note.index)
       lp.played++
       return
     }
@@ -331,55 +374,74 @@ export class Piano implements InstrumentEngine {
 
   // --- the synth voice ---
 
-  /** FM e-piano: per note a sine carrier whose frequency a ratio-1 sine
-   *  modulates (the index decays from bright to mellow) plus a short
-   *  ratio-14 "tine" click; all notes share one amp envelope into the
-   *  player's channel (mute/solo point). `dur` null = held (released by
-   *  fadeOut); a number schedules the whole envelope including release. */
-  private buildVoice(playerId: string, notes: readonly number[], peak: number, at: number, dur: number | null): VoiceNodes {
+  /** FM e-piano under the player's tone: per note a carrier (WAVE) whose
+   *  frequency a sine at RATIO × the note modulates — the index falls
+   *  from BRIGHT to BODY with FM DEC — plus a short sine "tine" click at
+   *  PITCH × the note; all notes share one amp envelope (ATTACK, DECAY
+   *  towards SUSTAIN) into the player's channel (mute/solo point). DETUNE
+   *  spreads the notes alternately up and down by voicing index
+   *  (`spreadFrom` offsets it — an arp note's index in its tones). `dur`
+   *  null = held (released by fadeOut); a number schedules the whole
+   *  envelope including release. */
+  private buildVoice(
+    playerId: string,
+    midis: readonly number[],
+    peak: number,
+    at: number,
+    dur: number | null,
+    spreadFrom = 0,
+  ): VoiceNodes {
     const ctx = this.audio.ensure()!
+    const tone = this.toneOf(playerId)
     const out = this.audio.channel(playerId)
     const amp = ctx.createGain()
     amp.gain.setValueAtTime(0, at)
-    amp.gain.linearRampToValueAtTime(peak, at + ATTACK_SEC)
-    amp.gain.setTargetAtTime(peak * SUSTAIN, at + ATTACK_SEC, DECAY_TAU)
-    if (dur !== null) amp.gain.setTargetAtTime(0, at + dur, RELEASE_SEC / 3)
+    amp.gain.linearRampToValueAtTime(peak, at + tone.attack)
+    amp.gain.setTargetAtTime(peak * tone.sustain, at + tone.attack, tone.decay)
+    if (dur !== null) amp.gain.setTargetAtTime(0, at + dur, tone.release / 3)
     if (out) amp.connect(out)
+    const level = ctx.createGain()
+    level.gain.value = WAVE_GAIN[tone.wave] ?? 1
+    level.connect(amp)
     const oscs: OscillatorNode[] = []
-    for (const midi of notes) {
-      const f = midiToFreq(midi)
+    const notes: VoiceNodes['notes'] = []
+    midis.forEach((midi, i) => {
+      const f = midiToFreq(midi + 12 * tone.octave)
+      const spread = (spreadFrom + i) % 2 === 0 ? 0.5 : -0.5
       const carrier = ctx.createOscillator()
-      carrier.type = 'sine'
+      carrier.type = PIANO_WAVES[tone.wave] ?? 'sine'
       carrier.frequency.value = f
+      carrier.detune.value = spread * tone.detune
       const mod = ctx.createOscillator()
       mod.type = 'sine'
-      mod.frequency.value = f
+      mod.frequency.value = f * tone.ratio
       const depth = ctx.createGain()
-      depth.gain.setValueAtTime(f * 2.5, at)
-      depth.gain.setTargetAtTime(f * 0.3, at, 0.13)
+      depth.gain.setValueAtTime(f * tone.bright, at)
+      depth.gain.setTargetAtTime(f * tone.body, at, tone.fmDecay)
       mod.connect(depth).connect(carrier.frequency)
-      carrier.connect(amp)
+      carrier.connect(level)
       const tine = ctx.createOscillator()
       tine.type = 'sine'
-      tine.frequency.value = f * 14
+      tine.frequency.value = f * tone.tinePitch
       const tineGain = ctx.createGain()
-      tineGain.gain.setValueAtTime(0.05, at)
-      tineGain.gain.setTargetAtTime(0, at, 0.025)
+      tineGain.gain.setValueAtTime(tone.tine * TINE_GAIN, at)
+      tineGain.gain.setTargetAtTime(0, at, tone.tineDecay)
       tine.connect(tineGain).connect(amp)
       oscs.push(carrier, mod, tine)
-    }
-    const stopAt = dur === null ? Number.POSITIVE_INFINITY : at + dur + RELEASE_SEC * 2 + 0.05
+      notes.push({ freq: f, carrier, mod, depth, spread })
+    })
+    const stopAt = dur === null ? Number.POSITIVE_INFINITY : at + dur + tone.release * 2 + 0.05
     for (const osc of oscs) {
       osc.start(at)
       if (Number.isFinite(stopAt)) osc.stop(stopAt)
     }
-    return { amp, oscs }
+    return { amp, level, oscs, notes }
   }
 
   /** Release a held chord and let its oscillators run out. */
-  private fadeOut(voice: VoiceNodes, at: number): void {
-    voice.amp.gain.setTargetAtTime(0, at, RELEASE_SEC / 3)
-    const stopAt = at + RELEASE_SEC * 2 + 0.05
+  private fadeOut(voice: VoiceNodes, at: number, release: number): void {
+    voice.amp.gain.setTargetAtTime(0, at, release / 3)
+    const stopAt = at + release * 2 + 0.05
     for (const osc of voice.oscs) osc.stop(stopAt)
   }
 }

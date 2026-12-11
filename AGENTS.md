@@ -33,7 +33,11 @@ hub logic lives in the host tab, NOT on the server.
   origin), `pedal.ts` (pedal knob registry —
   defined once, iterated by the phone UI, the host engine and the host
   mirror), `padsynth.ts` (pad tone controls — knob registry iterated by
-  the phone panel and the host pad engine, plus the pentatonic quantize),
+  the phone panel and the host pad engine, plus the pentatonic quantize;
+  also the `SynthSpec` contract and the tone state helpers every synth
+  panel shares), `pianosynth.ts` (piano tone controls — the FM e-piano
+  knob registry + presets, iterated by the phone panel and the host
+  piano engine),
   `bass.ts` (bass pitch strip — pentatonic table shared by the
   phone looper and the host engine), `piano.ts` (piano chord set — the
   E minor tiles and voicings shared by the phone and the host engine),
@@ -81,8 +85,9 @@ hub logic lives in the host tab, NOT on the server.
   tap fallback — no DOM),
   `pedal.ts` (pedal knob UI + logic),
   `gate.ts` (pad volume gate: drawing + looper commands, no DOM),
-  `tone.ts` (pad tone controls: values/param messages + panel mount —
-  the logic class has no DOM),
+  `tone.ts` (tone controls over a `SynthSpec` — the pad's and the
+  piano's: values/param messages + panel mount — the logic class has no
+  DOM),
   `haptics.ts` (shared navigator.vibrate pulses: REC arm + loop tick —
   feature-detected, a no-op on iOS Safari),
   `keys.ts` (keyboard bindings for touch-free machines — drums, bass
@@ -335,7 +340,14 @@ stays in the POC repo as a reference.
   (`id: 'arp'`) per pick, re-declared in the snapshot ahead of the loop.
   The host runs every arpeggio on the shared grid — a held ARP tile
   sounds its first note at once, the rest land every `rate` steps; a
-  loop note in ARP mode arpeggiates over its whole length.
+  loop note in ARP mode arpeggiates over its whole length. The piano's
+  TONE (`src/shared/pianosynth.ts`) is the pad tone contract under param
+  id `pianotone`: live updates on events / commit on ctrl, presets in one
+  commit, re-declared first in the snapshot (tone, arp, loop), cached in
+  localStorage. The host keeps it per player: RATIO/BODY/WAVE/DETUNE
+  re-shape held chords, the rest shape new notes, RELEASE is read at the
+  release; a `bye` drops it. The TONE button swaps the timeline for the
+  panel (either/or); the tiles and the ARP row stay live.
 - The drums KIT (`src/shared/drumkits.ts`) is PLAYER-owned state, the
   tone pattern again: a pick sends one `param` commit (`id: 'kit'`,
   `values.kit` = index in `DRUM_KITS` — append kits, never reorder), the

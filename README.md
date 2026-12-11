@@ -107,7 +107,7 @@ e2e-sig/e2e-prod — `HTTP_PORT` — vite — and `CDP_BASE`).
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
   `rtc.ts` (channels, IceQueue, ICE servers), `bus.ts` (PhoneBus + HostBus
   facade), `instruments.ts` (instrument ids), `joinUrl.ts` (phone-reachable
-  join origin), `pedal.ts` (pedal knobs), `padsynth.ts` (pad tone knobs),
+  join origin), `pedal.ts` (pedal knobs), `padsynth.ts` (pad tone knobs), `pianosynth.ts` (piano tone knobs),
   `bass.ts` (bass pitch strip), `piano.ts` (piano chords), `arp.ts`
   (arpeggiator settings + note order), `tempo.ts` (default BPM), `gate.ts` (pad
   volume gate), `wakeLock.ts` (screen wake lock), `names.ts` (player names)
@@ -121,7 +121,7 @@ e2e-sig/e2e-prod — `HTTP_PORT` — vite — and `CDP_BASE`).
   `stats.ts`, `visualizer.ts` (oscilloscope), `mix.ts` (mute/solo)
 - `src/phone/` — `phone.ts`, `pad.ts`, `drums.ts`, `lineLooper.ts` (bass +
   piano looper), `bass.ts`, `piano.ts`, `shaker.ts`,
-  `pedal.ts`, `gate.ts` (gate drawing), `tone.ts` (pad tone panel),
+  `pedal.ts`, `gate.ts` (gate drawing), `tone.ts` (pad + piano tone panel),
   `instruments.ts` (instrument registry)
 - `scripts/` — `e2e-all.mjs` (all e2e suites)
 - `deploy/` — `update.sh` + systemd units (pull-based auto-deploy)

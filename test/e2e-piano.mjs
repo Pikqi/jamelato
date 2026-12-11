@@ -241,6 +241,29 @@ try {
     && document.querySelector('.arp-pattern[data-pattern=updown]').classList.contains('on')`)
   check('ARP row: the phone shows ARP and the picked pattern', arpUi === true)
 
+  // --- TONE: the panel swaps the timeline; a preset reaches the host ---
+  await phone.evalJs('document.querySelector(".piano-tone").click()')
+  const toneUi = await phone.evalJs(`(() => ({
+    open: document.querySelector('.tone-panel.open') !== null,
+    timelineHidden: document.querySelector('.piano-track').offsetParent === null,
+    arpShown: document.querySelector('.arp-controls').offsetParent !== null,
+    tabs: [...document.querySelectorAll('.tone-tab')].map((b) => b.textContent).join(','),
+    presets: [...document.querySelectorAll('.tone-preset')].map((b) => b.textContent).join(','),
+  }))()`)
+  check(
+    'TONE: the panel replaces the timeline, the ARP row stays (4 pages, 5 presets)',
+    toneUi.open === true && toneUi.timelineHidden === true && toneUi.arpShown === true
+      && toneUi.tabs === 'FM,TINE,ENV,VOICE' && toneUi.presets === 'EP,BELL,ORGAN,PLUCK,SYNTH',
+    JSON.stringify(toneUi),
+  )
+  await phone.evalJs('document.querySelector(".tone-preset[data-preset=bell]").click()')
+  const bellHost = await hostPiano(host, 'window.__elato.instruments.get("piano").debugState("p1").tone.ratio === 3.5', 3000)
+  check('TONE: a preset reaches the host as the player\'s piano tone', bellHost === true)
+  await phone.evalJs('document.querySelector(".piano-tone").click()')
+  const toneClosed = await phone.evalJs(`document.querySelector('.tone-panel.open') === null
+    && document.querySelector('.piano-track').offsetParent !== null`)
+  check('TONE: a second press brings the timeline back', toneClosed === true)
+
   // --- timeline: a tap sends the whole line; LOOP plays it as an arp ---
   await phone.evalJs('window.__elato.mounted.editDown(0, 2)')
   await phone.evalJs('window.__elato.mounted.editDrag(7)')
@@ -262,8 +285,9 @@ try {
   const restored = await hostPiano(host, `(() => {
     const s = window.__elato.instruments.get("piano").debugState("p2")
     return s.loopOn === true && JSON.stringify(s.notes) === "[[0,2,8]]" && s.arp.on === true && s.arp.pattern === "updown"
+      && s.tone.ratio === 3.5
   })()`, 10000)
-  check('phone reload: snapshot restores loop and arp on the new peer (p2)', restored === true)
+  check('phone reload: snapshot restores loop, arp and tone on the new peer (p2)', restored === true)
   const uiKept = await pollJs(phone, `document.querySelectorAll('.piano-note').length === 1 && document.querySelector('.arp-mode').textContent === 'ARP'`, 5000)
   check('phone reload: the cached line and ARP mode redraw on the phone', uiKept === true)
 

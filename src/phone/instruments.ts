@@ -30,6 +30,7 @@ import { Piano, type PianoCache } from './piano'
 import { Shaker, type ShakerCache, type ShakerPhase } from './shaker'
 import { mountPedal } from './pedal.ts'
 import { mountTonePanel, type Tone } from './tone.ts'
+import { PIANO_SYNTH } from '../shared/pianosynth.ts'
 import { mountPadViz } from './padViz.ts'
 import {
   BASS_KEYS,
@@ -1037,8 +1038,10 @@ const bassInstrument: PhoneInstrument = {
  *  e-piano chords on the host) over the same REC/LOOP/CLEAR line looper
  *  as the bass — one chord per timeline row, block width = length — plus
  *  the ARP row: CHORD/ARP mode, pattern, rate and octaves, player-owned
- *  settings sent as one commit param per pick. The line and the settings
- *  survive switches and reloads through the localStorage cache. */
+ *  settings sent as one commit param per pick. The TONE button swaps the
+ *  timeline for the synth's tone panel (presets + knobs), the tiles and
+ *  the ARP row stay live. The line and the settings survive switches and
+ *  reloads through the localStorage caches. */
 const PIANO_CACHE_KEY = 'elato-piano-cache'
 
 const pianoCache: { state: PianoCache | null } = { state: loadLineCache<PianoCache>(PIANO_CACHE_KEY) }
@@ -1069,6 +1072,10 @@ const pianoInstrument: PhoneInstrument = {
     ui.className = 'instrument accent-piano piano'
     const { controls, barsSel, recBtn, loopBtn, clearBtn } = buildLooperControls('piano', piano.bars)
     const { timeline, track, line, phaseEl } = buildLooperTimeline('piano')
+    const toneBtn = document.createElement('button')
+    toneBtn.className = 'ctl piano-tone'
+    toneBtn.textContent = 'TONE'
+    controls.append(toneBtn)
 
     // the ARP row: mode toggle, pattern picks, rate, octaves
     const arpRow = document.createElement('div')
@@ -1108,6 +1115,9 @@ const pianoInstrument: PhoneInstrument = {
     const countdownEl = buildCountdown('piano')
     ui.append(controls, timeline, arpRow, keys, countdownEl)
     root.append(ui)
+    // either the tone panel or the timeline — never both
+    const { tone, panel } = mountTonePanel(root, io, { spec: PIANO_SYNTH, before: timeline })
+    piano.attachTone(tone)
 
     const PHASE_TEXT: Record<LinePhase, string> = {
       idle: 'nothing recorded',
@@ -1260,6 +1270,17 @@ const pianoInstrument: PhoneInstrument = {
     }
     const onRate = () => onArpPick({ rate: Number(rateSel.value) })
     const onOctaves = () => onArpPick({ octaves: piano.arp.octaves === 1 ? 2 : 1 })
+    const onTone = () => {
+      if (panel.isOpen()) {
+        panel.close()
+        timeline.style.display = ''
+        toneBtn.classList.remove('on')
+      } else {
+        timeline.style.display = 'none'
+        panel.open()
+        toneBtn.classList.add('on')
+      }
+    }
 
     keys.addEventListener('pointerdown', down)
     track.addEventListener('pointerdown', onTrackDown)
@@ -1276,6 +1297,7 @@ const pianoInstrument: PhoneInstrument = {
     for (const btn of patternBtns) btn.addEventListener('click', onPattern)
     rateSel.addEventListener('change', onRate)
     octBtn.addEventListener('click', onOctaves)
+    toneBtn.addEventListener('click', onTone)
     // keyboard (touch-free machines): keys ride the same hit/lift flow
     // as a finger — a synthetic pointer id no touch can reach
     const onKeyHit = (e: KeyboardEvent) => {
@@ -1325,6 +1347,8 @@ const pianoInstrument: PhoneInstrument = {
         for (const btn of patternBtns) btn.removeEventListener('click', onPattern)
         rateSel.removeEventListener('change', onRate)
         octBtn.removeEventListener('click', onOctaves)
+        toneBtn.removeEventListener('click', onTone)
+        panel.destroy()
         window.removeEventListener('keydown', onKeyHit)
         window.removeEventListener('keyup', onKeyLift)
         removeKeyHint?.()

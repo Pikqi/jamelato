@@ -10,6 +10,9 @@ import { Transport } from '../src/host/transport.ts'
 import { FakeContext, fakeAudioHost, tick, type FakeNode } from './fakeAudio.ts'
 import { midiToFreq } from '../src/shared/bass.ts'
 import type { ChordLoopMsg, NoteMsg, ParamMsg } from '../src/shared/protocol.ts'
+import { Tone } from '../src/phone/tone.ts'
+import { PIANO_PRESETS, PIANO_SYNTH, PIANO_TONE, PIANO_TONE_GROUPS } from '../src/shared/pianosynth.ts'
+import { defaultTone, presetTone } from '../src/shared/padsynth.ts'
 
 let pass = 0
 const fail: string[] = []
@@ -202,6 +205,79 @@ const hz = (midis: number[]) => midis.map((m) => Math.round(midiToFreq(m) * 100)
   eq('noteOn without ctx still registers the held id', [engine.hasVoice('p1', '7'), engine.activeIds('p1')], [true, ['7']])
   engine.noteOff('p1', '7')
   eq('noteOff clears the held id', engine.hasVoice('p1', '7'), false)
+}
+
+// --- the piano tone: registry, phone Tone over PIANO_SYNTH, snapshot ---
+
+{
+  eq('every piano knob sits on a page', PIANO_TONE.every((k) => PIANO_TONE_GROUPS.some((g) => g.id === k.group)), true)
+  eq('every page has a knob', PIANO_TONE_GROUPS.every((g) => PIANO_TONE.some((k) => k.group === g.id)), true)
+  eq('the EP preset is the defaults', presetTone('ep', PIANO_SYNTH), defaultTone(PIANO_TONE))
+  for (const p of PIANO_PRESETS) {
+    eq(`preset ${p.id} uses known ids`, Object.keys(p.values).every((id) => PIANO_TONE.some((k) => k.id === id)), true)
+  }
+
+  const out: ParamMsg[] = []
+  const tone = new Tone({ send: (m) => out.push(m), now: () => 1 }, undefined, PIANO_SYNTH)
+  tone.turn('bright', 99, true)
+  eq('a piano knob turn rides the pianotone param, clamped', [out[0].id, out[0].values], ['pianotone', { bright: 8 }])
+  tone.turn('tinePitch', 9.4, true)
+  eq('a stepped knob snaps', tone.value('tinePitch'), 9)
+  tone.set('ratio', 3.3)
+  eq('RATIO snaps to its nearest option', tone.value('ratio'), 3.5)
+  tone.applyPreset('bell')
+  eq('a preset sends the whole state in one commit', [out.at(-1)!.commit, Object.keys(out.at(-1)!.values).length], [true, PIANO_TONE.length])
+  eq('an unknown pad preset is not a piano preset', tone.applyPreset('wobble'), false)
+
+  const p = new Piano(io)
+  p.attachTone(tone)
+  eq('snapshot: tone, arp, then nothing (no line)', p.snapshot().map((m) => (m.type === 'param' ? m.id : m.type)), ['pianotone', 'arp'])
+}
+
+// --- the host voice under the player's tone ---
+
+{
+  const ctx = new FakeContext()
+  const engine = new HostPiano(fakeAudioHost(ctx), new Transport(() => 1000), () => 0)
+  const tone = (values: Record<string, number>) =>
+    engine.setParam('p1', { type: 'param', id: 'pianotone', values, t: 0, commit: true })
+
+  engine.noteOn('p1', '1', 0, 0.5)
+  {
+    const [carrier, mod, tine] = ctx.of('osc')
+    const depth = ctx.of('gain')[2]
+    eq('defaults: the classic EP voice', [carrier.type, mod.frequency.value === carrier.frequency.value, Math.round(tine.frequency.value / carrier.frequency.value)], ['sine', true, 14])
+    eq('defaults: index 2.5 → 0.3 over 0.13 s', [depth.gain.events[0][1] / carrier.frequency.value, depth.gain.events[1][1] / carrier.frequency.value, depth.gain.events[1][3]], [2.5, 0.3, 0.13])
+  }
+  engine.releaseAll('p1')
+
+  ctx.nodes.length = 0
+  tone({ ratio: 3.5, bright: 4, wave: 3, octave: 1, detune: 20, tine: 0, attack: 0.1, sustain: 0.5 })
+  engine.noteOn('p1', '2', 0, 0.5)
+  const carriers0 = carriers(ctx)
+  eq('OCTAVE shifts the voicing', freqs(carriers0), hz([52, 64, 67, 71]))
+  eq('WAVE sets the carrier type', carriers0.map((c) => c.type), ['sawtooth', 'sawtooth', 'sawtooth', 'sawtooth'])
+  eq('DETUNE spreads the notes alternately', carriers0.map((c) => c.detune.value), [10, -10, 10, -10])
+  eq('RATIO sets the modulator', Math.round((ctx.of('osc')[1].frequency.value / carriers0[0].frequency.value) * 1000) / 1000, 3.5)
+  const amp = ctx.of('gain')[0]
+  eq('ATTACK and SUSTAIN shape the envelope', [amp.gain.events[1], amp.gain.events[2][1]], [['linear', 0.12, 0.1], 0.06])
+  eq('TINE 0 silences the click', ctx.of('gain')[3].gain.events[0][1], 0)
+
+  // a live change re-shapes the held chord
+  tone({ wave: 0, ratio: 2, body: 1, detune: 0 })
+  eq('live WAVE on the held chord', carriers0[0].type, 'sine')
+  eq('live RATIO on the held chord', ctx.of('osc')[1].frequency.events.at(-1)?.[1], carriers0[0].frequency.value * 2)
+  eq('live BODY on the held chord', ctx.of('gain')[2].gain.events.at(-1)?.[1], carriers0[0].frequency.value)
+  eq('live DETUNE on the held chord', carriers0[1].detune.events.at(-1)?.[1], -0)
+
+  tone({ release: 1.5 })
+  engine.noteOff('p1', '2')
+  eq('RELEASE is read at the release', amp.gain.events.at(-1)?.[3], 0.5)
+  eq('debugState carries the tone', engine.debugState('p1').tone.release, 1.5)
+  tone({ attack: 99, nope: 1 })
+  eq('tone values are clamped, unknown ids dropped', [engine.debugState('p1').tone.attack, 'nope' in engine.debugState('p1').tone], [1, false])
+  engine.releaseAll('p1')
+  eq('bye drops the tone', engine.debugState('p1').tone.release, 0.25)
 }
 
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)
