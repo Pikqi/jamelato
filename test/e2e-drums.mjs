@@ -329,6 +329,13 @@ try {
   check(`host: drumloop arrived with the pattern (hits sent: ${liveHits})`, liveHits >= 3, `liveHits=${liveHits}`)
   check('phone: preview blocks appear live while recording (local)', sawLiveBlock === true)
 
+  // the take keeps cycling after the wrap — only REC again stops it
+  const stillRec = await phone.evalJs('document.querySelector(".drum-phase").textContent')
+  check('the recording keeps going after the loop wraps', stillRec === 'RECORDING — play!', stillRec)
+  await phone.evalJs('document.querySelector(".drum-rec").click()') // stop
+  await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "LOOP"', 3000)
+  await sleep(400) // the stop's drumloop lands on the host
+
   // the host now has the loop and plays it back
   const recState = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
   check('host: pattern stored, loop on', recState.loopOn === true && recState.recorded >= 3, JSON.stringify(recState))
@@ -378,10 +385,27 @@ try {
   const replayed = await hostDrums(host, `window.__elato.instruments.get("drums").debugState("p1").played >= ${playedBefore + recState.recorded}`, 6000)
   check(`host: the loop replays the recorded hits (played ${playedBefore} → grows by ${recState.recorded})`, replayed === true)
 
-  // --- re-record: REC over a playing loop stops it on the host ---
+  // --- overdub: REC over a playing loop records on top while the host
+  // keeps playing; the new hits reach the host at the next wrap ---
+  const dubBefore = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
   await phone.evalJs('document.querySelector(".drum-rec").click()')
-  const recStopped = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === false', 3000)
-  check('REC again stops the host loop from this phone', recStopped === true)
+  await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "RECORDING — play!"', 3000)
+  const dubMid = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
+  check('REC over a playing loop keeps it playing on the host (overdub)',
+    dubMid.loopOn === true && dubMid.recorded === dubBefore.recorded, JSON.stringify(dubMid))
+  for (let i = 0; i < 4; i++) {
+    await phone.evalJs(`window.__elato.mounted.hit(${pid}, ${i * 2 + 1})`)
+    await phone.evalJs(`window.__elato.mounted.lift(${pid})`)
+    pid++
+    await sleep(230)
+  }
+  const dubbed = await hostDrums(host, `window.__elato.instruments.get("drums").debugState("p1").recorded > ${dubBefore.recorded}`, 4000)
+  check('overdub: the merged pattern reaches the host at the wrap', dubbed === true)
+  await phone.evalJs('document.querySelector(".drum-rec").click()') // stop
+  const dubStopped = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "LOOP"', 3000)
+  const dubStoppedHost = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").loopOn')
+  check('REC again ends the overdub, the loop plays on', dubStopped === true && dubStoppedHost === true)
+  await phone.evalJs('document.querySelector(".drum-rec").click()') // arm again for the countdown
 
   // countdown to the recording start: while armed the phone shows big
   // 2-decimal seconds ticking down until the window opens, hidden in
@@ -414,11 +438,9 @@ try {
   }
   check('phone: countdown to the recording start (2 decimals, decreasing)', cdOk === true, cdDetail)
   await phone.evalJs('document.querySelector(".drum-rec").click()') // cancel
-  const holdBack = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "recorded — press LOOP"', 3000)
-  check('cancel returns to hold with the old pattern', holdBack === true)
-  await phone.evalJs('document.querySelector(".drum-loop").click()') // LOOP back on
-  const loopRestored = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === true', 3000)
-  check('LOOP brings the old pattern back', loopRestored === true)
+  const loopBackUi = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "LOOP"', 3000)
+  const loopBackHost = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").loopOn')
+  check('cancel leaves the old pattern looping', loopBackUi === true && loopBackHost === true)
 
   // --- LOOP off/on via the real button (absolute state over ctrl) ---
   await phone.evalJs('document.querySelector(".drum-loop").click()')
@@ -438,6 +460,7 @@ try {
   // relabel, the host voices free play AND the playing loop with it ---
   const padLabels = `[...document.querySelectorAll('.drum-pad .drum-label')].map((el) => el.textContent).join(',')`
   const kit0 = await phone.evalJs(`({ btn: document.querySelector('.drum-kit').textContent, labels: ${padLabels} })`)
+  const kitRecorded = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").recorded')
   check('kit: Classic by default, pads labelled with its lanes',
     kit0.btn === 'Classic' && kit0.labels === 'kick,snare,hihat,open hihat,clap,high tom,low tom,cowbell', JSON.stringify(kit0))
   await phone.evalJs('document.querySelector(".drum-kit").click()')
@@ -452,7 +475,7 @@ try {
     const p0 = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
     const regrown = await hostDrums(host, `(() => { const s = window.__elato.instruments.get("drums").debugState("p1"); return s.loopOn && s.played > ${p0} })()`, 4000)
     const s = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
-    check('kit: the loop keeps playing through the switch, pattern untouched', regrown === true && s.recorded === recState.recorded, JSON.stringify(s))
+    check('kit: the loop keeps playing through the switch, pattern untouched', regrown === true && s.recorded === kitRecorded, JSON.stringify(s))
   }
   {
     const p0 = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
@@ -529,6 +552,7 @@ try {
     }
     const s = await host.evalJs('window.__elato.instruments.get("drums").debugState("p2")')
     check('re-record: the loop plays again on the host', s.loopOn === true && s.recorded >= 3, JSON.stringify(s))
+    await phone.evalJs('document.querySelector(".drum-rec").click()') // stop
   }
 
   // --- phone drop → bye → the player's loop state is released ---

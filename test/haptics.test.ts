@@ -29,13 +29,17 @@ interface LooperIO {
 interface Looper {
   advance(): void
   startRec(): void
+  stopRec(): void
   setLoop(on: boolean): void
+  /** Plays one note into the take (a take with nothing in it stops back
+   *  to idle). */
+  play(): void
 }
 
-/** Drives one looper through REC → recording → loop cycles and records
- *  the haptic kinds it reports. Grid: 120 bpm (a 16th = 125 ms), the
- *  sample (t 1000, step 8); the default 2-bar take records steps
- *  16→48 and cycles every 32 steps. */
+/** Drives one looper through REC → recording cycles → loop cycles and
+ *  records the haptic kinds it reports. Grid: 120 bpm (a 16th = 125 ms),
+ *  the sample (t 1000, step 8); the default 2-bar take opens at step 16
+ *  and cycles every 32 steps. */
 function drive(name: string, make: (io: LooperIO) => Looper): void {
   const kinds: HapticKind[] = []
   let t = 1000
@@ -53,23 +57,33 @@ function drive(name: string, make: (io: LooperIO) => Looper): void {
   }
   looper.startRec()
   eq(`${name}: REC arms with a pulse`, kinds, ['rec'])
-  at(40) // mid recording window
-  eq(`${name}: no tick inside the recording window`, kinds, ['rec'])
-  at(48) // window closes, the loop takes over — no boundary yet
-  at(64) // half through the first cycle
-  eq(`${name}: the first loop cycle starts without a tick`, kinds, ['rec'])
+  at(40) // mid recording cycle
+  looper.play()
+  eq(`${name}: no tick inside the recording cycle`, kinds, ['rec'])
+  at(48) // the recording wraps and keeps going
+  eq(`${name}: a tick at every recording wrap`, kinds, ['rec', 'tick'])
+  at(64)
+  looper.stopRec() // the loop takes over — no boundary yet
+  at(72)
+  eq(`${name}: stopping the take does not tick`, kinds, ['rec', 'tick'])
   at(80) // cycle wraps
-  eq(`${name}: a tick at the loop boundary`, kinds, ['rec', 'tick'])
+  eq(`${name}: a tick at the loop boundary`, kinds, ['rec', 'tick', 'tick'])
   at(112) // the next wrap
-  eq(`${name}: ticks repeat with the loop`, kinds, ['rec', 'tick', 'tick'])
+  eq(`${name}: ticks repeat with the loop`, kinds, ['rec', 'tick', 'tick', 'tick'])
   looper.setLoop(false)
   at(120)
-  eq(`${name}: no tick while the loop is stopped`, kinds, ['rec', 'tick', 'tick'])
+  eq(`${name}: no tick while the loop is stopped`, kinds, ['rec', 'tick', 'tick', 'tick'])
 }
 
-drive('drums', (io) => new DrumPads(io))
-drive('bass', (io) => new Bass(io))
-drive('shaker', (io) => new Shaker(io))
+drive('drums', (io) => {
+  const p = new DrumPads(io)
+  return Object.assign(p, { play: () => { p.hit(1, 0); p.lift(1) } })
+})
+drive('bass', (io) => {
+  const b = new Bass(io)
+  return Object.assign(b, { play: () => { b.hit(1, 0); b.lift(1) } })
+})
+drive('shaker', (io) => Object.assign(new Shaker(io), { play: () => {} }))
 
 // --- the shared pulse helper is inert without the API (node, iOS) ---
 let threw = false

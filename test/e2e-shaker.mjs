@@ -291,6 +291,10 @@ try {
   check(`host: shakeloop arrived with the envelope (taps: ${taps})`, recState.loopOn === true && recState.peaks >= 2, JSON.stringify(recState))
   const barsShown = await phone.evalJs('document.querySelectorAll(".shaker-envbar").length')
   check('phone: the envelope strip renders one bar per 16th step', barsShown === 16, `bars=${barsShown}`)
+  // the take keeps cycling after the wrap — only REC again stops it
+  const stillRec = await phone.evalJs('document.querySelector(".shaker-phase").textContent')
+  check('the recording keeps going after the loop wraps', stillRec === 'RECORDING — play!', stillRec)
+  await phone.evalJs('document.querySelector(".shaker-rec").click()') // stop
 
   const loopLabel = await pollJs(phone, 'document.querySelector(".shaker-phase").textContent === "LOOP"', 3000)
   check('phone: phase label shows LOOP (local clock)', loopLabel === true)
@@ -306,16 +310,15 @@ try {
   const replayed = await hostShaker(host, `window.__elato.instruments.get("shaker").debugState("p1").played >= ${playedBefore + recState.peaks}`, 12000)
   check(`host: the loop replays the envelope (played ${playedBefore} → grows by ${recState.peaks})`, replayed === true)
 
-  // --- REC over a playing loop stops it on the host ---
+  // --- REC over a playing loop overdubs: the host keeps playing ---
   await phone.evalJs('document.querySelector(".shaker-rec").click()')
-  const recStopped = await hostShaker(host, 'window.__elato.instruments.get("shaker").debugState("p1").loopOn === false', 3000)
-  check('REC again stops the host loop from this phone', recStopped === true)
-  await phone.evalJs('document.querySelector(".shaker-rec").click()') // cancel
-  const holdBack = await pollJs(phone, 'document.querySelector(".shaker-phase").textContent === "recorded — press LOOP"', 3000)
-  check('cancel returns to hold with the old pattern', holdBack === true)
-  await phone.evalJs('document.querySelector(".shaker-loop").click()') // LOOP back on
-  const loopRestored = await hostShaker(host, 'window.__elato.instruments.get("shaker").debugState("p1").loopOn === true', 3000)
-  check('LOOP brings the old pattern back', loopRestored === true)
+  await sleep(1500)
+  const dubState = await host.evalJs('window.__elato.instruments.get("shaker").debugState("p1")')
+  check('REC over a playing loop keeps it playing on the host (overdub)', dubState.loopOn === true, JSON.stringify(dubState))
+  await phone.evalJs('document.querySelector(".shaker-rec").click()') // stop (or cancel while armed)
+  const loopKeptUi = await pollJs(phone, 'document.querySelector(".shaker-phase").textContent === "LOOP"', 3000)
+  const loopKeptHost = await host.evalJs('window.__elato.instruments.get("shaker").debugState("p1").loopOn')
+  check('REC again ends the overdub, the loop plays on', loopKeptUi === true && loopKeptHost === true)
 
   // --- LOOP off/on via the real button (absolute state over ctrl) ---
   await phone.evalJs('document.querySelector(".shaker-loop").click()')
@@ -382,6 +385,7 @@ try {
     }
     const s = await host.evalJs('window.__elato.instruments.get("shaker").debugState("p2")')
     check('re-record: the loop plays again on the host', s.loopOn === true && s.peaks >= 2, JSON.stringify(s))
+    await phone.evalJs('document.querySelector(".shaker-rec").click()') // stop
   }
 
   // --- phone drop → bye → the player's loop state is released ---

@@ -119,6 +119,14 @@ function buildLooperControls(prefix: string, bars: number) {
   return { controls, barsSel, recBtn, loopBtn, clearBtn }
 }
 
+/** The bars select sizes only a take on an empty looper: an overdub keeps
+ *  the pattern's length, so while a pattern exists or a take runs the
+ *  select shows that length and is locked. */
+function syncBarsSelect(sel: HTMLSelectElement, locked: boolean, bars: number): void {
+  if (sel.disabled !== locked) sel.disabled = locked
+  if (sel.value !== String(bars)) sel.value = String(bars)
+}
+
 /** The looper timeline: the track (with the playhead line) over the phase
  *  text. */
 function buildLooperTimeline(prefix: string) {
@@ -576,6 +584,8 @@ const drumsInstrument: PhoneInstrument = {
       loopBtn.textContent = pads.loopOn ? 'LOOP ●' : 'LOOP'
       loopBtn.classList.toggle('loop-on', pads.loopOn)
       phaseEl.textContent = PHASE_TEXT[pads.phase]
+      const drumsBusy = pads.phase !== 'idle'
+      syncBarsSelect(barsSel, drumsBusy, drumsBusy ? pads.patternBars : pads.bars)
     }
 
     const rebuildBlocks = (sig: string) => {
@@ -660,7 +670,7 @@ const drumsInstrument: PhoneInstrument = {
     // timer sync can be throttled by the browser, and the cache must not
     // miss the last user action before a reload.
     const onRec = () => {
-      if (pads.phase === 'wait' || pads.phase === 'rec') pads.cancelRec()
+      if (pads.phase === 'wait' || pads.phase === 'rec') pads.stopRec()
       else pads.startRec()
       syncCache()
       render()
@@ -828,6 +838,8 @@ const bassInstrument: PhoneInstrument = {
       loopBtn.textContent = bass.loopOn ? 'LOOP ●' : 'LOOP'
       loopBtn.classList.toggle('loop-on', bass.loopOn)
       phaseEl.textContent = PHASE_TEXT[bass.phase]
+      const bassBusy = bass.phase !== 'idle'
+      syncBarsSelect(barsSel, bassBusy, bassBusy ? bass.patternBars : bass.bars)
     }
 
     const rebuildBlocks = (sig: string) => {
@@ -921,7 +933,7 @@ const bassInstrument: PhoneInstrument = {
       if (p !== null) keyEls[p].classList.remove('hit')
     }
     const onRec = () => {
-      if (bass.phase === 'wait' || bass.phase === 'rec') bass.cancelRec()
+      if (bass.phase === 'wait' || bass.phase === 'rec') bass.stopRec()
       else bass.startRec()
       syncCache()
       render()
@@ -1086,6 +1098,8 @@ const shakerInstrument: PhoneInstrument = {
       loopBtn.textContent = shaker.loopOn ? 'LOOP ●' : 'LOOP'
       loopBtn.classList.toggle('loop-on', shaker.loopOn)
       phaseEl.textContent = PHASE_TEXT[shaker.phase]
+      const shakerBusy = shaker.phase !== 'idle'
+      syncBarsSelect(barsSel, shakerBusy, shakerBusy ? shaker.patternBars : shaker.bars)
     }
 
     // envelope bars: rebuilt when the step count changes, heights updated
@@ -1233,7 +1247,7 @@ const shakerInstrument: PhoneInstrument = {
       shaker.tap(Date.now())
     }
     const onRec = () => {
-      if (shaker.phase === 'wait' || shaker.phase === 'rec') shaker.cancelRec()
+      if (shaker.phase === 'wait' || shaker.phase === 'rec') shaker.stopRec()
       else shaker.startRec()
       syncCache()
       render()
