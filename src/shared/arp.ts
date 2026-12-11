@@ -18,7 +18,7 @@ export interface ArpSettings {
   octaves: number
 }
 
-export const DEFAULT_ARP: ArpSettings = { on: false, pattern: 'up', rate: 2, octaves: 1 }
+export const DEFAULT_ARP: ArpSettings = { on: false, pattern: 'up', rate: 1, octaves: 1 }
 
 export const ARP_PARAM_ID = 'arp'
 

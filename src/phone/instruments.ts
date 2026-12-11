@@ -1127,7 +1127,7 @@ const pianoInstrument: PhoneInstrument = {
       const pianoBusy = piano.phase !== 'idle'
       syncBarsSelect(barsSel, pianoBusy, pianoBusy ? piano.patternBars : piano.bars)
       const arp = piano.arp
-      arpBtn.textContent = arp.on ? 'ARP' : 'CHORD'
+      arpBtn.textContent = arp.on ? 'ARP' : 'CHR'
       arpBtn.classList.toggle('on', arp.on)
       for (const btn of patternBtns) {
         btn.classList.toggle('on', arp.on && btn.dataset.pattern === arp.pattern)

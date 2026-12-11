@@ -208,7 +208,7 @@ try {
     document.querySelector('.piano-track') !== null
     && document.querySelector('.piano-rec') !== null
     && document.querySelector('.piano-loop') !== null
-    && document.querySelector('.arp-mode').textContent === 'CHORD'
+    && document.querySelector('.arp-mode').textContent === 'CHR'
     && document.querySelectorAll('.arp-pattern').length === 4
     && [...document.querySelectorAll('.arp-pattern')].every((b) => b.disabled)
   )()`)
@@ -234,7 +234,7 @@ try {
   await phone.evalJs('document.querySelector(".arp-pattern[data-pattern=updown]").click()')
   const arpHost = await hostPiano(host, `(() => {
     const a = window.__elato.instruments.get("piano").debugState("p1").arp
-    return a.on === true && a.pattern === "updown" && a.rate === 2
+    return a.on === true && a.pattern === "updown" && a.rate === 1
   })()`, 3000)
   check('ARP row: mode + pattern reach the host', arpHost === true)
   const arpUi = await phone.evalJs(`document.querySelector('.arp-mode').textContent === 'ARP'

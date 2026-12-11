@@ -89,7 +89,7 @@ eq('an invalid rate is ignored', [sent.length, piano.arp.rate], [1, 4])
   const restored = new Piano(io, cache)
   eq('a restored piano keeps line and arp', [restored.patternNotes(), restored.arp.rate, restored.phase], [[[0, 2, 4], [8, 6, 1]], 4, 'loop'])
   const bad = new Piano(io, { ...cache, arp: { on: true, pattern: 'sideways' as 'up', rate: 9, octaves: 1 } })
-  eq('a corrupt cached arp is re-validated', [bad.arp.pattern, bad.arp.rate], ['up', 2])
+  eq('a corrupt cached arp is re-validated', [bad.arp.pattern, bad.arp.rate], ['up', 1])
 }
 {
   const fresh = new Piano(io)
