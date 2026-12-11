@@ -619,6 +619,12 @@ try {
   // must not undo a pick made after it — the shaker must stay mounted
   // once its own hello's welcome has arrived ---
   await phone.evalJs('document.querySelector("#back").click()')
+  const shakerCard = await phone.evalJs(`(() => {
+    const card = document.querySelector('.picker-card[data-instrument="shaker"]')
+    return { hidden: card.hidden, shown: card.getClientRects().length > 0, bass: document.querySelector('.picker-card[data-instrument="bass"]').getClientRects().length > 0 }
+  })()`)
+  check('phone: the shaker card is hidden in the picker (the others show)', shakerCard.hidden && !shakerCard.shown && shakerCard.bass, JSON.stringify(shakerCard))
+  // the hidden card still routes a pick (dev/e2e path)
   await phone.evalJs(`document.querySelector('.picker-card[data-instrument="shaker"]').click()`)
   await sleep(800)
   const corr2 = await phone.evalJs(`(() => ({
@@ -685,6 +691,24 @@ try {
     /Muted/.test(mixedDom),
     JSON.stringify(mixedDom.slice(0, 80)),
   )
+  await host.evalJs(`document.querySelector('.pcard button.mute').click()`) // back to unmuted
+  await sleep(400)
+
+  // a real press held across several 250 ms dashboard rebuilds still clicks
+  const muteAt = await host.evalJs(`(() => {
+    const b = document.querySelector('.pcard button.mute')
+    b.scrollIntoView({ block: 'center' })
+    const r = b.getBoundingClientRect()
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  })()`)
+  const mouse = (type) =>
+    host.send('Input.dispatchMouseEvent', { type, ...muteAt, button: 'left', clickCount: 1 })
+  await mouse('mousePressed')
+  await sleep(700)
+  await mouse('mouseReleased')
+  await sleep(100)
+  const slowMute = await host.evalJs(`document.querySelector('.pcard button.mute').textContent`)
+  check('mute: a slow press spanning dashboard rebuilds still toggles Mute', slowMute === 'Muted', slowMute)
   await host.evalJs(`document.querySelector('.pcard button.mute').click()`) // back to unmuted
 
   // --- volume + 3-band EQ strip on the card, and the master strip ---

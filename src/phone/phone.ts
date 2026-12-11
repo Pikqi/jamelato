@@ -43,6 +43,11 @@ const padEl = $("#pad");
 /** Instrument selection key — the last choice survives a page reload. */
 const INSTRUMENT_KEY = "elato-instrument";
 
+/** Instruments kept off the picker (their card is rendered hidden). They
+ *  stay reachable through ?instrument= — the e2e suites and dev use it —
+ *  but a remembered choice of one does not skip the picker. */
+const HIDDEN_INSTRUMENTS: ReadonlySet<InstrumentId> = new Set(["shaker"]);
+
 /** Remember the choice (localStorage) — see instrumentAtStart. */
 function rememberInstrument(id: InstrumentId): void {
   try {
@@ -62,7 +67,7 @@ function urlInstrument(): InstrumentId | null {
 function savedInstrument(): InstrumentId | null {
   try {
     const saved = localStorage.getItem(INSTRUMENT_KEY);
-    return isInstrumentId(saved) ? saved : null;
+    return isInstrumentId(saved) && !HIDDEN_INSTRUMENTS.has(saved) ? saved : null;
   } catch {
     // localStorage unavailable — nothing remembered
     return null;
@@ -336,6 +341,7 @@ const openPicker = (midJam: boolean): void => {
     const card = document.createElement("button");
     card.className = "picker-card";
     card.dataset.instrument = id;
+    card.hidden = HIDDEN_INSTRUMENTS.has(id);
     card.insertAdjacentHTML("afterbegin", PICKER_ICONS[id]);
     const name = document.createElement("div");
     name.className = "picker-name";

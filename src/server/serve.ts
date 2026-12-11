@@ -86,7 +86,8 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
     res.writeHead(400).end()
     return
   }
-  if (pathname === '/' || pathname === '/host') pathname = '/host.html'
+  if (pathname === '/') pathname = '/index.html'
+  if (pathname === '/host') pathname = '/host.html'
   if (pathname === '/play') pathname = '/play.html'
 
   const file = normalize(join(DIST, pathname))

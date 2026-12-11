@@ -56,14 +56,19 @@ export interface ShakerCache {
 
 // --- envelope constants (tunable) ---
 
-/** Acceleration deviation (in g) that maps to energy ~0.5. */
-const SENS_G = 0.12
+/** Noise gate (in g): deviations below it are hand tremor / handling, not
+ *  a shake — subtracted before scaling, so a held phone stays silent. */
+const NOISE_G = 0.1
+/** Acceleration deviation above the gate (in g) that maps to energy 0.5. */
+const SENS_G = 0.5
 /** Baseline (gravity) tracking window in ms — slower than any shake. */
 const BASELINE_MS = 500
 /** Envelope attack / release time constants in ms — attack must be faster
- *  than release so a shake cuts through faster than it dies away. */
-const ATTACK_MS = 50
-const RELEASE_MS = 150
+ *  than release so a shake cuts through faster than it dies away, and the
+ *  release short enough that every stroke reversal articulates its own
+ *  "chk" instead of smearing into one wash. */
+const ATTACK_MS = 30
+const RELEASE_MS = 70
 /** Live voice on/off floor and the material-delta filter for moves. */
 const FLOOR = 0.04
 const DELTA = 0.03
@@ -169,7 +174,7 @@ export class Shaker {
     const dt = Math.max(0, t - this.lastSampleT)
     if (t <= this.lastSampleT) return false
     this.lastSampleT = t
-    const dev = Math.max(0, mag - this.baseline)
+    const dev = Math.max(0, mag - this.baseline - NOISE_G)
     const target = saturate(dev / SENS_G)
     const tau = target > this.env ? ATTACK_MS : RELEASE_MS
     this.env += (target - this.env) * Math.min(1, dt / tau)

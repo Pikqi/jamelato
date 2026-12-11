@@ -1,10 +1,12 @@
 // Shaker engine: an ANALOG motion instrument — one continuous voice per
-// player (looping noise → bandpass → gain, plus a high-passed "seeds hit
-// the shell" edge layer that opens on hard shakes), driven by the live
-// energy the phone streams as NoteMsg x (id 'shake'). Energy maps to both
-// gain and filter opening: a gentle wiggle is a quiet dark hiss, a hard
-// shake a loud bright rattle. No hit detection, no per-event envelopes —
-// note on/move retarget the voice, note off releases it.
+// player, driven by the live energy the phone streams as NoteMsg x (id
+// 'shake'). The sound is a PhISEM-style bead model (Perry Cook): loops of
+// pre-rendered bead collisions — tiny decaying noise bursts — at three
+// densities, crossfaded by energy (more beads hit the shell the harder the
+// shake), through a shell-resonance bandpass. A gentle wiggle is a few
+// scattered ticks, a hard shake a dense bright rattle. No hit detection,
+// no per-event envelopes — note on/move retarget the voice, note off
+// releases it.
 //
 // The looper mirrors the drums engine (src/host/drums.ts): the phone
 // records against the shared grid locally (peak energy per 16th step)
@@ -39,7 +41,7 @@ const SILENCE_MS = 300
 /** How often the silence check runs. */
 const SILENCE_TICK_MS = 100
 /** The live voice's last target energy 0..1 — ramp time constants. */
-const ATTACK_SEC = 0.025
+const ATTACK_SEC = 0.012
 const RELEASE_SEC = 0.05
 /** noteOff fade. */
 const OFF_SEC = 0.03
@@ -47,6 +49,54 @@ const OFF_SEC = 0.03
 const DISPOSE_SEC = OFF_SEC * 8
 /** Sanity cap for an envelope — a buggy phone must not wedge the host. */
 const MAX_STEPS = 4 * BAR_STEPS
+/** Bead layers: collisions per second and loop length. The lengths are
+ *  mutually incommensurate so the layered texture does not audibly repeat. */
+const BEAD_LAYERS = [
+  { rate: 35, sec: 3.1 },
+  { rate: 180, sec: 2.3 },
+  { rate: 900, sec: 1.7 },
+] as const
+/** Decay time constant of one bead click. */
+const BEAD_DECAY_SEC = 0.0012
+/** Peak every rendered layer is normalized to — a click's loudness is its
+ *  peak, so sparse ticks stay as present as the dense rattle. */
+const BEAD_PEAK = 0.95
+
+/** One PhISEM bead texture loop: every sample a bead hits the shell with
+ *  probability rate/sr; a hit adds a random-strength impulse to a sound
+ *  level that decays in ~1 ms and excites white noise. The tail past the
+ *  loop end is folded back into its start, so the loop is seamless; the
+ *  result is peak-normalized. */
+export function renderBeads(sr: number, seconds: number, rate: number, rand: () => number = Math.random): Float32Array {
+  const n = Math.max(1, Math.floor(sr * seconds))
+  const tail = Math.ceil(BEAD_DECAY_SEC * 12 * sr)
+  const raw = new Float32Array(n + tail)
+  const p = rate / sr
+  const decay = Math.exp(-1 / (BEAD_DECAY_SEC * sr))
+  let level = 0
+  for (let i = 0; i < raw.length; i++) {
+    if (i < n && rand() < p) {
+      const v = rand()
+      level += v * v
+    }
+    raw[i] = level * (rand() * 2 - 1)
+    level *= decay
+  }
+  const out = raw.slice(0, n)
+  for (let i = 0; i < tail; i++) out[i % n] += raw[n + i]
+  let peak = 0
+  for (const v of out) peak = Math.max(peak, Math.abs(v))
+  const scale = peak > 0 ? BEAD_PEAK / peak : 0
+  for (let i = 0; i < n; i++) out[i] *= scale
+  return out
+}
+
+/** Crossfade weights of the bead layers for energy e (0..1): sparse ticks
+ *  at low energy, the dense rattle at full energy. */
+export function beadWeights(e: number): number[] {
+  const u = Math.min(1, Math.max(0, e)) * (BEAD_LAYERS.length - 1)
+  return BEAD_LAYERS.map((_, k) => Math.max(0, 1 - Math.abs(u - k)))
+}
 
 /** Validation for a phone-recorded envelope: bars 1–4, one value per 16th
  *  step, every value a finite 0–1. Invalid messages are dropped whole
@@ -69,14 +119,13 @@ export function loopStepOf(absStep: number, startStep: number, loopSteps: number
 }
 
 interface VoiceNodes {
-  /** The looping noise source both layers share — runs until disposed. */
-  src: AudioBufferSourceNode
-  /** Main layer: noise → bandpass → gain → the player's channel. */
+  /** One looping bead source per layer — they run until disposed. */
+  srcs: AudioBufferSourceNode[]
+  /** Per-layer crossfade gains → the shell resonance. */
+  layers: GainNode[]
+  /** Shell resonance: layers → bandpass → gain → the player's channel. */
   bp: BiquadFilterNode
   gain: GainNode
-  /** Edge layer: noise → highpass → gain → the player's channel. */
-  hp: BiquadFilterNode
-  edgeGain: GainNode
 }
 
 interface Voice extends VoiceNodes {
@@ -115,7 +164,7 @@ export class Shaker implements InstrumentEngine {
   private readonly audio: AudioHost
   private readonly transport: Transport
   private readonly players = new Map<string, { live: LiveVoice; loop: Loop | null }>()
-  private noise: AudioBuffer | null = null
+  private beads: AudioBuffer[] | null = null
   private readonly ticker: ReturnType<typeof setInterval>
   private readonly silenceTicker: ReturnType<typeof setInterval>
 
@@ -256,12 +305,16 @@ export class Shaker implements InstrumentEngine {
     if (!ctx) return
     const voice = live.voice ?? this.buildVoice(ctx, playerId)
     live.voice = voice
-    const now = ctx.currentTime
     const tau = e > voice.lastE ? ATTACK_SEC : RELEASE_SEC
-    voice.gain.gain.setTargetAtTime(e * 0.9, now, tau)
-    voice.bp.frequency.setTargetAtTime(2000 + e * 3000, now, tau)
-    voice.bp.Q.setTargetAtTime(1.5 + e * 3.5, now, tau)
-    voice.edgeGain.gain.setTargetAtTime(Math.max(0, (e - 0.6) / 0.4) * 0.5, now, tau)
+    this.applyEnergy(voice, e, ctx.currentTime, tau)
+  }
+
+  /** Energy → the voice: loudness, bead density and shell brightness. */
+  private applyEnergy(voice: Voice, e: number, at: number, tau: number): void {
+    voice.gain.gain.setTargetAtTime(Math.pow(e, 1.1) * 1.8, at, tau)
+    const w = beadWeights(e)
+    voice.layers.forEach((g, k) => g.gain.setTargetAtTime(w[k], at, tau))
+    voice.bp.frequency.setTargetAtTime(3200 + e * 2300, at, tau)
     voice.lastE = e
   }
 
@@ -272,10 +325,8 @@ export class Shaker implements InstrumentEngine {
     const now = ctx.currentTime
     // the loop scheduler may have queued targets up to the lookahead —
     // they would re-open the voice after the fade
-    for (const g of [voice.gain.gain, voice.edgeGain.gain]) {
-      g.cancelScheduledValues(now)
-      g.setTargetAtTime(0, now, OFF_SEC)
-    }
+    voice.gain.gain.cancelScheduledValues(now)
+    voice.gain.gain.setTargetAtTime(0, now, OFF_SEC)
     voice.lastE = 0
   }
 
@@ -285,10 +336,11 @@ export class Shaker implements InstrumentEngine {
     if (!voice) return
     this.fadeOut(voice)
     const ctx = this.audio.ensure()
-    voice.src.onended = () => {
-      for (const node of [voice.src, voice.bp, voice.gain, voice.hp, voice.edgeGain]) node.disconnect()
+    const at = ctx ? ctx.currentTime + DISPOSE_SEC : 0
+    voice.srcs[0].onended = () => {
+      for (const node of [...voice.srcs, ...voice.layers, voice.bp, voice.gain]) node.disconnect()
     }
-    voice.src.stop(ctx ? ctx.currentTime + DISPOSE_SEC : 0)
+    for (const src of voice.srcs) src.stop(at)
   }
 
   /** No live update for SILENCE_MS → the voice ramps to zero and goes
@@ -353,52 +405,49 @@ export class Shaker implements InstrumentEngine {
     const voice = lp.voice ?? this.buildVoice(ctx, playerId)
     lp.voice = voice
     const tau = Math.max(0.01, Math.min(0.04, (this.transport.stepMs / 1000) / 4))
-    voice.gain.gain.setTargetAtTime(e * 0.9, at, tau)
-    voice.bp.frequency.setTargetAtTime(2000 + e * 3000, at, tau)
-    voice.bp.Q.setTargetAtTime(1.5 + e * 3.5, at, tau)
-    voice.edgeGain.gain.setTargetAtTime(Math.max(0, (e - 0.6) / 0.4) * 0.5, at, tau)
-    voice.lastE = e
+    this.applyEnergy(voice, e, at, tau)
   }
 
   // --- the synth voice (Web Audio only) ---
 
-  private noiseBuffer(ctx: AudioContext): AudioBuffer {
-    if (!this.noise) {
-      const len = Math.floor(ctx.sampleRate * 2) // 2 s loop, seamless for noise
-      const buf = ctx.createBuffer(1, len, ctx.sampleRate)
-      const data = buf.getChannelData(0)
-      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
-      this.noise = buf
+  private beadBuffers(ctx: AudioContext): AudioBuffer[] {
+    if (!this.beads) {
+      this.beads = BEAD_LAYERS.map(({ rate, sec }) => {
+        const data = renderBeads(ctx.sampleRate, sec, rate)
+        const buf = ctx.createBuffer(1, data.length, ctx.sampleRate)
+        buf.getChannelData(0).set(data)
+        return buf
+      })
     }
-    return this.noise
+    return this.beads
   }
 
-  /** A persistent noise voice → the player's channel (mute/solo point).
+  /** A persistent bead voice → the player's channel (mute/solo point).
    *  Owned by the LiveVoice or the Loop — never connected to the
    *  destination directly. */
   private buildVoice(ctx: AudioContext, playerId: string): Voice {
     const out = this.audio.channel(playerId)
-    const src = ctx.createBufferSource()
-    src.buffer = this.noiseBuffer(ctx)
-    src.loop = true
-    src.start()
     const bp = ctx.createBiquadFilter()
     bp.type = 'bandpass'
-    bp.frequency.value = 2000
-    bp.Q.value = 1.5
+    bp.frequency.value = 3200
+    bp.Q.value = 1.6
     const gain = ctx.createGain()
     gain.gain.value = 0
-    src.connect(bp).connect(gain)
-    const hp = ctx.createBiquadFilter()
-    hp.type = 'highpass'
-    hp.frequency.value = 6000
-    const edgeGain = ctx.createGain()
-    edgeGain.gain.value = 0
-    src.connect(hp).connect(edgeGain)
-    if (out) {
-      gain.connect(out)
-      edgeGain.connect(out)
+    bp.connect(gain)
+    const srcs: AudioBufferSourceNode[] = []
+    const layers: GainNode[] = []
+    for (const buf of this.beadBuffers(ctx)) {
+      const src = ctx.createBufferSource()
+      src.buffer = buf
+      src.loop = true
+      const g = ctx.createGain()
+      g.gain.value = 0
+      src.connect(g).connect(bp)
+      src.start()
+      srcs.push(src)
+      layers.push(g)
     }
-    return { src, bp, gain, hp, edgeGain, lastE: 0 }
+    if (out) gain.connect(out)
+    return { srcs, layers, bp, gain, lastE: 0 }
   }
 }
