@@ -6,7 +6,7 @@
 // pedal the PLAYER owns this state: each pad player shapes their own
 // synth, and the pad's snapshot re-declares it on every link-up.
 
-import type { PedalKnob } from './pedal.ts'
+import type { DialKnob } from './pedal.ts'
 
 /** Oscillator type by `wave` value — index into WAVE_OPTIONS. */
 export const WAVE_OSC_TYPES: readonly string[] = ['sawtooth', 'square', 'triangle', 'sine']
@@ -21,7 +21,7 @@ export const TONE_GROUPS: readonly { id: ToneGroup; label: string }[] = [
   { id: 'lfo', label: 'LFO' },
 ]
 
-export interface ToneKnob extends PedalKnob {
+export interface ToneKnob extends DialKnob {
   /** drag: continuous knob; select: stepped options; toggle: 0/1 switch. */
   kind: 'drag' | 'select' | 'toggle'
   group: ToneGroup

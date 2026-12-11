@@ -41,6 +41,9 @@ export class FakeNode {
   readonly detune = new FakeParam()
   readonly threshold = new FakeParam()
   readonly ratio = new FakeParam()
+  readonly delayTime = new FakeParam()
+  curve: Float32Array | null = null
+  oversample = 'none'
   fftSize = 0
   /** Every connect() target, in order — nodes and params alike. */
   readonly connections: unknown[] = []
@@ -101,6 +104,15 @@ export class FakeContext {
   createBufferSource(): FakeNode {
     return this.make('source')
   }
+  createWaveShaper(): FakeNode {
+    return this.make('shaper')
+  }
+  createDelay(): FakeNode {
+    return this.make('delay')
+  }
+  createConvolver(): FakeNode {
+    return this.make('convolver')
+  }
   createOscillator(): FakeNode {
     return this.make('osc')
   }
@@ -125,6 +137,7 @@ export function fakeAudioHost(ctx: FakeContext): AudioHost {
     channel: () => channel,
     output: channel,
     outputLatencyMs: 0,
+    insertFx: () => {},
   } as unknown as AudioHost
 }
 

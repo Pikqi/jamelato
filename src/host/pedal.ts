@@ -7,14 +7,16 @@
 //
 // Chain (values in src/shared/pedal.ts — adding an effect = one entry
 // there + its wiring here):
-//   input ─┬─ bypass ──────────────────────────────┐ (unity when bypassed)
-//          └─ shaper(drive) ─ lowpass(tone) ─ fxBus ─┼─ dry ──────────┤
-//                                    ├─ delay+feedback ─ delayMix ───┤
-//                                    └─ convolver(reverb) ─ revMix ──┤→ output
-// Bypass = unity dry path: bypass gain 1, everything else muted.
+//   input ─┬─ bypass ──────────────────────────────────────────────┐
+//          └─ drive ─ crush ─ lowpass(tone) ─┬───────────── fxBus ─┤ (dry)
+//                       chorus(LFO'd delay) ─┘   ├─ delay ⟲ feedback ─ delayMix ─┤
+//                                                └─ convolver(size) ─ revMix ───┤→ output
+// Bypass = unity dry path: bypass gain 1, everything else muted. The delay
+// time follows the shared tempo grid (Transport BPM, `time` = division).
 
 import type { ParamMsg } from '../shared/protocol.ts'
-import { applyPedalValues, defaultPedalState } from '../shared/pedal.ts'
+import { applyPedalValues, defaultPedalState, delaySeconds, pedalKnob } from '../shared/pedal.ts'
+import { BPM_MIN, type Transport } from './transport.ts'
 import { DEFAULT_INSTRUMENT, type InstrumentId } from '../shared/instruments.ts'
 import type { AudioHost } from './audio.ts'
 import type { InstrumentEngine } from './instruments.ts'
@@ -80,30 +82,54 @@ export function confirmPedalOwner(
   return { owner, instrument: DEFAULT_INSTRUMENT }
 }
 
-const DELAY_SEC = 0.3
-const DELAY_FEEDBACK = 0.35
-const REVERB_SEC = 1.8
+/** The longest synced delay: the longest division at the slowest tempo. */
+const DELAY_MAX_SEC = delaySeconds(pedalKnob('time')!.max, BPM_MIN)
+/** Time-knob and BPM changes glide the delay line (tape-style pitch bend)
+ *  instead of jumping — a jump clicks. */
+const DELAY_GLIDE_SEC = 0.05
+const CHORUS_BASE_SEC = 0.012
+const CHORUS_RATE_HZ = 0.8
+const CHORUS_DEPTH_SEC = 0.004
+/** Lowest bit depth at crush 1 — 16 bits is clean, 2 is a square-ish fuzz. */
+const CRUSH_MIN_BITS = 2
 
 interface PedalChain {
+  ctx: BaseAudioContext
   input: GainNode
   output: GainNode
   shaper: WaveShaperNode
+  crusher: WaveShaperNode
   tone: BiquadFilterNode
+  chorusMix: GainNode
+  chorusDepth: GainNode
   dry: GainNode
+  delay: DelayNode
+  feedback: GainNode
   delayMix: GainNode
+  reverb: ConvolverNode
   reverbMix: GainNode
   bypassGain: GainNode
-  /** Last drive value the curve was generated for (curve regen is not free). */
+  /** Last values the curves/impulse were generated for (regen is not free). */
   driveCurve: number
+  crushCurve: number
+  reverbSize: number
+  delaySec: number
 }
 
 export class Pedal implements InstrumentEngine {
   private readonly audio: AudioHost
+  private readonly transport: Transport
   private readonly values = defaultPedalState()
   private chain: PedalChain | null = null
 
-  constructor(audio: AudioHost) {
+  constructor(audio: AudioHost, transport: Transport) {
     this.audio = audio
+    this.transport = transport
+  }
+
+  /** BPM change: re-times the synced delay. */
+  syncTempo(): void {
+    if (this.chain) this.apply()
   }
 
   /** The current knob values — the host mirror and the owner push read it. */
@@ -132,21 +158,28 @@ export class Pedal implements InstrumentEngine {
     const output = ctx.createGain()
     const shaper = ctx.createWaveShaper()
     shaper.oversample = '2x'
+    const crusher = ctx.createWaveShaper()
     const tone = ctx.createBiquadFilter()
     tone.type = 'lowpass'
     tone.Q.value = 0.7
     const fxBus = ctx.createGain()
+    const chorus = ctx.createDelay(CHORUS_BASE_SEC + CHORUS_DEPTH_SEC + 0.01)
+    chorus.delayTime.value = CHORUS_BASE_SEC
+    const lfo = ctx.createOscillator()
+    lfo.frequency.value = CHORUS_RATE_HZ
+    const chorusDepth = ctx.createGain()
+    const chorusMix = ctx.createGain()
     const dry = ctx.createGain()
-    const delay = ctx.createDelay(DELAY_SEC + 0.1)
-    delay.delayTime.value = DELAY_SEC
+    const delay = ctx.createDelay(DELAY_MAX_SEC + 0.1)
     const feedback = ctx.createGain()
-    feedback.gain.value = DELAY_FEEDBACK
     const delayMix = ctx.createGain()
     const reverb = ctx.createConvolver()
-    reverb.buffer = makeImpulse(ctx, REVERB_SEC)
     const reverbMix = ctx.createGain()
     const bypassGain = ctx.createGain()
-    input.connect(shaper).connect(tone).connect(fxBus)
+    input.connect(shaper).connect(crusher).connect(tone).connect(fxBus)
+    tone.connect(chorus).connect(chorusMix).connect(fxBus)
+    lfo.connect(chorusDepth).connect(chorus.delayTime)
+    lfo.start()
     fxBus.connect(dry).connect(output)
     fxBus.connect(delay)
     delay.connect(feedback).connect(delay)
@@ -155,15 +188,25 @@ export class Pedal implements InstrumentEngine {
     input.connect(bypassGain).connect(output)
     this.audio.insertFx(input, output)
     this.chain = {
+      ctx,
       input,
       output,
       shaper,
+      crusher,
       tone,
+      chorusMix,
+      chorusDepth,
       dry,
+      delay,
+      feedback,
       delayMix,
+      reverb,
       reverbMix,
       bypassGain,
       driveCurve: -1,
+      crushCurve: -1,
+      reverbSize: -1,
+      delaySec: -1,
     }
     return this.chain
   }
@@ -171,14 +214,33 @@ export class Pedal implements InstrumentEngine {
   private apply(): void {
     const chain = this.ensureChain()
     if (!chain) return // no Web Audio — values are kept, applied on retry
-    const bypass = this.values.bypass >= 0.5
-    if (this.values.drive !== chain.driveCurve) {
-      chain.shaper.curve = makeDriveCurve(this.values.drive)
-      chain.driveCurve = this.values.drive
+    const v = this.values
+    const bypass = v.bypass >= 0.5
+    if (v.drive !== chain.driveCurve) {
+      chain.shaper.curve = makeDriveCurve(v.drive)
+      chain.driveCurve = v.drive
     }
-    chain.tone.frequency.value = this.values.tone
-    chain.delayMix.gain.value = bypass ? 0 : this.values.delay
-    chain.reverbMix.gain.value = bypass ? 0 : this.values.reverb
+    if (v.crush !== chain.crushCurve) {
+      chain.crusher.curve = makeCrushCurve(v.crush)
+      chain.crushCurve = v.crush
+    }
+    if (v.size !== chain.reverbSize) {
+      chain.reverb.buffer = makeImpulse(chain.ctx, v.size)
+      chain.reverbSize = v.size
+    }
+    chain.tone.frequency.value = v.tone
+    chain.chorusMix.gain.value = v.chorus * 0.8
+    chain.chorusDepth.gain.value = v.chorus * CHORUS_DEPTH_SEC
+    const delaySec = delaySeconds(v.time, this.transport.bpmValue)
+    if (delaySec !== chain.delaySec) {
+      const t = chain.ctx.currentTime
+      if (chain.delaySec < 0) chain.delay.delayTime.value = delaySec
+      else chain.delay.delayTime.setTargetAtTime(delaySec, t, DELAY_GLIDE_SEC / 3)
+      chain.delaySec = delaySec
+    }
+    chain.feedback.gain.value = v.feedback
+    chain.delayMix.gain.value = bypass ? 0 : v.delay
+    chain.reverbMix.gain.value = bypass ? 0 : v.reverb
     chain.dry.gain.value = bypass ? 0 : 1
     chain.bypassGain.gain.value = bypass ? 1 : 0
   }
@@ -232,8 +294,24 @@ function makeDriveCurve(drive: number): Float32Array<ArrayBuffer> | null {
   return curve
 }
 
+/** Bit-depth staircase for the crush knob; null at crush 0 = pass-through.
+ *  Bits fall exponentially-ish with the knob (16 → CRUSH_MIN_BITS), so the
+ *  first half of the travel is a subtle grit and the end is a fuzz. */
+function makeCrushCurve(crush: number): Float32Array<ArrayBuffer> | null {
+  if (crush <= 0) return null
+  const bits = 16 - (16 - CRUSH_MIN_BITS) * Math.sqrt(crush)
+  const levels = Math.pow(2, bits) / 2
+  const n = 4096
+  const curve = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1
+    curve[i] = Math.round(x * levels) / levels
+  }
+  return curve
+}
+
 /** Reverb impulse: decaying stereo noise — no sample files, no deps. */
-function makeImpulse(ctx: AudioContext, seconds: number): AudioBuffer {
+function makeImpulse(ctx: BaseAudioContext, seconds: number): AudioBuffer {
   const len = Math.floor(ctx.sampleRate * seconds)
   const buf = ctx.createBuffer(2, len, ctx.sampleRate)
   for (let ch = 0; ch < 2; ch++) {

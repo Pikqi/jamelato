@@ -230,6 +230,22 @@ try {
   const mirrorDelay = await pollJs(host, 'document.querySelector(\'#pedal .pedal-v[data-knob="delay"]\')?.textContent', '100%', 6000)
   check('host: the mirror follows the horizontal drag (Delay 100%)', mirrorDelay === '100%', JSON.stringify(String(mirrorDelay)))
 
+  // --- a stepped knob (delay Time) snaps to a tempo division ---
+  const timeKnob = await phone1.evalJs(`(() => {
+    const r = document.querySelector('[data-knob="time"]').getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })()`)
+  await phone1.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [timeKnob] })
+  await sleep(150)
+  await phone1.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: timeKnob.x, y: timeKnob.y - 300 }] })
+  await sleep(150)
+  await phone1.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await sleep(400)
+  const timeVal = await phone1.evalJs('document.querySelector(\'[data-knob="time"] .pedal-val\').textContent')
+  check('phone1: the Time knob snaps to a division (1/2)', timeVal === '1/2', JSON.stringify(String(timeVal)))
+  const mirrorTime = await pollJs(host, 'document.querySelector(\'#pedal .pedal-v[data-knob="time"]\')?.textContent', '1/2', 6000)
+  check('host: the mirror shows the synced Time (1/2)', mirrorTime === '1/2', JSON.stringify(String(mirrorTime)))
+
   // --- the host turns a knob → the owner phone follows (state push) ---
   await host.evalJs(`(function () {
     const input = document.querySelector('#pedal input[data-knob="tone"]')

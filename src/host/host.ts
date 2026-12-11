@@ -408,6 +408,7 @@ const nudgeBpm = (delta: number): void => {
   bpmVal.textContent = String(v)
   const t = Date.now()
   transport.setBpm(v)
+  pedal.syncTempo()
   storeBpm(sessionStore, v)
   bus.send({ type: 'transport', bpm: v, t, step: transport.stepAt(t), outMs: outMs() })
 }
