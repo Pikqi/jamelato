@@ -90,7 +90,7 @@ export class PedalPanel {
           // the input event runs the same onSet path as the phone-driven turn
           d.input.value = String(v)
           d.input.dispatchEvent(new Event('input'))
-          d.ind.style.transform = `rotate(${knobAngle(d.knob, v)}deg)`
+          d.ind.style.transform = `rotate(${knobAngle(d.knob, Number(d.input.value))}deg)`
         })
         cell.append(dial)
 
@@ -99,7 +99,7 @@ export class PedalPanel {
         input.type = 'range'
         input.min = String(knob.min)
         input.max = String(knob.max)
-        input.step = String((knob.max - knob.min) / 100)
+        input.step = String(knob.step ?? (knob.max - knob.min) / 100)
         input.dataset.knob = knob.id
         input.addEventListener('input', () => this.onSet(knob.id, Number(input.value)))
         this.inputs.set(knob.id, input)

@@ -17,11 +17,16 @@ hub logic lives in the host tab, NOT on the server.
 
 ## Project layout
 
-- `host.html`, `play.html` — vite entry pages (root, kept there for clean
-  `/host`, `/play` URLs)
-- `src/server/signaling.ts` — stateless signaling server; also serves
-  `dist/` in production (ETag/304, gzip/br compressed once and cached,
-  immutable `/assets/`, `GET /healthz`; `DIST_DIR` overrides the root)
+- `index.html`, `host.html`, `play.html` — vite entry pages (root, kept
+  there for clean `/`, `/host`, `/play` URLs); `index.html` is the static
+  home page (what it is, how to play) whose "Host A Jam" button opens
+  `/host`
+- `src/server/signaling.ts` — stateless signaling (`attachSignaling`:
+  WS on `/sig`, attached to any node HTTP server — the vite dev server
+  via the plugin in `vite.config.ts`, the production server below)
+- `src/server/serve.ts` — production server: serves `dist/` (ETag/304,
+  gzip/br compressed once and cached, immutable `/assets/`,
+  `GET /healthz`; `DIST_DIR` overrides the root) + attached signaling
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
   `rtc.ts` (channels, IceQueue), `bus.ts` (PhoneBus + HostBus facade),
   `instruments.ts` (instrument ids), `joinUrl.ts` (phone-reachable join
@@ -33,7 +38,9 @@ hub logic lives in the host tab, NOT on the server.
   phone looper and the host engine), `piano.ts` (piano chord set — the
   E minor tiles and voicings shared by the phone and the host engine),
   `arp.ts` (piano arpeggiator settings: param wire form + the pure note
-  order per pattern), `tempo.ts` (DEFAULT_BPM),
+  order per pattern), `drumkits.ts` (drum kit registry —
+  ids, labels and per-lane pad names, iterated by the phone KIT button
+  and the host voices; DRUM_COUNT), `tempo.ts` (DEFAULT_BPM),
   `gate.ts` (pad volume gate resolution — 64ths),
   `validate.ts` (host-side shape validation of phone messages, applied
   before routing), `clock.ts` (median Cristian offset estimator — host
@@ -41,11 +48,13 @@ hub logic lives in the host tab, NOT on the server.
   jam alive on a sleeping screen), `names.ts` (random default player names)
 - `src/host/` — `hub.ts` (peers, sid dedup, watchdog, getStats),
   `host.ts` (routing + dashboard + QR), `audio.ts` (shared AudioContext,
-  instrument bus + FX insert), `instruments.ts` (InstrumentEngine +
+  per-player channel strip gain → 3-band EQ, instrument bus + FX insert,
+  master EQ + volume), `instruments.ts` (InstrumentEngine +
   registry + newerParam), `engine.ts` (pad synth),
   `gate.ts` (the pad's per-player volume gate: drawn curve playback),
   `transport.ts` (shared tempo grid — one BPM, bar-aligned loops),
-  `drums.ts` (drum machine: synth one-shots + the host-side looper),
+  `drums.ts` (drum machine: per-player kit + the host-side looper),
+  `drumkits.ts` (synthesized one-shot voices for every kit — no samples),
   `bass.ts` (mono bass synth + the host-side bassline looper),
   `piano.ts` (polyphonic FM e-piano: chords or arpeggios on the grid +
   the host-side chord-line looper),
@@ -53,7 +62,9 @@ hub logic lives in the host tab, NOT on the server.
   host-side envelope looper),
   `pedal.ts` (shared FX chain engine + the exclusive-owner decision),
   `pedalPanel.ts` (host-side pedal mirror + controls),
-  `mix.ts` (per-player mute/solo channel gain — pure decision),
+  `mix.ts` (host-side mixer state: per-player mute/solo, volume and
+  3-band EQ, the EQ band registry, the stored master strip — pure),
+  `mixStrip.ts` (vertical volume + EQ faders — player cards and master),
   `dashboard.ts`, `stats.ts`, `visualizer.ts` (master-output
   oscilloscope on an AnalyserNode)
 - `src/phone/` — `phone.ts`, `pad.ts` (pad logic, no DOM),
@@ -79,7 +90,6 @@ hub logic lives in the host tab, NOT on the server.
   `keyCues.ts` (keycap cues on the bound pads/keys + hint strip, shown
   only while the player uses a keyboard),
   `instruments.ts` (phone instrument contract + registry)
-- `scripts/dev.mjs` — runs signaling + vite together for development
 - `deploy/` — `update.sh` + `jamelato-update.{service,timer}`: pull-based
   auto-deploy on the server (rebuilds the compose stack when the newest
   `main` commit's `ci` check passed; no registry)
@@ -102,9 +112,9 @@ nix-shell:
 ```sh
 nix-shell shell.nix --run 'pnpm install'
 nix-shell shell.nix --run 'pnpm check'    # tsc --noEmit, must be clean
-nix-shell shell.nix --run 'pnpm build'    # vite → dist/ (inputs host/play)
-nix-shell shell.nix --run 'pnpm run dev'  # signaling (3001) + vite --host (5173)
-nix-shell shell.nix --run 'pnpm start'    # signaling serves dist/ on :3001 (prod)
+nix-shell shell.nix --run 'pnpm build'    # vite → dist/ (inputs index/host/play)
+nix-shell shell.nix --run 'pnpm run dev'  # vite --host (5173), signaling on its /sig
+nix-shell shell.nix --run 'pnpm start'    # serve.ts: dist/ + /sig on :3001 (prod)
 ```
 
 E2e tests need `chromium` — it is installed globally (`/usr/bin/chromium`)
@@ -112,15 +122,36 @@ and the suites take it from the PATH; `scripts/e2e-all.mjs` falls back to
 the nix store (`ls /nix/store/*-chromium-*/bin/chromium`) if the system
 binary is missing (`CHROME=…` overrides both).
 
-The signaling port honors `SIG_PORT` (then `PORT`, for PaaS hosts);
-vite's `/sig` proxy follows the same variable, so `SIG_PORT=3101 pnpm run
-dev` moves both ends consistently.
+Dev is one process on one port: vite serves the pages and signaling
+rides its HTTP server on `/sig` (`pnpm run dev --port 5281 --strictPort`
+moves everything). `signaling.ts` is a vite config dependency — editing it
+restarts the dev server (rooms reset, clients re-join on their own). The
+production server's port honors `SIG_PORT` (then `PORT`, for PaaS hosts).
 
 In dev, `vite.config.ts` injects `__LAN_HOST__` (this machine's LAN IPv4,
 `LAN_HOST` overrides; `null` in builds) so the join URL/QR swaps a
 loopback origin for an address phones can reach (`src/shared/joinUrl.ts`).
 `HTTPS=1 pnpm run dev` adds `@vitejs/plugin-basic-ssl` (self-signed cert):
 phones expose `devicemotion` only in a secure context.
+
+## Dev server per feature agent (manual testing)
+
+Every agent working on a feature starts its own dev server for the user to
+test by hand, and reports the ports. This replaces the global
+`orca-dev-preview` skill for this project: do NOT open the app in the Orca
+browser, because its WebRTC returns no ICE candidates and phones never link.
+
+- Pick free ports first (`ss -tlnp`; other agents/worktrees run servers too).
+  Never kill a server you did not start.
+- Start it in the background, logging to a file:
+  `nix-shell shell.nix --run 'pnpm run dev --port <port> --strictPort'`.
+  Vite binds 0.0.0.0 (`server.host`) and carries signaling on `/sig`, so
+  one port serves phones on the WiFi.
+- Wait for vite's `Network:` line, then tell the user the port and the
+  host URL `http://<lan-ip>:<port>/host` (LAN IP from the `Network:` line
+  or `hostname -I`, never localhost). Phones join through the QR on that page.
+- Leave the server running until the user says they are done, then stop it
+  by pid (from `ss -tlnp`).
 
 ## Tests
 
@@ -130,7 +161,7 @@ nix-shell shell.nix --run 'pnpm test'    # all *.test.ts, stops at the first fai
 # a single unit file:
 nix-shell shell.nix --run 'node --experimental-strip-types test/engine.test.ts'
 
-# e2e (standalone — they start signaling + vite themselves).
+# e2e (standalone — they start vite (or the prod server) themselves).
 # ALL suites, sequentially, chromium from the PATH (nix-store fallback);
 # prints a per-suite summary of checks passed at the end — that is the
 # source of the check counts (they are not repeated in the docs):
@@ -146,16 +177,16 @@ nix-shell shell.nix --run 'node test/e2e-shaker.mjs' # 2 chromiums; headless has
                                                      #  tap fallback drives the envelope; host needs --autoplay-policy
 nix-shell shell.nix --run 'node test/e2e-pedal.mjs'  # 3 chromiums: host + two phones
 nix-shell shell.nix --run 'node test/e2e-prod.mjs'   # 4 chromiums: host + two phones + no-hash page; the
-                                                     #  PROD path — signaling serves dist/, no vite; `pnpm build` first
+                                                     #  PROD path — serve.ts serves dist/, no vite; `pnpm build` first
 
 # running alongside another agent/worktree? shift ALL ports via env:
 SIG_PORT=3101 HTTP_PORT=5281 CDP_BASE=9322 nix-shell shell.nix --run 'node test/e2e-rtc.mjs'
 ```
 
-- E2E ports are configurable via env: **`SIG_PORT`** (signaling, default
-  3001 — also read by vite's `/sig` proxy), **`HTTP_PORT`** (vite dev
-  server, default 5173; e2e-prod ignores it — prod serves the pages from
-  the signaling port), **`CDP_BASE`** (first chromium debug port, default
+- E2E ports are configurable via env: **`SIG_PORT`** (the production
+  server in e2e-sig and e2e-prod, default 3001), **`HTTP_PORT`** (vite dev
+  server with signaling on `/sig`, default 5173 — the other suites),
+  **`CDP_BASE`** (first chromium debug port, default
   9222; each browser takes the next one). The defaults collide between
   parallel worktrees/agents — shift all three before running concurrently.
   The tests check the ports themselves and fail loudly. Kill leftover
@@ -179,7 +210,7 @@ SIG_PORT=3101 HTTP_PORT=5281 CDP_BASE=9322 nix-shell shell.nix --run 'node test/
 - `esModuleInterop: true` is REQUIRED (the CJS dependency
   `qrcode-generator`).
 - `strict` — the only run-time dependency is `qrcode-generator`; the server
-  (`src/server/signaling.ts`) is deliberately dependency-free (WS
+  (`src/server/{signaling,serve}.ts`) is deliberately dependency-free (WS
   hand-rolled on `node:http`).
 
 ## What is copied, what is new
@@ -194,7 +225,7 @@ mounts instruments through `src/phone/instruments.ts`, page-level `seq`
 via `io.nextSeq` for mid-jam instrument switching) — every change must
 come with a test.
 
-New (WebRTC branch): `src/server/signaling.ts`,
+New (WebRTC branch): `src/server/{signaling,serve}.ts`,
 `src/shared/{protocol,sig,rtc,bus}.ts`, `src/host/hub.ts`, all
 e2e tests. The old WS transport (`server.ts`) does NOT exist here — it
 stays in the POC repo as a reference.
@@ -252,14 +283,20 @@ stays in the POC repo as a reference.
   a full ping interval) and evaluates the grid at (now − offset − outMs),
   so the playhead tracks the host's AUDIBLE output, not the raw schedule.
   The phone decides everything itself — recording start at the next bar
-  boundary, window length, 16th quantization at the true touch time,
-  live preview, playhead. The host learns only the finished pattern:
+  boundary, loop length, 16th quantization at the true touch time,
+  live preview, playhead. Recording OVERDUBS and cycles: a take starts
+  from the existing pattern (at its length — the bars select only sizes
+  a take on an empty looper and is locked otherwise), a playing loop
+  keeps playing (a held one starts at the take's bar boundary), and at
+  every loop wrap the merged pattern goes to the host while recording
+  continues on top; only a second REC press stops it (while still armed
+  it cancels). The host learns only whole patterns:
   `drumloop` (ctrl, reliable — losing it loses the recording) with bars,
   start step (loop phase on the grid) and hits; it validates, stores and
   schedules playback on the AudioContext clock (per-tick grid→ctx
-  conversion, late-grace for the transport delay). REC over a playing
-  loop stops it on the host first (the new take replaces it; cancel
-  leaves the old pattern in hold). A tap on the timeline toggles one
+  conversion, late-grace for the transport delay). Every send of one
+  take carries the SAME startStep, so the host treats the wrap sends as
+  edits of the playing loop. A tap on the timeline toggles one
   note (`toggleStep`; the bass does the same with `bassloop`, one pitch
   row per key, mono; press + drag right sets the length, sent on release) and re-sends the whole loop with the SAME startStep; the host keeps its scheduler cursor for such an edit (same
   start + length) — rewinding it would replay already-scheduled hits.
@@ -299,6 +336,17 @@ stays in the POC repo as a reference.
   The host runs every arpeggio on the shared grid — a held ARP tile
   sounds its first note at once, the rest land every `rate` steps; a
   loop note in ARP mode arpeggiates over its whole length.
+- The drums KIT (`src/shared/drumkits.ts`) is PLAYER-owned state, the
+  tone pattern again: a pick sends one `param` commit (`id: 'kit'`,
+  `values.kit` = index in `DRUM_KITS` — append kits, never reorder), the
+  drums snapshot re-declares it on every link-up (before the drumloop),
+  and it survives switches and reloads in the drums localStorage cache.
+  The host keeps it per player behind `newerParam`, resolves an unknown
+  index to the default kit (`kitIndex`) and voices BOTH free play and the
+  player's loop with it — a switch re-voices the loop from the next
+  scheduled hit, the pattern is untouched (every kit has `DRUM_COUNT`
+  lanes). A `bye` drops it. `validate.ts` drops a `kit` param without a
+  numeric `kit` value.
 - The shaker (`shaker`) is ANALOG, not hit-based: the phone's smoothed
   motion energy rides `NoteMsg` (id `shake`, x = energy 0–1, on while
   above a floor — a still phone sends nothing, but a steady shake sends a

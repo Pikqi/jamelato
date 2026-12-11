@@ -8,9 +8,10 @@ sees no traffic.
 
 ## Topology
 
-- `src/server/signaling.ts` — signaling + statics from `dist/` on port 3001
-  (prod: everything behind one origin, a TLS reverse proxy in front,
-  `wss` required)
+- signaling (`src/server/signaling.ts`) rides the same origin as the pages
+  on `/sig`: in dev on the vite server, in prod on `src/server/serve.ts`
+  (statics from `dist/` on port 3001, a TLS reverse proxy in front, `wss`
+  required)
 - two data channels per connection: `ctrl` (ordered/reliable —
   hello/welcome, ping/pong) and `events` (unordered,
   `maxRetransmits: 0` — notes)
@@ -23,11 +24,13 @@ sees no traffic.
 ```
 nix-shell            # nodejs_22 + pnpm
 pnpm install
-pnpm run dev         # signaling (3001) + vite --host (5173)
+pnpm run dev         # vite --host (5173), signaling on its /sig
 ```
 
 A phone on the same network scans the QR from the host tab (`/play#CODE`)
-or opens `http://<host-ip>:5173/play#CODE`.
+or opens `http://<host-ip>:5173/play#CODE`. Everything runs on that one
+port (`pnpm run dev --port 5281` moves it); editing `signaling.ts`
+restarts the dev server.
 
 The host tab can be opened at `localhost`: in dev the QR code carries this
 machine's LAN IP instead (guessed from the network interfaces; set
@@ -40,8 +43,8 @@ phone accepts the warning once; without it the shaker falls back to taps.
 ## Production
 
 ```
-pnpm build           # dist/ (entries: host, play)
-pnpm start           # signaling serves dist/ + /sig on :3001
+pnpm build           # dist/ (entries: index, host, play)
+pnpm start           # serve.ts: dist/ + /sig on :3001
 ```
 
 ## TURN for hostile networks
@@ -91,15 +94,16 @@ node test/e2e-bass.mjs     # bass keys + timeline looper
 node test/e2e-piano.mjs    # piano chords, arpeggiator + timeline looper
 node test/e2e-shaker.mjs   # motion shaker + looper
 node test/e2e-pedal.mjs    # shared FX pedal
-node test/e2e-prod.mjs     # prod build served by the signaling
+node test/e2e-prod.mjs     # prod build served by serve.ts
 ```
 
 Ports 3001/5173/9222+ must be free — the e2e tests verify that and fail
-loudly otherwise (shift them via `SIG_PORT`/`HTTP_PORT`/`CDP_BASE`).
+loudly otherwise (shift them via `SIG_PORT` — the prod server in
+e2e-sig/e2e-prod — `HTTP_PORT` — vite — and `CDP_BASE`).
 
 ## Structure
 
-- `src/server/` — `signaling.ts` (stateless signaling + statics: ETag/304, gzip/brotli cached in memory, immutable `/assets/`, `GET /healthz`)
+- `src/server/` — `signaling.ts` (stateless signaling, attached to the vite dev server or the prod server), `serve.ts` (prod server: statics with ETag/304, gzip/brotli cached in memory, immutable `/assets/`, `GET /healthz`)
 - `src/shared/` — `protocol.ts` (messages), `sig.ts` (signaling client),
   `rtc.ts` (channels, IceQueue, ICE servers), `bus.ts` (PhoneBus + HostBus
   facade), `instruments.ts` (instrument ids), `joinUrl.ts` (phone-reachable
@@ -119,7 +123,7 @@ loudly otherwise (shift them via `SIG_PORT`/`HTTP_PORT`/`CDP_BASE`).
   piano looper), `bass.ts`, `piano.ts`, `shaker.ts`,
   `pedal.ts`, `gate.ts` (gate drawing), `tone.ts` (pad tone panel),
   `instruments.ts` (instrument registry)
-- `scripts/` — `dev.mjs` (dev runner), `e2e-all.mjs` (all e2e suites)
+- `scripts/` — `e2e-all.mjs` (all e2e suites)
 - `deploy/` — `update.sh` + systemd units (pull-based auto-deploy)
 - `test/` — unit tests (`*.test.ts`, node --experimental-strip-types) +
   standalone e2e suites (`e2e-*.mjs`)

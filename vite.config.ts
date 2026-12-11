@@ -1,13 +1,20 @@
 import { networkInterfaces } from 'node:os'
 import basicSsl from '@vitejs/plugin-basic-ssl'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
+import { attachSignaling } from './src/server/signaling.ts'
 
-// Dev: vite serves the pages on :5173 and proxies /sig to the signaling
-// server (port 3001, overridable via SIG_PORT — same env var the server
-// reads, so a non-default dev setup stays consistent). Prod: `vite
-// build` produces dist/, which the signaling server serves itself on
-// :3001 (statics + signaling behind one origin).
-const SIG_PORT = Number(process.env.SIG_PORT ?? process.env.PORT ?? 3001) || 3001
+// Dev: one process, one port — vite serves the pages and the signaling
+// rides its HTTP server on /sig. signaling.ts is a config dependency, so
+// editing it restarts the dev server (rooms reset; clients re-join).
+// Prod: `vite build` produces dist/, served by src/server/serve.ts with
+// the same signaling behind one origin.
+const signaling = (): Plugin => ({
+  name: 'elato-signaling',
+  apply: 'serve',
+  configureServer(server) {
+    if (server.httpServer) attachSignaling(server.httpServer)
+  },
+})
 
 /** The address phones on the WiFi reach this machine at — the QR code
  *  carries it when the host page is opened at localhost. LAN_HOST
@@ -41,7 +48,7 @@ const TURN: RTCIceServer | null = process.env.TURN_URL
   : null
 
 export default defineConfig(({ command }) => ({
-  plugins: command === 'serve' && HTTPS ? [basicSsl()] : [],
+  plugins: [signaling(), ...(command === 'serve' && HTTPS ? [basicSsl()] : [])],
   define: {
     __LAN_HOST__: JSON.stringify(command === 'serve' ? lanHost() : null),
     __TURN__: JSON.stringify(TURN),
@@ -49,17 +56,13 @@ export default defineConfig(({ command }) => ({
   build: {
     rollupOptions: {
       input: {
+        index: 'index.html',
         host: 'host.html',
         play: 'play.html',
       },
     },
   },
   server: {
-    proxy: {
-      '/sig': {
-        target: `ws://localhost:${SIG_PORT}`,
-        ws: true,
-      },
-    },
+    host: true,
   },
 }))

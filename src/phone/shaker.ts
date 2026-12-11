@@ -10,16 +10,17 @@
 //
 // The looper is LOCAL, identical contract to the drums
 // (src/phone/drums.ts): the grid comes from the transport broadcast + the
-// Cristian offset, REC opens at the next bar boundary, each 16th step of
-// the window samples the PEAK live energy, and the host only learns the
-// finished pattern (shakeloop, ctrl). Quantization applies to the
-// recording only — live shakes sound immediately, unquantized.
+// Cristian offset, REC opens at the next bar boundary, each 16th step
+// keeps the PEAK of its recorded and its live energy (an overdub only
+// adds), the take cycles until REC is pressed again, and the host only
+// learns the envelope (shakeloop, ctrl) at every wrap and on the stop.
+// Quantization applies to the recording only — live shakes sound
+// immediately, unquantized.
 //
 // Phase machine (identical to DrumPads):
 //   idle → wait (REC armed at the next bar boundary)
-//        → rec (window open, envelope sampled)
-//        → loop (window closed: envelope sent, the host takes over
-//                seamlessly from the grid step the window ended on)
+//        → rec (cycling; envelope sampled, sent at each wrap)
+//        → loop (REC again: envelope sent, the host keeps playing it)
 //   loop ↔ hold (LOOP button), hold/idle ← clear
 
 import type { NoteMsg, ShakeLoopMsg } from '../shared/protocol.ts'
@@ -55,14 +56,19 @@ export interface ShakerCache {
 
 // --- envelope constants (tunable) ---
 
-/** Acceleration deviation (in g) that maps to energy ~0.5. */
-const SENS_G = 0.12
+/** Noise gate (in g): deviations below it are hand tremor / handling, not
+ *  a shake — subtracted before scaling, so a held phone stays silent. */
+const NOISE_G = 0.1
+/** Acceleration deviation above the gate (in g) that maps to energy 0.5. */
+const SENS_G = 0.5
 /** Baseline (gravity) tracking window in ms — slower than any shake. */
 const BASELINE_MS = 500
 /** Envelope attack / release time constants in ms — attack must be faster
- *  than release so a shake cuts through faster than it dies away. */
-const ATTACK_MS = 50
-const RELEASE_MS = 150
+ *  than release so a shake cuts through faster than it dies away, and the
+ *  release short enough that every stroke reversal articulates its own
+ *  "chk" instead of smearing into one wash. */
+const ATTACK_MS = 30
+const RELEASE_MS = 70
 /** Live voice on/off floor and the material-delta filter for moves. */
 const FLOOR = 0.04
 const DELTA = 0.03
@@ -115,11 +121,17 @@ export class Shaker {
   private lastSendT = 0
   /** The committed loop envelope (bars*16 values); null = no pattern. */
   private pattern: number[] | null = null
-  /** The envelope being recorded (committed to `pattern` when the window
-   *  closes; a cancel throws it away and keeps the old loop). */
+  /** The envelope being recorded: a copy of `pattern` with the live peaks
+   *  merged in, committed at every wrap and when the recording stops. */
   private recEnv: number[] | null = null
+  /** Grid step where the recording opens (a bar boundary). */
   private recStartStep = 0
-  private recEndStep = 0
+  /** Grid step where the current recording cycle began (congruent with
+   *  startStep once the loop plays). */
+  private recCycleStart = 0
+  /** REC over a held envelope turned the loop on — a cancel while armed
+   *  turns it back off. */
+  private recStartedLoop = false
   /** Grid step where the pattern's step 0 plays first (phase anchor). */
   private startStep = 0
   /** Loop cycle index already ticked — the haptic fires once per wrap. */
@@ -162,7 +174,7 @@ export class Shaker {
     const dt = Math.max(0, t - this.lastSampleT)
     if (t <= this.lastSampleT) return false
     this.lastSampleT = t
-    const dev = Math.max(0, mag - this.baseline)
+    const dev = Math.max(0, mag - this.baseline - NOISE_G)
     const target = saturate(dev / SENS_G)
     const tau = target > this.env ? ATTACK_MS : RELEASE_MS
     this.env += (target - this.env) * Math.min(1, dt / tau)
@@ -213,12 +225,11 @@ export class Shaker {
   pos(): number {
     const g = this.gridStep()
     if (g === null) return -1
-    if (this.phase === 'wait') return 0
+    if (this.phase === 'wait' && !this.loopOn) return 0
     if (this.phase === 'rec') {
-      const span = this.recEndStep - this.recStartStep
-      return Math.min(1, Math.max(0, (g - this.recStartStep) / span))
+      return Math.min(1, Math.max(0, (g - this.recCycleStart) / this.loopSteps()))
     }
-    if (this.phase === 'loop') {
+    if (this.loopOn) {
       const span = this.loopSteps()
       return (((g - this.startStep) % span) + span) % span / span
     }
@@ -248,30 +259,81 @@ export class Shaker {
 
   // --- phase machine + live stream (drive from the UI timer, ~30 Hz) ---
 
-  /** REC: arm at the next bar boundary — instant, local. A playing loop
-   *  from THIS phone is stopped on the host right away: the new take
-   *  replaces it (cancel afterwards leaves it in hold — press LOOP to
-   *  bring it back). */
+  /** REC: arm at the next bar boundary — instant, local. The take
+   *  overdubs the existing envelope at its own length (the bars selector
+   *  only sizes a take on an empty envelope); a playing loop keeps
+   *  playing, a held one starts at the boundary so the player hears what
+   *  they record over. */
   startRec(): void {
     const g = this.gridStep()
     if (g === null || this.phase === 'wait' || this.phase === 'rec') return
-    if (this.loopOn) {
-      this.loopOn = false
-      this.sendLoop()
-    }
-    this.patternBars = this.bars
+    if (!this.pattern) this.patternBars = this.bars
+    const span = this.loopSteps()
     this.recStartStep = nextBarStep(g)
-    this.recEndStep = this.recStartStep + this.bars * BAR_STEPS
-    this.recEnv = new Array(this.bars * BAR_STEPS).fill(0)
+    this.recStartedLoop = false
+    if (this.loopOn) {
+      this.recCycleStart = this.startStep + Math.floor((this.recStartStep - this.startStep) / span) * span
+    } else {
+      this.recCycleStart = this.recStartStep
+      if (this.pattern) {
+        this.startStep = this.recStartStep
+        this.loopOn = true
+        this.recStartedLoop = true
+        this.sendLoop()
+      }
+    }
+    this.recEnv = this.pattern ? [...this.pattern] : new Array(span).fill(0)
     this.phase = 'wait'
     this.io.haptic?.('rec')
   }
 
-  /** REC while recording: cancel — the old pattern is untouched. */
-  cancelRec(): void {
-    if (this.phase !== 'wait' && this.phase !== 'rec') return
+  /** REC while armed: cancel (nothing was recorded). REC while recording:
+   *  stop — the take is committed and sent; a take stopped before its
+   *  first wrap starts playing at the end of that cycle. */
+  stopRec(): void {
+    if (this.phase === 'wait') {
+      this.recEnv = null
+      if (this.recStartedLoop) {
+        this.loopOn = false
+        this.sendLoop()
+      }
+      this.phase = this.pattern ? (this.loopOn ? 'loop' : 'hold') : 'idle'
+      return
+    }
+    if (this.phase !== 'rec') return
+    const g = this.gridStep()
+    if (g !== null) this.syncRec(g)
+    this.pattern = this.recEnv
     this.recEnv = null
-    this.phase = this.pattern ? (this.loopOn ? 'loop' : 'hold') : 'idle'
+    if (!this.pattern) {
+      this.phase = 'idle'
+      return
+    }
+    if (!this.loopOn) {
+      this.loopOn = true
+      this.startStep = this.recCycleStart + this.loopSteps()
+    }
+    this.phase = 'loop'
+    this.sendLoop()
+  }
+
+  /** The armed take opens at its bar boundary; a recording cycle that
+   *  ran out wraps to the next one — the envelope is committed and sent,
+   *  the loop plays it from the wrap step on (the same anchor every wrap,
+   *  so the host keeps its scheduler cursor). */
+  private syncRec(g: number): void {
+    if (this.phase === 'wait' && g >= this.recStartStep) this.phase = 'rec'
+    if (this.phase !== 'rec') return
+    const span = this.loopSteps()
+    if (g < this.recCycleStart + span) return
+    while (g >= this.recCycleStart + span) this.recCycleStart += span
+    this.pattern = this.recEnv ? [...this.recEnv] : null
+    if (!this.loopOn) {
+      this.loopOn = true
+      this.startStep = this.recCycleStart
+    }
+    this.io.haptic?.('tick')
+    this.sendLoop()
   }
 
   /** Phase transitions, per-step peak sampling and the live note stream —
@@ -306,17 +368,11 @@ export class Shaker {
     // the recording window on the shared grid
     const g = this.gridStep()
     if (g === null) return
-    if (this.phase === 'wait' && g >= this.recStartStep) this.phase = 'rec'
-    if (this.phase === 'rec') {
-      if (g >= this.recEndStep) {
-        this.finishRec()
-      } else {
-        // peak energy of the current 16th step
-        const step = Math.floor(g - this.recStartStep)
-        if (step >= 0 && step < this.recEnv!.length && e > this.recEnv![step]) {
-          this.recEnv![step] = e
-        }
-      }
+    this.syncRec(g)
+    if (this.phase === 'rec' && this.recEnv) {
+      // peak energy of the current 16th step
+      const step = Math.floor(g - this.recCycleStart)
+      if (step >= 0 && step < this.recEnv.length && e > this.recEnv[step]) this.recEnv[step] = e
     }
     if (this.phase === 'loop') {
       const cycle = Math.floor((g - this.startStep) / this.loopSteps())
@@ -325,18 +381,6 @@ export class Shaker {
     } else {
       this.lastCycle = null
     }
-  }
-
-  /** Window closed: the envelope is committed and the host is told to
-   *  start it at the exact grid step the window ended on — the loop takes
-   *  over seamlessly, in the same phase it was played in. */
-  private finishRec(): void {
-    this.pattern = this.recEnv
-    this.recEnv = null
-    this.loopOn = true
-    this.phase = 'loop'
-    this.startStep = this.recEndStep
-    this.sendLoop()
   }
 
   /** LOOP button: stop (pattern kept, `hold`) / start (at the next bar

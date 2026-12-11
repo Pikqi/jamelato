@@ -89,10 +89,16 @@
     }
     #bpm:empty, #note:empty, #back[hidden] { display: none; }
     #name { pointer-events: auto; flex: 1 1 64px; min-width: 64px; width: 0; }
+    /* the back chip names where it leads: a chevron plus the current
+       instrument's icon in its accent color */
     #back {
-      pointer-events: auto; width: var(--control-h); padding: 0;
-      justify-content: center; font-size: 18px;
+      pointer-events: auto; gap: 2px; padding: 0 8px 0 4px; cursor: pointer;
+      border-color: color-mix(in srgb, var(--accent, #999) 45%, var(--border-strong));
+      transition: background .12s, transform .12s;
     }
+    #back:active { background: var(--surface-3); transform: scale(.94); }
+    #back .back-chevron { width: 18px; height: 18px; color: var(--text-dim); }
+    #back .picker-icon { width: 27px; height: 18px; margin: 0; color: var(--accent, var(--text)); }
     /* a long stage text shrinks into an ellipsis instead of pushing the
        header off-screen */
     #status {
@@ -226,6 +232,16 @@
       justify-content: safe center; padding: calc(var(--header-h) + 4px) 16px 16px;
       overflow-y: auto; }
     .picker-title { font-size: 20px; color: var(--text); }
+    /* mid-jam only: leaves the picker for the instrument still mounted */
+    .picker-close {
+      position: fixed; top: var(--gap); left: var(--edge);
+      height: var(--control-h); display: inline-flex; align-items: center; gap: 4px;
+      padding: 0 12px 0 6px; border-radius: var(--radius); cursor: pointer;
+      border: 1px solid var(--border-strong); background: var(--chip-bg); color: var(--text);
+      font: 13px/1 var(--font);
+    }
+    .picker-close:active { background: var(--surface-3); }
+    .picker-close .back-chevron { width: 18px; height: 18px; color: var(--text-dim); }
     .picker-cards { display: grid; gap: var(--edge); width: 100%; max-width: 480px;
       grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
     .picker-card { --accent: #999; padding: 14px 10px;
@@ -255,7 +271,7 @@
 <body>
   <div id="pad"></div>
   <header>
-    <button id="back" aria-label="back to instruments">←</button>
+    <button id="back" aria-label="change instrument"></button>
     <input id="name" value="Mika" autocomplete="off">
     <span id="status">connecting…</span>
     <span id="bpm"></span>

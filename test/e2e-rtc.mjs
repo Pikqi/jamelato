@@ -7,11 +7,11 @@
 // state), not internal objects — that is the point of e2e: what the user
 // sees. The phone is asserted via the window.__pongs counter (phone.ts).
 //
-// Standalone: starts the signaling server and vite itself. Ports are
-// configurable via env so parallel worktrees do not fight over the
-// defaults: SIG_PORT (default 3001), HTTP_PORT (default 5173, vite),
-// CDP_BASE (default 9222; one debug port per browser, +1 each). Ports
-// must be free (no leftover servers/chromium).
+// Standalone: starts vite itself (signaling rides its server on /sig).
+// Ports are configurable via env so parallel worktrees do not fight over
+// the defaults: HTTP_PORT (default 5173, vite), CDP_BASE (default 9222;
+// one debug port per browser, +1 each). Ports must be free (no leftover
+// servers/chromium).
 // Run: node test/e2e-rtc.mjs  (or CHROME=… for a different binary)
 
 import { spawn } from 'node:child_process'
@@ -19,7 +19,6 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const SIG_PORT = Number(process.env.SIG_PORT) || 3001
 const HTTP_PORT = Number(process.env.HTTP_PORT) || 5173
 const CDP_BASE = Number(process.env.CDP_BASE) || 9222
 const BASE = `http://localhost:${HTTP_PORT}`
@@ -45,7 +44,6 @@ async function portFree(port) {
 }
 
 for (const [port, name] of [
-  [SIG_PORT, 'signaling'],
   [HTTP_PORT, 'vite'],
   [CDP_BASE, 'host CDP'],
   [CDP_BASE + 1, 'phone CDP'],
@@ -53,20 +51,15 @@ for (const [port, name] of [
 ]) {
   if (!(await portFree(port))) {
     console.log(
-      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set SIG_PORT/HTTP_PORT/CDP_BASE)`,
+      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set HTTP_PORT/CDP_BASE)`,
     )
     process.exit(1)
   }
 }
 
 // --- servers ---
-const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
-  stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
-})
 const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(HTTP_PORT), '--strictPort'], {
   stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
 async function waitHttp(url, ms = 20000) {
   const t0 = Date.now()
@@ -80,7 +73,6 @@ async function waitHttp(url, ms = 20000) {
 }
 if (!(await waitHttp(`${BASE}/play`))) {
   console.log(`FAIL  vite did not come up on :${HTTP_PORT}`)
-  sig.kill('SIGKILL')
   vite.kill('SIGKILL')
   process.exit(1)
 }
@@ -209,6 +201,10 @@ try {
   )
   const backVisible = `getComputedStyle(document.querySelector('#back')).display !== 'none'`
   check('phone: no back button on the picker', (await phone.evalJs(backVisible)) === false)
+  check(
+    'phone: the first-visit picker has no way out (nothing to go back to)',
+    (await phone.evalJs('document.querySelector(".picker-close") === null')) === true,
+  )
   await phone.evalJs(`document.querySelector('.picker-card[data-instrument="pad"]').click()`)
   await sleep(500)
   const picked = await phone.evalJs('window.__elato.instrument')
@@ -623,6 +619,12 @@ try {
   // must not undo a pick made after it — the shaker must stay mounted
   // once its own hello's welcome has arrived ---
   await phone.evalJs('document.querySelector("#back").click()')
+  const shakerCard = await phone.evalJs(`(() => {
+    const card = document.querySelector('.picker-card[data-instrument="shaker"]')
+    return { hidden: card.hidden, shown: card.getClientRects().length > 0, bass: document.querySelector('.picker-card[data-instrument="bass"]').getClientRects().length > 0 }
+  })()`)
+  check('phone: the shaker card is hidden in the picker (the others show)', shakerCard.hidden && !shakerCard.shown && shakerCard.bass, JSON.stringify(shakerCard))
+  // the hidden card still routes a pick (dev/e2e path)
   await phone.evalJs(`document.querySelector('.picker-card[data-instrument="shaker"]').click()`)
   await sleep(800)
   const corr2 = await phone.evalJs(`(() => ({
@@ -643,6 +645,29 @@ try {
     if (/· Shaker/.test(shakerDom)) break
   }
   check('host: the pick re-routes the player (dashboard shows Shaker)', /p1 — Mika · Shaker/.test(shakerDom), JSON.stringify(shakerDom.slice(0, 80)))
+  // the back chip shows the mounted instrument; the mid-jam picker can be
+  // left without a pick (no remount — the shaker UI stays the same node)
+  await phone.evalJs('window.__shakerNode = document.querySelector(".shaker")')
+  const chip = await phone.evalJs(`(() => ({
+    cls: document.querySelector('#back').className,
+    icon: document.querySelector('#back .picker-icon') !== null,
+  }))()`)
+  check('phone: the back chip carries the current instrument (shaker icon + accent)', chip.cls === 'accent-shaker' && chip.icon, JSON.stringify(chip))
+  await phone.evalJs('document.querySelector("#back").click()')
+  const closeLabel = await phone.evalJs('document.querySelector(".picker-close")?.textContent ?? null')
+  check('phone: the mid-jam picker offers a way back (Shaker)', closeLabel === 'Shaker', JSON.stringify(closeLabel))
+  await phone.evalJs('document.querySelector(".picker-close").click()')
+  const closed = await phone.evalJs(`(() => ({
+    picker: document.querySelector('.picker') !== null,
+    instrument: window.__elato.instrument,
+    sameUi: document.querySelector('.shaker') === window.__shakerNode,
+    back: getComputedStyle(document.querySelector('#back')).display !== 'none',
+  }))()`)
+  check(
+    'phone: closing the picker keeps the instrument mounted (no remount)',
+    !closed.picker && closed.instrument === 'shaker' && closed.sameUi && closed.back,
+    JSON.stringify(closed),
+  )
   // back to the pad for the sections below
   await phone.evalJs('document.querySelector("#back").click()')
   await phone.evalJs(`document.querySelector('.picker-card[data-instrument="pad"]').click()`)
@@ -667,6 +692,67 @@ try {
     JSON.stringify(mixedDom.slice(0, 80)),
   )
   await host.evalJs(`document.querySelector('.pcard button.mute').click()`) // back to unmuted
+  await sleep(400)
+
+  // a real press held across several 250 ms dashboard rebuilds still clicks
+  const muteAt = await host.evalJs(`(() => {
+    const b = document.querySelector('.pcard button.mute')
+    b.scrollIntoView({ block: 'center' })
+    const r = b.getBoundingClientRect()
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  })()`)
+  const mouse = (type) =>
+    host.send('Input.dispatchMouseEvent', { type, ...muteAt, button: 'left', clickCount: 1 })
+  await mouse('mousePressed')
+  await sleep(700)
+  await mouse('mouseReleased')
+  await sleep(100)
+  const slowMute = await host.evalJs(`document.querySelector('.pcard button.mute').textContent`)
+  check('mute: a slow press spanning dashboard rebuilds still toggles Mute', slowMute === 'Muted', slowMute)
+  await host.evalJs(`document.querySelector('.pcard button.mute').click()`) // back to unmuted
+
+  // --- volume + 3-band EQ strip on the card, and the master strip ---
+  const stripKeys = await host.evalJs(`JSON.stringify([
+    [...document.querySelectorAll('.pcard input[data-mix]')].map((i) => i.dataset.mix),
+    [...document.querySelectorAll('#master input[data-mix]')].map((i) => i.dataset.mix),
+  ])`)
+  check(
+    'mixer: Vol/Low/Mid/High sliders on the card and on the master strip',
+    stripKeys === JSON.stringify([['volume', 'low', 'mid', 'high'], ['volume', 'low', 'mid', 'high']]),
+    stripKeys,
+  )
+  await host.evalJs(`(() => {
+    for (const [k, v] of [['volume', '0.4'], ['high', '-6']]) {
+      const i = document.querySelector('.pcard input[data-mix="' + k + '"]')
+      i.value = v
+      i.dispatchEvent(new Event('input'))
+    }
+  })()`)
+  await sleep(700) // past a few 250 ms re-renders — the values must stick
+  const stripDom = await host.evalJs(`document.querySelector('.pcard .mixstrip').textContent`)
+  check(
+    'mixer: a volume and an EQ move stick across re-renders',
+    /Vol40%/.test(stripDom) && /High-6 dB/.test(stripDom),
+    JSON.stringify(stripDom),
+  )
+  await host.evalJs(`document.querySelector('.pcard button.mute').click()`)
+  await sleep(400)
+  await host.evalJs(`document.querySelector('.pcard button.mute').click()`)
+  await sleep(400)
+  const afterMute = await host.evalJs(`document.querySelector('.pcard .mixstrip').textContent`)
+  check('mixer: mute/unmute keeps the fader volume', /Vol40%/.test(afterMute), JSON.stringify(afterMute))
+  await host.evalJs(`(() => {
+    for (const k of ['volume', 'high']) {
+      document.querySelector('.pcard input[data-mix="' + k + '"]').dispatchEvent(new MouseEvent('dblclick'))
+    }
+  })()`)
+  await sleep(400)
+  const resetDom = await host.evalJs(`document.querySelector('.pcard .mixstrip').textContent`)
+  check(
+    'mixer: double-click resets a slider (unity, flat)',
+    /Vol100%/.test(resetDom) && /High0 dB/.test(resetDom),
+    JSON.stringify(resetDom),
+  )
 
   // --- ICE failure surfaced on the card: a failed connection must be
   // visible mid-party — the card shows a persistent connection-failed
@@ -867,7 +953,6 @@ try {
 
   host.chrome.kill('SIGKILL')
 } finally {
-  sig.kill('SIGKILL')
   vite.kill('SIGKILL')
 }
 

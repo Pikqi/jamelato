@@ -14,9 +14,9 @@
 // rendered DOM and the documented debug handles (window.__elato), not
 // internals.
 //
-// Standalone: starts signaling + vite itself. Ports are configurable via
-// env so parallel worktrees do not fight over the defaults: SIG_PORT
-// (default 3001), HTTP_PORT (default 5173, vite), CDP_BASE (default
+// Standalone: starts vite itself (signaling rides its server on /sig).
+// Ports are configurable via env so parallel worktrees do not fight over
+// the defaults: HTTP_PORT (default 5173, vite), CDP_BASE (default
 // 9222; one debug port per browser, +1 each). Ports must be free.
 // Run: node test/e2e-shaker.mjs (CHROME=… for a different binary).
 
@@ -25,7 +25,6 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const SIG_PORT = Number(process.env.SIG_PORT) || 3001
 const HTTP_PORT = Number(process.env.HTTP_PORT) || 5173
 const CDP_BASE = Number(process.env.CDP_BASE) || 9222
 const BASE = `http://localhost:${HTTP_PORT}`
@@ -51,27 +50,21 @@ async function portFree(port) {
 }
 
 for (const [port, name] of [
-  [SIG_PORT, 'signaling'],
   [HTTP_PORT, 'vite'],
   [CDP_BASE, 'host CDP'],
   [CDP_BASE + 1, 'phone CDP'],
 ]) {
   if (!(await portFree(port))) {
     console.log(
-      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set SIG_PORT/HTTP_PORT/CDP_BASE)`,
+      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set HTTP_PORT/CDP_BASE)`,
     )
     process.exit(1)
   }
 }
 
 // --- servers ---
-const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
-  stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
-})
 const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(HTTP_PORT), '--strictPort'], {
   stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
 async function waitHttp(url, ms = 20000) {
   const t0 = Date.now()
@@ -85,7 +78,6 @@ async function waitHttp(url, ms = 20000) {
 }
 if (!(await waitHttp(`${BASE}/play`))) {
   console.log(`FAIL  vite did not come up on :${HTTP_PORT}`)
-  sig.kill('SIGKILL')
   vite.kill('SIGKILL')
   process.exit(1)
 }
@@ -299,6 +291,10 @@ try {
   check(`host: shakeloop arrived with the envelope (taps: ${taps})`, recState.loopOn === true && recState.peaks >= 2, JSON.stringify(recState))
   const barsShown = await phone.evalJs('document.querySelectorAll(".shaker-envbar").length')
   check('phone: the envelope strip renders one bar per 16th step', barsShown === 16, `bars=${barsShown}`)
+  // the take keeps cycling after the wrap — only REC again stops it
+  const stillRec = await phone.evalJs('document.querySelector(".shaker-phase").textContent')
+  check('the recording keeps going after the loop wraps', stillRec === 'RECORDING — play!', stillRec)
+  await phone.evalJs('document.querySelector(".shaker-rec").click()') // stop
 
   const loopLabel = await pollJs(phone, 'document.querySelector(".shaker-phase").textContent === "LOOP"', 3000)
   check('phone: phase label shows LOOP (local clock)', loopLabel === true)
@@ -314,16 +310,15 @@ try {
   const replayed = await hostShaker(host, `window.__elato.instruments.get("shaker").debugState("p1").played >= ${playedBefore + recState.peaks}`, 12000)
   check(`host: the loop replays the envelope (played ${playedBefore} → grows by ${recState.peaks})`, replayed === true)
 
-  // --- REC over a playing loop stops it on the host ---
+  // --- REC over a playing loop overdubs: the host keeps playing ---
   await phone.evalJs('document.querySelector(".shaker-rec").click()')
-  const recStopped = await hostShaker(host, 'window.__elato.instruments.get("shaker").debugState("p1").loopOn === false', 3000)
-  check('REC again stops the host loop from this phone', recStopped === true)
-  await phone.evalJs('document.querySelector(".shaker-rec").click()') // cancel
-  const holdBack = await pollJs(phone, 'document.querySelector(".shaker-phase").textContent === "recorded — press LOOP"', 3000)
-  check('cancel returns to hold with the old pattern', holdBack === true)
-  await phone.evalJs('document.querySelector(".shaker-loop").click()') // LOOP back on
-  const loopRestored = await hostShaker(host, 'window.__elato.instruments.get("shaker").debugState("p1").loopOn === true', 3000)
-  check('LOOP brings the old pattern back', loopRestored === true)
+  await sleep(1500)
+  const dubState = await host.evalJs('window.__elato.instruments.get("shaker").debugState("p1")')
+  check('REC over a playing loop keeps it playing on the host (overdub)', dubState.loopOn === true, JSON.stringify(dubState))
+  await phone.evalJs('document.querySelector(".shaker-rec").click()') // stop (or cancel while armed)
+  const loopKeptUi = await pollJs(phone, 'document.querySelector(".shaker-phase").textContent === "LOOP"', 3000)
+  const loopKeptHost = await host.evalJs('window.__elato.instruments.get("shaker").debugState("p1").loopOn')
+  check('REC again ends the overdub, the loop plays on', loopKeptUi === true && loopKeptHost === true)
 
   // --- LOOP off/on via the real button (absolute state over ctrl) ---
   await phone.evalJs('document.querySelector(".shaker-loop").click()')
@@ -390,6 +385,7 @@ try {
     }
     const s = await host.evalJs('window.__elato.instruments.get("shaker").debugState("p2")')
     check('re-record: the loop plays again on the host', s.loopOn === true && s.peaks >= 2, JSON.stringify(s))
+    await phone.evalJs('document.querySelector(".shaker-rec").click()') // stop
   }
 
   // --- phone drop → bye → the player's loop state is released ---
@@ -415,7 +411,6 @@ try {
 
   host.chrome.kill('SIGKILL')
 } finally {
-  sig.kill('SIGKILL')
   vite.kill('SIGKILL')
 }
 

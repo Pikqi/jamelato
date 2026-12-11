@@ -43,6 +43,11 @@ const padEl = $("#pad");
 /** Instrument selection key — the last choice survives a page reload. */
 const INSTRUMENT_KEY = "elato-instrument";
 
+/** Instruments kept off the picker (their card is rendered hidden). They
+ *  stay reachable through ?instrument= — the e2e suites and dev use it —
+ *  but a remembered choice of one does not skip the picker. */
+const HIDDEN_INSTRUMENTS: ReadonlySet<InstrumentId> = new Set(["shaker"]);
+
 /** Remember the choice (localStorage) — see instrumentAtStart. */
 function rememberInstrument(id: InstrumentId): void {
   try {
@@ -62,7 +67,7 @@ function urlInstrument(): InstrumentId | null {
 function savedInstrument(): InstrumentId | null {
   try {
     const saved = localStorage.getItem(INSTRUMENT_KEY);
-    return isInstrumentId(saved) ? saved : null;
+    return isInstrumentId(saved) && !HIDDEN_INSTRUMENTS.has(saved) ? saved : null;
   } catch {
     // localStorage unavailable — nothing remembered
     return null;
@@ -271,9 +276,8 @@ const switchInstrument = (next: InstrumentId, note?: string): void => {
   mounted = mount.instance;
   noteEl.textContent = note ?? "";
   // any explicit choice retires the first-visit picker
-  pickerEl?.remove();
-  pickerEl = null;
-  backEl.hidden = false;
+  closePicker();
+  renderBack();
 };
 
 /** A pick (first visit or the back button) rides the same ordered ctrl
@@ -307,9 +311,26 @@ const PICKER_ICONS: Record<InstrumentId, string> = {
   piano: '<svg class="picker-icon" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="36" height="24" rx="3"/><path d="M15 4v24M24 4v24M33 4v24"/><path d="M12 4h6v13h-6zM21 4h6v13h-6zM30 4h6v13h-6z" fill="currentColor" stroke="none"/></svg>',
 };
 
+const CHEVRON =
+  '<svg class="back-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>';
+
+/** The back chip shows where the player is: the mounted instrument's icon,
+ *  tinted with its accent. */
+const renderBack = (): void => {
+  backEl.innerHTML = CHEVRON + PICKER_ICONS[instrumentId];
+  backEl.className = `accent-${instrumentId}`;
+  backEl.setAttribute("aria-label", `change instrument (now ${INSTRUMENT_LABELS[instrumentId]})`);
+};
+
+const closePicker = (): void => {
+  pickerEl?.remove();
+  pickerEl = null;
+  backEl.hidden = false;
+};
+
 /** Opens the picker overlay — the card of the instrument currently
  *  mounted is marked, so the player sees what they play. */
-const openPicker = (): void => {
+const openPicker = (midJam: boolean): void => {
   const picker = document.createElement("div");
   picker.className = "picker";
   const title = document.createElement("div");
@@ -322,6 +343,7 @@ const openPicker = (): void => {
     const card = document.createElement("button");
     card.className = "picker-card";
     card.dataset.instrument = id;
+    card.hidden = HIDDEN_INSTRUMENTS.has(id);
     card.insertAdjacentHTML("afterbegin", PICKER_ICONS[id]);
     const name = document.createElement("div");
     name.className = "picker-name";
@@ -341,16 +363,31 @@ const openPicker = (): void => {
     cards.append(card);
   }
   picker.append(cards);
+  // mid-jam the picker is a detour: a way out that keeps the instrument
+  // mounted (no remount, no hello). A first visit has nothing to go back to.
+  if (midJam) {
+    const close = document.createElement("button");
+    close.className = "picker-close";
+    close.innerHTML = CHEVRON;
+    close.append(INSTRUMENT_LABELS[instrumentId]);
+    close.setAttribute("aria-label", `back to ${INSTRUMENT_LABELS[instrumentId]}`);
+    close.addEventListener("click", closePicker);
+    picker.append(close);
+  }
   document.body.append(picker);
   pickerEl = picker;
   backEl.hidden = true;
 };
 
-if (firstVisit) openPicker();
+renderBack();
+if (firstVisit) openPicker(false);
 
 // The back button is the mid-jam way back into the picker.
 backEl.addEventListener("click", () => {
-  if (pickerEl === null) openPicker();
+  if (pickerEl === null) openPicker(true);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && pickerEl?.querySelector(".picker-close")) closePicker();
 });
 
 // Heartbeat ping every ~150 ms: keeps the WiFi radio awake and carries the

@@ -1,6 +1,9 @@
-// Drum machine engine: 8 synthesized one-shot drums (no sample files)
-// and a per-player loop on the shared tempo grid
-// (src/host/transport.ts).
+// Drum machine engine: 8 synthesized one-shot lanes per kit (voices in
+// src/host/drumkits.ts, no sample files) and a per-player loop on the
+// shared tempo grid (src/host/transport.ts). The kit is the player's own
+// setting (`kit` param): it voices both their free play and their loop
+// playback — a kit switch re-voices the loop from the next scheduled hit,
+// the pattern itself is untouched. A bye drops it with the loop.
 //
 // All looper TIMING lives on the phone (src/phone/drums.ts): it
 // reconstructs the grid locally (transport broadcast + its Cristian
@@ -20,13 +23,15 @@
 // instrument — the phone caches its pattern across switches, so
 // switching back does not clobber the playing loop.
 
-import type { DrumLoopMsg } from '../shared/protocol.ts'
+import type { DrumLoopMsg, ParamMsg } from '../shared/protocol.ts'
 import type { InstrumentEngine } from './instruments.ts'
 import type { AudioHost } from './audio.ts'
 import { BAR_STEPS } from '../shared/tempo.ts'
 import { Transport } from './transport.ts'
+import { DRUM_COUNT, DEFAULT_KIT, DRUM_KITS, KIT_PARAM, kitIndex } from '../shared/drumkits.ts'
+import { playVoice } from './drumkits.ts'
 
-export const DRUM_COUNT = 8
+export { DRUM_COUNT }
 
 /** Phone sends x = drum / (DRUM_COUNT - 1) → drum index. */
 export function xToDrum(x: number): number {
@@ -50,6 +55,8 @@ export interface LoopView {
   /** Loop step → drum lanes hit there. */
   hits: ReadonlyMap<number, readonly number[]>
   on: boolean
+  /** Label of the kit the loop plays with. */
+  kit: string
   /** Loop-relative step audible right now — null when nothing sounds
    *  (loop off, or the start step is still in the future). */
   currentStep: number | null
@@ -73,6 +80,8 @@ export class Drums implements InstrumentEngine {
   private readonly audio: AudioHost
   private readonly transport: Transport
   private readonly loops = new Map<string, Loop>()
+  /** Kit index per player — default until the phone's `kit` param. */
+  private readonly kits = new Map<string, number>()
   /** Pointers down: `${playerId}:${noteId}` — the held heartbeat releases
    *  these; the drum sound itself is a one-shot that ends on its own. */
   private readonly held = new Set<string>()
@@ -129,6 +138,7 @@ export class Drums implements InstrumentEngine {
     if (playerId === undefined) {
       this.held.clear()
       this.loops.clear()
+      this.kits.clear()
       return
     }
     const prefix = `${playerId}:`
@@ -136,6 +146,18 @@ export class Drums implements InstrumentEngine {
       if (key.startsWith(prefix)) this.held.delete(key)
     }
     this.loops.delete(playerId)
+    this.kits.delete(playerId)
+  }
+
+  /** The player's kit choice (already ordered by newerParam). */
+  setParam(playerId: string, msg: ParamMsg): void {
+    if (msg.id !== KIT_PARAM) return
+    this.kits.set(playerId, kitIndex(msg.values.kit))
+  }
+
+  /** The player's current kit index. */
+  kitOf(playerId: string): number {
+    return this.kits.get(playerId) ?? DEFAULT_KIT
   }
 
   /** The phone-recorded pattern: validate, store, (re)start playback.
@@ -190,6 +212,7 @@ export class Drums implements InstrumentEngine {
       startStep: lp.startStep,
       hits: lp.hits,
       on: lp.on,
+      kit: DRUM_KITS[this.kitOf(playerId)].label,
       currentStep:
         lp.on && step >= lp.startStep
           ? ((step - lp.startStep) % lp.loopSteps + lp.loopSteps) % lp.loopSteps
@@ -203,6 +226,7 @@ export class Drums implements InstrumentEngine {
     loopOn: boolean
     recorded: number
     played: number
+    kit: string
   } {
     const lp = this.loopOf(playerId)
     let recorded = 0
@@ -212,6 +236,7 @@ export class Drums implements InstrumentEngine {
       loopOn: lp.on,
       recorded,
       played: lp.played,
+      kit: DRUM_KITS[this.kitOf(playerId)].id,
     }
   }
 
@@ -260,128 +285,16 @@ export class Drums implements InstrumentEngine {
     }
   }
 
-  // --- synthesized one-shot drums (Web Audio only, no samples) ---
-
-  private noiseBuffer(ctx: AudioContext): AudioBuffer {
+  private playAt(playerId: string, at: number, drum: number): void {
+    const ctx = this.audio.ensure()
+    const out = this.audio.channel(playerId)
+    if (!ctx || !out) return
     if (!this.noise) {
       const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
       const data = buf.getChannelData(0)
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
       this.noise = buf
     }
-    return this.noise
-  }
-
-  /** Exponential one-shot envelope on a fresh gain node → the player's
-   *  channel (mute/solo point). */
-  private env(at: number, peak: number, dur: number, dest: AudioNode): { ctx: AudioContext; g: GainNode } {
-    const ctx = this.audio.ensure()!
-    const g = ctx.createGain()
-    g.gain.setValueAtTime(peak, at)
-    g.gain.exponentialRampToValueAtTime(0.001, at + dur)
-    g.connect(dest)
-    return { ctx, g }
-  }
-
-  private noiseSource(ctx: AudioContext, at: number): AudioBufferSourceNode {
-    const src = ctx.createBufferSource()
-    src.buffer = this.noiseBuffer(ctx)
-    src.start(at)
-    return src
-  }
-
-  private playAt(playerId: string, at: number, drum: number): void {
-    const ctx = this.audio.ensure()
-    const out = this.audio.channel(playerId)
-    if (!ctx || !out) return
-    switch (drum) {
-      case 0: {
-        // kick: sine with a pitch drop + click transient
-        const { g } = this.env(at, 0.9, 0.3, out)
-        const osc = ctx.createOscillator()
-        osc.type = 'sine'
-        osc.frequency.setValueAtTime(150, at)
-        osc.frequency.exponentialRampToValueAtTime(45, at + 0.12)
-        osc.connect(g)
-        osc.start(at)
-        osc.stop(at + 0.32)
-        break
-      }
-      case 1: {
-        // snare: filtered noise + a short body tone
-        const { g } = this.env(at, 0.55, 0.18, out)
-        const bp = ctx.createBiquadFilter()
-        bp.type = 'bandpass'
-        bp.frequency.value = 1800
-        bp.Q.value = 1
-        this.noiseSource(ctx, at).connect(bp).connect(g)
-        const body = ctx.createOscillator()
-        body.type = 'triangle'
-        body.frequency.setValueAtTime(185, at)
-        const bg = ctx.createGain()
-        bg.gain.setValueAtTime(0.4, at)
-        bg.gain.exponentialRampToValueAtTime(0.001, at + 0.1)
-        body.connect(bg).connect(out)
-        body.start(at)
-        body.stop(at + 0.12)
-        break
-      }
-      case 2:
-      case 3: {
-        // hi-hat closed / open: high-passed noise, decay length differs
-        const dur = drum === 2 ? 0.06 : 0.35
-        const { g } = this.env(at, drum === 2 ? 0.35 : 0.28, dur, out)
-        const hp = ctx.createBiquadFilter()
-        hp.type = 'highpass'
-        hp.frequency.value = 7000
-        this.noiseSource(ctx, at).connect(hp).connect(g)
-        break
-      }
-      case 4: {
-        // clap: band-passed noise with a retriggered envelope
-        const { g } = this.env(at, 0.5, 0.12, out)
-        g.gain.setValueAtTime(0.15, at)
-        for (const off of [0, 0.012, 0.024]) g.gain.setValueAtTime(0.5, at + off)
-        g.gain.exponentialRampToValueAtTime(0.001, at + 0.12)
-        const bp = ctx.createBiquadFilter()
-        bp.type = 'bandpass'
-        bp.frequency.value = 1500
-        bp.Q.value = 2
-        this.noiseSource(ctx, at).connect(bp).connect(g)
-        break
-      }
-      case 5:
-      case 6: {
-        // toms: pitched sine drops
-        const hi = drum === 5
-        const { g } = this.env(at, hi ? 0.7 : 0.8, hi ? 0.3 : 0.35, out)
-        const osc = ctx.createOscillator()
-        osc.type = 'sine'
-        osc.frequency.setValueAtTime(hi ? 200 : 130, at)
-        osc.frequency.exponentialRampToValueAtTime(hi ? 90 : 60, at + 0.2)
-        osc.connect(g)
-        osc.start(at)
-        osc.stop(at + 0.38)
-        break
-      }
-      default: {
-        // cowbell: two detuned squares through a band-pass
-        const { g } = this.env(at, 0.4, 0.25, out)
-        const bp = ctx.createBiquadFilter()
-        bp.type = 'bandpass'
-        bp.frequency.value = 800
-        bp.Q.value = 1
-        bp.connect(g)
-        for (const f of [540, 800]) {
-          const osc = ctx.createOscillator()
-          osc.type = 'square'
-          osc.frequency.value = f
-          osc.connect(bp)
-          osc.start(at)
-          osc.stop(at + 0.27)
-        }
-        break
-      }
-    }
+    playVoice(DRUM_KITS[this.kitOf(playerId)].id, { ctx, out, noise: this.noise }, at, drum)
   }
 }

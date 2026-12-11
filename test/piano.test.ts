@@ -52,11 +52,14 @@ piano.advance()
 piano.hit(5, 2)
 t = 2500 // g = 20.32 — held 4 steps
 piano.lift(5)
-t = 6050 // g = 48.72 — the window closes
+t = 6050 // g = 48.72 — the cycle wraps, the recording keeps going
 piano.advance()
-eq('the recording goes out as one chordloop', sent.at(-1), {
+eq('the wrap sends the take as one chordloop', sent.at(-1), {
   type: 'chordloop', bars: 2, startStep: 48, hits: [[0, 2, 4]], on: true, t: 6050,
 })
+eq('the recording cycles on', piano.phase, 'rec')
+piano.stopRec()
+eq('REC again stops it, same start', [piano.phase, (sent.at(-1) as ChordLoopMsg).startStep], ['loop', 48])
 
 piano.toggleStep(8, 6)
 eq('a timeline tap sends the whole line, same start', sent.at(-1), {

@@ -6,23 +6,35 @@
 // grid from the transport broadcast ({t, step} + bpm) and its Cristian
 // clock offset (from its own pings/pongs — the offset callback), and
 // then decides everything itself: when the recording starts (next bar
-// boundary), how long it lasts, which hits land in the window
-// (quantized to 16ths at the true touch time — more accurate than
-// arrival-time quantization on the host), the live preview and the
-// playhead. The host only learns the RESULT: a drumloop message when
-// the recording finishes, on LOOP/CLEAR, and in the snapshot.
+// boundary), which hits land in the loop (quantized to 16ths at the true
+// touch time — more accurate than arrival-time quantization on the
+// host), the live preview and the playhead. The host only learns the
+// RESULT: a drumloop message at every loop wrap while recording, when the
+// recording stops, on LOOP/CLEAR, and in the snapshot.
+//
+// Recording OVERDUBS: a take starts from the existing pattern (snares
+// first, kicks on the next pass) and keeps cycling — at every wrap the
+// merged pattern goes to the host, which plays it while the player keeps
+// recording on top. Only a second REC press stops it.
 //
 // The phase state machine (advance() is called by the UI timer, ~50 ms):
 //   idle → wait (REC: armed, waiting for the bar boundary)
-//        → rec (window open, hits recorded)
-//        → loop (window closed: pattern sent, host plays it back from
-//                the very grid step the window ended on — seamless)
+//        → rec (cycling; hits merged into the pattern, sent at each wrap)
+//        → loop (REC again: pattern sent, host keeps playing it)
 //   loop ↔ hold (LOOP button: stop/start; the pattern stays)
 //   hold/idle ← clear (CLEAR: empty pattern + off)
+//
+// The kit (src/shared/drumkits.ts) is the player's own setting, like the
+// pad's tone: a pick goes out as one `kit` param commit (ctrl), the
+// snapshot re-declares it on every link-up and the page cache keeps it
+// across switches and reloads. The pattern never changes with the kit.
 
-import type { DrumLoopMsg, NoteMsg } from '../shared/protocol.ts'
+import type { DrumLoopMsg, NoteMsg, ParamMsg } from '../shared/protocol.ts'
 import type { HapticsIO } from './haptics.ts'
 import { BAR_STEPS, DEFAULT_BPM, STEPS_PER_BEAT } from '../shared/tempo.ts'
+import { DRUM_COUNT, DRUM_KITS, KIT_PARAM, kitIndex, nextKit, type DrumKit } from '../shared/drumkits.ts'
+
+export { DRUM_COUNT }
 
 export interface TransportInfo {
   bpm: number
@@ -38,7 +50,7 @@ export interface TransportInfo {
 }
 
 export interface DrumsIO extends HapticsIO {
-  send: (msg: NoteMsg | DrumLoopMsg) => void
+  send: (msg: NoteMsg | DrumLoopMsg | ParamMsg) => void
   /** Local acknowledge — vibration, does not wait for the host. */
   vibrate?: () => void
   now?: () => number
@@ -64,25 +76,17 @@ export interface DrumCache {
   on: boolean
   /** Phase anchor of the playing loop (grid step of the pattern start). */
   startStep: number
+  /** Kit index in DRUM_KITS (absent in a cache from before kits). */
+  kit?: number
 }
-
-export const DRUM_COUNT = 8
-
-/** Must match the host drum order (src/host/drums.ts playAt cases). */
-export const DRUM_LABELS = [
-  'kick',
-  'snare',
-  'hihat',
-  'open hihat',
-  'clap',
-  'high tom',
-  'low tom',
-  'cymbal',
-] as const
 
 /** First bar-boundary grid step at or after the fractional step g. */
 export function nextBarStep(g: number): number {
   return Math.max(0, Math.ceil(g / BAR_STEPS)) * BAR_STEPS
+}
+
+function clonePattern(p: Map<number, number[]>): Map<number, number[]> {
+  return new Map([...p].map(([step, drums]) => [step, [...drums]]))
 }
 
 export class DrumPads {
@@ -92,6 +96,8 @@ export class DrumPads {
   patternBars = 2
   phase: DrumPhase = 'idle'
   loopOn = false
+  /** Index of the player's kit in DRUM_KITS. */
+  kit: number
 
   private readonly io: DrumsIO
   /** pointerId → drum index. */
@@ -100,11 +106,17 @@ export class DrumPads {
   private readonly now: () => number
   /** The committed loop pattern: loop step → drum indices. */
   private pattern = new Map<number, number[]>()
-  /** The pattern being recorded (committed to `pattern` when the
-   *  window closes; a cancel throws it away and keeps the old loop). */
+  /** The pattern being recorded: a copy of `pattern` plus the overdubbed
+   *  hits, committed at every wrap and when the recording stops. */
   private recPattern: Map<number, number[]> | null = null
+  /** Grid step where the recording opens (a bar boundary). */
   private recStartStep = 0
-  private recEndStep = 0
+  /** Grid step where the current recording cycle began (congruent with
+   *  startStep once the loop plays). */
+  private recCycleStart = 0
+  /** REC over a held pattern turned the loop on — a cancel while armed
+   *  turns it back off. */
+  private recStartedLoop = false
   /** Grid step where the pattern's step 0 plays first (phase anchor). */
   private startStep = 0
   /** Loop cycle index already ticked — the haptic fires once per wrap. */
@@ -113,6 +125,7 @@ export class DrumPads {
   constructor(io: DrumsIO, cache?: DrumCache) {
     this.io = io
     this.now = io.now ?? (() => Date.now())
+    this.kit = kitIndex(cache?.kit)
     if (cache && cache.pattern.length > 0) {
       this.patternBars = cache.bars
       for (const [step, drum] of cache.pattern) {
@@ -172,12 +185,11 @@ export class DrumPads {
   pos(): number {
     const g = this.gridStep()
     if (g === null) return -1
-    if (this.phase === 'wait') return 0
+    if (this.phase === 'wait' && !this.loopOn) return 0
     if (this.phase === 'rec') {
-      const span = this.recEndStep - this.recStartStep
-      return Math.min(1, Math.max(0, (g - this.recStartStep) / span))
+      return Math.min(1, Math.max(0, (g - this.recCycleStart) / this.loopSteps()))
     }
-    if (this.phase === 'loop') {
+    if (this.loopOn) {
       const span = this.loopSteps()
       return (((g - this.startStep) % span) + span) % span / span
     }
@@ -205,43 +217,124 @@ export class DrumPads {
 
   /** Snapshot of the state for the page-level cache (instrument switch). */
   cache(): DrumCache {
-    return { bars: this.patternBars, pattern: this.patternHits(), on: this.loopOn, startStep: this.startStep }
+    return {
+      bars: this.patternBars,
+      pattern: this.patternHits(),
+      on: this.loopOn,
+      startStep: this.startStep,
+      kit: this.kit,
+    }
+  }
+
+  // --- the kit ---
+
+  kitInfo(): DrumKit {
+    return DRUM_KITS[this.kit]
+  }
+
+  /** Pick a kit: one commit (ctrl) — a lost final choice would leave the
+   *  host on the old sound. */
+  setKit(kit: number): void {
+    const k = kitIndex(kit)
+    if (k === this.kit) return
+    this.kit = k
+    this.io.send(this.kitMsg())
+  }
+
+  /** The KIT button: the next kit of the registry, wrapping around. */
+  cycleKit(): void {
+    this.setKit(nextKit(this.kit))
+  }
+
+  private kitMsg(): ParamMsg {
+    return { type: 'param', id: KIT_PARAM, values: { kit: this.kit }, t: this.now(), seq: this.nextSeq(), commit: true }
   }
 
   // --- phase machine (drive from the UI timer) ---
 
-  /** REC: arm at the next bar boundary — instant, local. A playing
-   *  loop from THIS phone is stopped on the host right away: the new
-   *  take replaces it (cancel afterwards leaves it in hold — press LOOP
-   *  to bring it back). */
+  /** REC: arm at the next bar boundary — instant, local. The take
+   *  overdubs the existing pattern at its own length (the bars selector
+   *  only sizes a take on an empty pattern); a playing loop keeps playing,
+   *  a held one starts at the boundary so the player hears what they
+   *  record over. */
   startRec(): void {
     const g = this.gridStep()
     if (g === null || this.phase === 'wait' || this.phase === 'rec') return
-    if (this.loopOn) {
-      this.loopOn = false
-      this.sendLoop()
-    }
-    this.patternBars = this.bars
+    if (this.pattern.size === 0) this.patternBars = this.bars
+    const span = this.loopSteps()
     this.recStartStep = nextBarStep(g)
-    this.recEndStep = this.recStartStep + this.bars * BAR_STEPS
-    this.recPattern = new Map()
+    this.recStartedLoop = false
+    if (this.loopOn) {
+      this.recCycleStart = this.startStep + Math.floor((this.recStartStep - this.startStep) / span) * span
+    } else {
+      this.recCycleStart = this.recStartStep
+      if (this.pattern.size > 0) {
+        this.startStep = this.recStartStep
+        this.loopOn = true
+        this.recStartedLoop = true
+        this.sendLoop()
+      }
+    }
+    this.recPattern = clonePattern(this.pattern)
     this.phase = 'wait'
     this.io.haptic?.('rec')
   }
 
-  /** REC while recording: cancel — the old pattern is untouched. */
-  cancelRec(): void {
-    if (this.phase !== 'wait' && this.phase !== 'rec') return
+  /** REC while armed: cancel (nothing was recorded). REC while recording:
+   *  stop — the take is committed and sent; a take stopped before its
+   *  first wrap starts playing at the end of that cycle. */
+  stopRec(): void {
+    if (this.phase === 'wait') {
+      this.recPattern = null
+      if (this.recStartedLoop) {
+        this.loopOn = false
+        this.sendLoop()
+      }
+      this.phase = this.pattern.size > 0 ? (this.loopOn ? 'loop' : 'hold') : 'idle'
+      return
+    }
+    if (this.phase !== 'rec') return
+    const g = this.gridStep()
+    if (g !== null) this.syncRec(g)
+    this.pattern = this.recPattern ?? new Map()
     this.recPattern = null
-    this.phase = this.pattern.size > 0 ? (this.loopOn ? 'loop' : 'hold') : 'idle'
+    if (this.pattern.size === 0) {
+      this.phase = 'idle'
+      return
+    }
+    if (!this.loopOn) {
+      this.loopOn = true
+      this.startStep = this.recCycleStart + this.loopSteps()
+    }
+    this.phase = 'loop'
+    this.sendLoop()
+  }
+
+  /** The armed take opens at its bar boundary; a recording cycle that
+   *  ran out wraps to the next one — the merged pattern is committed
+   *  and sent, the loop plays it from the wrap step on (the same anchor
+   *  every wrap, so the host keeps its scheduler cursor). */
+  private syncRec(g: number): void {
+    if (this.phase === 'wait' && g >= this.recStartStep) this.phase = 'rec'
+    if (this.phase !== 'rec') return
+    const span = this.loopSteps()
+    if (g < this.recCycleStart + span) return
+    while (g >= this.recCycleStart + span) this.recCycleStart += span
+    this.pattern = clonePattern(this.recPattern ?? new Map())
+    this.io.haptic?.('tick')
+    if (this.pattern.size === 0) return
+    if (!this.loopOn) {
+      this.loopOn = true
+      this.startStep = this.recCycleStart
+    }
+    this.sendLoop()
   }
 
   /** Phase transitions on the local clock; called by the UI timer. */
   advance(): void {
     const g = this.gridStep()
     if (g === null) return
-    if (this.phase === 'wait' && g >= this.recStartStep) this.phase = 'rec'
-    if (this.phase === 'rec' && g >= this.recEndStep) this.finishRec()
+    this.syncRec(g)
     if (this.phase === 'loop') {
       const cycle = Math.floor((g - this.startStep) / this.loopSteps())
       if (this.lastCycle !== null && cycle > this.lastCycle) this.io.haptic?.('tick')
@@ -249,18 +342,6 @@ export class DrumPads {
     } else {
       this.lastCycle = null
     }
-  }
-
-  /** Window closed: the pattern is committed and the host is told to
-   *  start it at the exact grid step the window ended on — the loop
-   *  takes over seamlessly, in the same phase it was played in. */
-  private finishRec(): void {
-    this.pattern = this.recPattern ?? new Map()
-    this.recPattern = null
-    this.loopOn = true
-    this.phase = 'loop'
-    this.startStep = this.recEndStep
-    this.sendLoop()
   }
 
   /** LOOP button: stop (pattern kept, `hold`) / start (at the next bar
@@ -337,18 +418,19 @@ export class DrumPads {
       t: this.now(),
       seq: this.nextSeq(),
     })
-    // quantize at the true touch time, into the open window
-    if (this.phase !== 'rec') return
+    // quantize at the true touch time, into the recording cycle
     const g = this.gridStep()
-    if (g === null || g >= this.recEndStep) return
-    // a hit in the window's last half step rounds onto the next cycle's
-    // first step — it belongs to step 0, not outside the take
-    const raw = Math.round(g - this.recStartStep)
+    if (g === null) return
+    this.syncRec(g)
+    if (this.phase !== 'rec' || this.recPattern === null) return
+    // a hit in the cycle's last half step rounds onto the next cycle's
+    // first step
+    const raw = Math.round(g - this.recCycleStart)
     const step = raw === this.loopSteps() ? 0 : raw
     if (step < 0 || step >= this.loopSteps()) return
-    const bucket = this.recPattern?.get(step)
-    if (bucket) bucket.push(d)
-    else this.recPattern?.set(step, [d])
+    const bucket = this.recPattern.get(step)
+    if (!bucket) this.recPattern.set(step, [d])
+    else if (!bucket.includes(d)) bucket.push(d)
   }
 
   lift(pointerId: number): void {
@@ -367,13 +449,16 @@ export class DrumPads {
     })
   }
 
-  /** The full looper state for a link-up — one drumloop message
-   *  re-declares pattern + phase + on/off, so a silent reconnect or a
-   *  host reload restores the loop. The start step keeps the loop's
-   *  PHASE: the first cycle start at or before now that is congruent
-   *  with the original one (the host scheduler skips past steps). */
-  snapshot(): DrumLoopMsg[] {
-    if (this.pattern.size === 0) return []
+  /** The full state for a link-up — the kit (fresh seq, or newerParam
+   *  drops it as a duplicate) and one drumloop message re-declaring
+   *  pattern + phase + on/off, so a silent reconnect or a host reload
+   *  restores both. The kit goes first: the restored loop's first hits
+   *  already play with it. The start step keeps the loop's PHASE: the
+   *  first cycle start at or before now that is congruent with the
+   *  original one (the host scheduler skips past steps). */
+  snapshot(): (ParamMsg | DrumLoopMsg)[] {
+    const kit = this.kitMsg()
+    if (this.pattern.size === 0) return [kit]
     const g = this.gridStep()
     const span = this.loopSteps()
     const startStep =
@@ -381,6 +466,7 @@ export class DrumPads {
         ? this.startStep
         : g - ((((g - this.startStep) % span) + span) % span)
     return [
+      kit,
       {
         type: 'drumloop',
         bars: this.patternBars,

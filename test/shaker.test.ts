@@ -3,7 +3,7 @@
 // loop step math, storage — no AudioContext under node).
 // Run: node --experimental-strip-types test/shaker.test.ts
 import { Shaker, type ShakerIO } from '../src/phone/shaker.ts'
-import { Shaker as HostShaker, validShakeLoop, loopStepOf } from '../src/host/shaker.ts'
+import { Shaker as HostShaker, validShakeLoop, loopStepOf, renderBeads, beadWeights } from '../src/host/shaker.ts'
 import { AudioHost } from '../src/host/audio.ts'
 import { Transport } from '../src/host/transport.ts'
 import { FakeContext, fakeAudioHost, tick, type FakeNode } from './fakeAudio.ts'
@@ -46,6 +46,14 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   eq('a still phone sends nothing', sent.length, 0)
   eq('a still phone holds nothing', s.activeIds(), [])
 
+  // hand tremor: ±0.08 g jitter around gravity stays under the noise gate
+  for (let i = 0; i < 60; i++) {
+    t += TICK
+    s.pushSample(0, 0, i % 2 === 0 ? 1.08 : 0.92, t)
+    s.advance()
+  }
+  eq('hand tremor stays under the noise gate (silent)', [s.energy < 0.01, sent.length], [true, 0])
+
   // a hard shake: 3 g for 120 ms — the envelope attacks fast
   for (let i = 0; i < 8; i++) {
     t += TICK
@@ -80,8 +88,8 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   io.nextSeq = () => ++shared
   const s = new Shaker(io)
 
-  // settle gravity first, then a gentle 1.12 g shake: dev = 0.12 g →
-  // target energy 0.5, the envelope converges there and the deltas
+  // settle gravity first, then a 1.6 g shake: dev = 0.6 g, 0.5 g above
+  // the noise gate → target energy 0.5, the envelope converges there and the deltas
   // fall under the move filter (no traffic while nothing changes)
   for (let i = 0; i < 60; i++) {
     t += TICK
@@ -93,7 +101,7 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
 
   for (let i = 0; i < 10; i++) {
     t += TICK
-    s.pushSample(1.12, 0, 0, t)
+    s.pushSample(1.6, 0, 0, t)
     s.advance()
   }
   const onMsg = NOTE(sent.find((m) => NOTE(m).on === true)!)
@@ -102,9 +110,10 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   eq('converged energy is near the steady target', [s.energy > 0.3, s.energy < 0.55], [true, true])
 
   // stop feeding samples: within STALE_MS the held magnitude keeps the
-  // target — no material delta → no traffic…
+  // target — no material delta → no traffic (one tick: the gravity
+  // baseline slowly absorbs a constant offset, so it is not steady forever)…
   const beforeQuiet = sent.length
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 1; i++) {
     t += 33
     s.advance()
   }
@@ -217,12 +226,12 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   s.advance()
   t = 1000 + 23 * 125 // g = 31.12 → step 15 (released, near zero)
   s.advance()
-  t = 1000 + 24 * 125 // g = 32.32 — the window closes
+  t = 1000 + 24 * 125 // g = 32.32 — the cycle wraps
   s.advance()
-  eq('window closes on the local clock', s.phase, 'loop')
+  eq('the recording keeps going after the wrap', s.phase, 'rec')
   const loopMsg = LOOP(sent.at(-1))
-  eq('shakeloop sent when the window closes', loopMsg.type, 'shakeloop')
-  eq('loop starts at the window end (seamless phase)', loopMsg.startStep, 32)
+  eq('shakeloop sent at the wrap', loopMsg.type, 'shakeloop')
+  eq('loop starts at the wrap (seamless phase)', loopMsg.startStep, 32)
   eq('loop bars follow the recording length', loopMsg.bars, 1)
   eq('loop is on', loopMsg.on, true)
   eq('envelope has one value per 16th step', loopMsg.env.length, 16)
@@ -234,6 +243,19 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
     loopMsg.env[1],
   ], [true, true, true, true, 0])
 
+  // overdub: the second pass keeps each step's peak — a shake in step 8
+  // adds, the loud step 0 is not lowered by the quiet pass
+  t = 1000 + 32.5 * 125 // g = 40.82 → step 8
+  s.tap(t)
+  s.advance()
+  t = 1000 + 40 * 125 // g = 48.32 — the second wrap
+  s.advance()
+  const dub = LOOP(sent.at(-1))
+  eq('overdub sent at the next wrap, same anchor', [dub.startStep, dub.on, s.phase], [32, true, 'rec'])
+  eq('overdub merges the peaks', [dub.env[8] > 0.2, dub.env[0] === loopMsg.env[0]], [true, true])
+  s.stopRec()
+  eq('REC again stops, the loop keeps playing', [s.phase, s.loopOn, LOOP(sent.at(-1)).startStep], ['loop', true, 32])
+
   // --- LOOP button: hold ↔ loop ---
   t = 1000 + 26 * 125
   s.setLoop(false)
@@ -243,7 +265,7 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   const onMsg = LOOP(sent.at(-1))
   eq('LOOP on restarts at the next bar boundary', [s.phase, onMsg.on, onMsg.startStep >= 33], ['loop', true, true])
 
-  // --- REC over a playing loop stops it on the host (re-record) ---
+  // --- REC over a playing loop keeps it playing (overdub) ---
   {
     const sent2: (NoteMsg | ShakeLoopMsg)[] = []
     const io2: ShakerIO = {
@@ -254,20 +276,18 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
     const p = new Shaker(io2, { bars: 1, env: new Array(16).fill(0.5), on: true, startStep: 32 })
     eq('hydrated loop is playing', [p.phase, p.loopOn], ['loop', true])
     p.startRec()
-    eq('REC over a playing loop stops it on the host', [LOOP(sent2.at(-1)).on, p.loopOn, p.phase], [false, false, 'wait'])
-    p.cancelRec()
-    eq('cancel after a stopped re-record → hold, pattern intact', [p.phase, p.loopOn, p.patternEnv().length], ['hold', false, 16])
+    eq('REC over a playing loop sends nothing, the loop plays on', [sent2.length, p.loopOn, p.phase], [0, true, 'wait'])
+    p.stopRec()
+    eq('cancel while armed → still looping, pattern intact', [p.phase, p.loopOn, p.patternEnv().length, sent2.length], ['loop', true, 16, 0])
   }
 
-  // --- cancel keeps the old pattern ---
+  // --- REC over a held pattern: it starts with the take; cancel undoes it ---
   s.setLoop(false) // hold
   const holdEnv = s.patternEnv()
   s.startRec()
-  eq('re-recording armed over a held pattern', s.phase, 'wait')
-  t = 1000 + 42 * 125
-  s.advance()
-  s.cancelRec()
-  eq('cancel returns to hold, the old pattern survives', [s.phase, s.patternEnv()], ['hold', holdEnv])
+  eq('REC over a held pattern starts it at the boundary', [s.phase, LOOP(sent.at(-1)).on, LOOP(sent.at(-1)).startStep % 16], ['wait', true, 0])
+  s.stopRec()
+  eq('cancel while armed → hold, the old pattern survives', [s.phase, s.loopOn, LOOP(sent.at(-1)).on, s.patternEnv()], ['hold', false, false, holdEnv])
 
   // --- clear ---
   s.clear()
@@ -282,8 +302,9 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   s.tap(t)
   s.advance()
   eq('window opens on the local clock', s.phase, 'rec')
-  t = 1000 + 120 * 125 // g = 128.32 — closes
+  t = 1000 + 120 * 125 // g = 128.32 — wraps
   s.advance()
+  s.stopRec()
   const cached = s.cache()
   eq('cache carries envelope + phase anchor', [cached!.bars, cached!.on, cached!.env.length, cached!.env.some((v) => v > 0)], [1, true, 16, true])
   const s2 = new Shaker(io, cached!)
@@ -325,11 +346,13 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   const ctx = new FakeContext()
   const engine = new HostShaker(fakeAudioHost(ctx), new Transport(() => wall))
   const at = (step: number) => 1100 + step * 150
-  interface FakeVoice { src: FakeNode; bp: FakeNode; gain: FakeNode; hp: FakeNode; edgeGain: FakeNode }
+  interface FakeVoice { srcs: FakeNode[]; layers: FakeNode[]; bp: FakeNode; gain: FakeNode }
   const player = (id: string) =>
     (engine as unknown as { players: Map<string, { live: { voice: FakeVoice | null }; loop: { voice: FakeVoice | null; nextStep: number } | null }> }).players.get(id)!
   const loopMsg = (over: Partial<ShakeLoopMsg>): ShakeLoopMsg => ({ type: 'shakeloop', bars: 1, startStep: 16, env: new Array(16).fill(0.5), on: true, t: 0, ...over })
-  const chain = (v: FakeVoice) => [v.src, v.bp, v.gain, v.hp, v.edgeGain].map((n) => n.disconnected)
+  const chain = (v: FakeVoice) => [...v.srcs, ...v.layers, v.bp, v.gain].map((n) => n.disconnected)
+  const ALL = (b: boolean) => new Array(8).fill(b)
+  const stopped = (v: FakeVoice) => v.srcs.every((s) => s.stoppedAt !== null)
 
   ctx.state = 'suspended'
   wall = at(16) - 10
@@ -345,7 +368,7 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
 
   const v = player('s1').loop!.voice!
   engine.setLoop('s1', loopMsg({ on: false }))
-  eq('LOOP off: queued loop targets cancelled, the voice fades to 0', [v.gain.gain.events.slice(-2), v.edgeGain.gain.events.slice(-2)], [[['cancel', 5], ['target', 0, 5, 0.03]], [['cancel', 5], ['target', 0, 5, 0.03]]])
+  eq('LOOP off: queued loop targets cancelled, the voice fades to 0', v.gain.gain.events.slice(-2), [['cancel', 5], ['target', 0, 5, 0.03]])
   engine.setLoop('s1', loopMsg({}))
   wall = at(48) - 10
   tick(engine)
@@ -354,9 +377,9 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   eq('an inaudible take fades the loop voice', v.gain.gain.events.at(-1), ['target', 0, 5, 0.03])
   engine.setLoop('s1', loopMsg({}))
   engine.setLoop('s1', loopMsg({ startStep: 0, env: [], on: false }))
-  eq('CLEAR: the loop source stops after the fade', [v.src.stoppedAt !== null && Math.abs(v.src.stoppedAt - 5.24) < 1e-9, chain(v)], [true, [false, false, false, false, false]])
-  v.src.onended!()
-  eq('CLEAR: the ended source unhooks the whole chain', chain(v), [true, true, true, true, true])
+  eq('CLEAR: every bead source stops after the fade', [v.srcs.every((s) => s.stoppedAt !== null && Math.abs(s.stoppedAt - 5.24) < 1e-9), chain(v)], [true, ALL(false)])
+  v.srcs[0].onended!()
+  eq('CLEAR: the ended source unhooks the whole chain', chain(v), ALL(true))
 
   engine.noteOn('s2', 'shake', 0.8, 0.5)
   engine.setLoop('s2', loopMsg({}))
@@ -365,15 +388,40 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   const live = player('s2').live.voice!
   const lv = player('s2').loop!.voice!
   engine.releaseAll('s2')
-  eq('bye: live and loop sources both stopped', [live.src.stoppedAt !== null, lv.src.stoppedAt !== null], [true, true])
-  live.src.onended!()
-  lv.src.onended!()
-  eq('bye: both chains unhooked', [chain(live), chain(lv)], [[true, true, true, true, true], [true, true, true, true, true]])
+  eq('bye: live and loop sources both stopped', [stopped(live), stopped(lv)], [true, true])
+  live.srcs[0].onended!()
+  lv.srcs[0].onended!()
+  eq('bye: both chains unhooked', [chain(live), chain(lv)], [ALL(true), ALL(true)])
 
   engine.noteOn('s3', 'shake', 0.8, 0.5)
   const v3 = player('s3').live.voice!
   engine.releaseAll()
-  eq('releaseAll(): every source stopped', v3.src.stoppedAt !== null, true)
+  eq('releaseAll(): every source stopped', stopped(v3), true)
+
+  engine.noteOn('s4', 'shake', 1, 0.5)
+  const v4 = player('s4').live.voice!
+  const lastTarget = (n: FakeNode) => n.gain.events.at(-1)![1]
+  eq('full energy: only the dense bead layer sounds', v4.layers.map(lastTarget), [0, 0, 1])
+  engine.noteMove('s4', 'shake', 0, 0.5)
+  eq('zero energy: the voice gain targets silence', lastTarget(v4.gain), 0)
+}
+
+// --- the bead texture (PhISEM): density, normalization ---
+
+{
+  let seed = 1
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  const sparse = renderBeads(48000, 1, 30, rand)
+  const dense = renderBeads(48000, 1, 900, rand)
+  const rms = (b: Float32Array) => Math.sqrt(b.reduce((a, v) => a + v * v, 0) / b.length)
+  const quiet = (b: Float32Array) => b.filter((v) => Math.abs(v) < 0.005).length / b.length
+  eq('bead loops have the requested length', [sparse.length, dense.length], [48000, 48000])
+  const peak = (b: Float32Array) => b.reduce((a, v) => Math.max(a, Math.abs(v)), 0)
+  eq('layers are peak-normalized', [Math.abs(peak(sparse) - 0.95) < 1e-6, Math.abs(peak(dense) - 0.95) < 1e-6], [true, true])
+  eq('denser layers carry more energy', rms(dense) > rms(sparse) * 2, true)
+  eq('sparse beads leave silence between clicks, dense ones fill it', [quiet(sparse) > 0.5, quiet(dense) < 0.2], [true, true])
+  eq('samples stay within -1..1', [...sparse, ...dense].every((v) => v >= -1 && v <= 1), true)
+  eq('bead weights: sparse at rest, mixed mid-way, dense at full', [beadWeights(0), beadWeights(0.25), beadWeights(1)], [[1, 0, 0], [0.5, 0.5, 0], [0, 0, 1]])
 }
 
 // --- host engine state: storage, on/off semantics, release (no audio) ---

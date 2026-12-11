@@ -11,7 +11,7 @@ pkgs.mkShell {
   shellHook = ''
     echo "jam-elato-rtc environment ready"
     echo "  pnpm install"
-    echo "  pnpm run dev     # signaling + vite (dev mode)"
-    echo "  pnpm start       # signaling (prod mode, serves dist/)"
+    echo "  pnpm run dev     # vite + signaling on /sig (dev mode, one port)"
+    echo "  pnpm start       # prod server: dist/ + signaling"
   '';
 }

@@ -5,9 +5,9 @@
 // pushed back to the owner phone, and a second phone asking for the pedal
 // is switched to the default instrument by the welcome.
 //
-// Standalone: starts signaling + vite itself. Ports are configurable via
-// env so parallel worktrees do not fight over the defaults: SIG_PORT
-// (default 3001), HTTP_PORT (default 5173, vite), CDP_BASE (default
+// Standalone: starts vite itself (signaling rides its server on /sig).
+// Ports are configurable via env so parallel worktrees do not fight over
+// the defaults: HTTP_PORT (default 5173, vite), CDP_BASE (default
 // 9222; one debug port per browser, +1 each). Ports must be free.
 // Assertions read the rendered DOM.
 // Run: node test/e2e-pedal.mjs  (CHROME=… for a different binary)
@@ -17,7 +17,6 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const SIG_PORT = Number(process.env.SIG_PORT) || 3001
 const HTTP_PORT = Number(process.env.HTTP_PORT) || 5173
 const CDP_BASE = Number(process.env.CDP_BASE) || 9222
 const BASE = `http://localhost:${HTTP_PORT}`
@@ -43,7 +42,6 @@ async function portFree(port) {
 }
 
 for (const [port, name] of [
-  [SIG_PORT, 'signaling'],
   [HTTP_PORT, 'vite'],
   [CDP_BASE, 'host CDP'],
   [CDP_BASE + 1, 'phone1 CDP'],
@@ -51,20 +49,15 @@ for (const [port, name] of [
 ]) {
   if (!(await portFree(port))) {
     console.log(
-      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set SIG_PORT/HTTP_PORT/CDP_BASE)`,
+      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set HTTP_PORT/CDP_BASE)`,
     )
     process.exit(1)
   }
 }
 
 // --- servers ---
-const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
-  stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
-})
 const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(HTTP_PORT), '--strictPort'], {
   stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
 async function waitHttp(url, ms = 20000) {
   const t0 = Date.now()
@@ -78,7 +71,6 @@ async function waitHttp(url, ms = 20000) {
 }
 if (!(await waitHttp(`${BASE}/play`))) {
   console.log(`FAIL  vite did not come up on :${HTTP_PORT}`)
-  sig.kill('SIGKILL')
   vite.kill('SIGKILL')
   process.exit(1)
 }
@@ -238,6 +230,22 @@ try {
   const mirrorDelay = await pollJs(host, 'document.querySelector(\'#pedal .pedal-v[data-knob="delay"]\')?.textContent', '100%', 6000)
   check('host: the mirror follows the horizontal drag (Delay 100%)', mirrorDelay === '100%', JSON.stringify(String(mirrorDelay)))
 
+  // --- a stepped knob (delay Time) snaps to a tempo division ---
+  const timeKnob = await phone1.evalJs(`(() => {
+    const r = document.querySelector('[data-knob="time"]').getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })()`)
+  await phone1.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [timeKnob] })
+  await sleep(150)
+  await phone1.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: timeKnob.x, y: timeKnob.y - 300 }] })
+  await sleep(150)
+  await phone1.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await sleep(400)
+  const timeVal = await phone1.evalJs('document.querySelector(\'[data-knob="time"] .pedal-val\').textContent')
+  check('phone1: the Time knob snaps to a division (1/2)', timeVal === '1/2', JSON.stringify(String(timeVal)))
+  const mirrorTime = await pollJs(host, 'document.querySelector(\'#pedal .pedal-v[data-knob="time"]\')?.textContent', '1/2', 6000)
+  check('host: the mirror shows the synced Time (1/2)', mirrorTime === '1/2', JSON.stringify(String(mirrorTime)))
+
   // --- the host turns a knob → the owner phone follows (state push) ---
   await host.evalJs(`(function () {
     const input = document.querySelector('#pedal input[data-knob="tone"]')
@@ -292,7 +300,6 @@ try {
   phone2.chrome.kill('SIGKILL')
   host.chrome.kill('SIGKILL')
 } finally {
-  sig.kill('SIGKILL')
   vite.kill('SIGKILL')
 }
 

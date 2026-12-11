@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jam Elato — jam together, phones as instruments</title>
+  <meta name="description" content="A party music game: one laptop plays the sound, everyone's phone becomes an instrument. No app, no account — scan a QR code and jam.">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d0d0f;
+      --panel: rgba(23, 23, 27, .82);
+      --border: #2a2a30;
+      --text: #ecebe9;
+      --text-dim: #9a9aa2;
+      --ok: #8f8;
+      --pad: #35d0dd;
+      --drums: #e8913c;
+      --pedal: #b18cf5;
+      --bass: #8fd15f;
+      --radius: 12px;
+      --radius-l: 16px;
+      --mono: ui-monospace, monospace;
+      --sans: system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font: 17px/1.6 var(--sans);
+      background:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(136, 255, 136, .10), transparent 70%),
+        var(--bg);
+      color: var(--text);
+    }
+    main { max-width: 960px; margin: 0 auto; padding: 0 24px 64px; }
+    .hero { text-align: center; padding: 88px 0 56px; }
+    .hero h1 { font-size: clamp(40px, 8vw, 68px); line-height: 1.05; margin: 0 0 18px; font-weight: 700; letter-spacing: -1px; }
+    .hero h1 span { color: var(--ok); }
+    .hero p { font-size: 20px; color: var(--text-dim); max-width: 620px; margin: 0 auto 36px; }
+    .cta {
+      display: inline-block; font: 600 20px var(--sans); color: #0d0d0f;
+      background: var(--ok); border-radius: var(--radius); padding: 16px 40px;
+      text-decoration: none; box-shadow: 0 8px 28px rgba(136, 255, 136, .25);
+      transition: transform .12s, box-shadow .12s;
+    }
+    .cta:hover { transform: translateY(-2px); box-shadow: 0 12px 34px rgba(136, 255, 136, .35); }
+    .cta:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+    .hero .sub { font-size: 14px; color: var(--text-dim); margin: 16px 0 0; }
+    h2 {
+      font-size: 15px; font-weight: 600; color: var(--text-dim);
+      text-transform: uppercase; letter-spacing: 2.5px; margin: 56px 0 20px;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: var(--radius-l); padding: 22px 24px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 18px; }
+    .card p { margin: 0; color: var(--text-dim); font-size: 15px; }
+    .step-n { font: 700 28px var(--mono); color: var(--ok); display: block; margin-bottom: 6px; }
+    .inst h3::before {
+      content: ''; display: inline-block; width: 10px; height: 10px;
+      border-radius: 50%; margin-right: 10px; background: var(--c);
+    }
+    ul.tips { margin: 0; padding-left: 20px; color: var(--text-dim); }
+    ul.tips li { margin-bottom: 8px; }
+    ul.tips strong { color: var(--text); }
+    .bottom { text-align: center; margin-top: 64px; }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="hero">
+      <h1>Jam <span>Elato</span></h1>
+      <p>A party music game. One laptop plays the sound, everyone's phone becomes an instrument. No app, no account — scan a QR code and jam together.</p>
+      <a class="cta" id="hostJam" href="/host">Host A Jam</a>
+      <p class="sub">Open it on the computer connected to the speakers.</p>
+    </section>
+
+    <h2>How it works</h2>
+    <div class="grid">
+      <div class="card">
+        <span class="step-n">1</span>
+        <h3>Host a jam</h3>
+        <p>On a laptop, click <em>Host A Jam</em>. You get a room with a QR code and a room code. Click once more to start the sound.</p>
+      </div>
+      <div class="card">
+        <span class="step-n">2</span>
+        <h3>Phones join</h3>
+        <p>Friends scan the QR code with their phone camera — on the same WiFi as the laptop. The page opens in the browser, nothing to install.</p>
+      </div>
+      <div class="card">
+        <span class="step-n">3</span>
+        <h3>Pick and play</h3>
+        <p>Each player picks an instrument and plays. Every sound comes out of the laptop, mixed together and locked to one shared tempo.</p>
+      </div>
+    </div>
+
+    <h2>The instruments</h2>
+    <div class="grid">
+      <div class="card inst" style="--c: var(--pad)">
+        <h3>XY pad</h3>
+        <p>Slide your fingers to play a synth — left/right is pitch, up/down shapes the sound. Draw a volume rhythm and tweak the tone.</p>
+      </div>
+      <div class="card inst" style="--c: var(--drums)">
+        <h3>Drums</h3>
+        <p>Tap the pads to play beats, switch between drum kits, and record loops that repeat in time with the band.</p>
+      </div>
+      <div class="card inst" style="--c: var(--bass)">
+        <h3>Bass</h3>
+        <p>A bass keyboard tuned so every note fits. Play live or record a bassline loop.</p>
+      </div>
+      <div class="card inst" style="--c: var(--pedal)">
+        <h3>Pedal</h3>
+        <p>One player turns the effects knobs that color the whole band's sound.</p>
+      </div>
+    </div>
+
+    <h2>Tips</h2>
+    <div class="card">
+      <ul class="tips">
+        <li><strong>Same WiFi.</strong> The phones talk straight to the laptop over the local network, so everyone must be on the same WiFi.</li>
+        <li><strong>Loops follow the tempo.</strong> The host sets one BPM for everyone; recorded loops line up to the bar.</li>
+        <li><strong>The host is the mixer.</strong> The host page shows every player with mute, solo, volume and EQ, plus the master volume.</li>
+        <li><strong>Keep the host tab open.</strong> The jam lives in that tab. A reload keeps the same room, and phones reconnect on their own.</li>
+        <li><strong>No phone?</strong> Drums and bass also play from a computer keyboard.</li>
+      </ul>
+    </div>
+
+    <div class="bottom">
+      <a class="cta" href="/host">Host A Jam</a>
+    </div>
+  </main>
+</body>
+</html>

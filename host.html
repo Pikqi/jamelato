@@ -147,9 +147,10 @@
     }
     .phead { color: #fff; font-size: var(--fs-l); }
     .pins { color: var(--warn); margin-left: 8px; }
-    .loopwrap { position: relative; margin-top: 10px; }
+    .loopwrap { position: relative; margin-top: 4px; }
     .pscope { display: block; width: 100%; height: 96px; margin-top: 10px; }
     .loopgrid { display: grid; gap: 3px; }
+    .loopkit { font-size: 12px; color: var(--text-dim); margin-top: 10px; }
     .loopcell { height: 12px; border-radius: 3px; background: #26262c; }
     .loopcell.hit { background: var(--ok); }
     .loopplay {
@@ -161,6 +162,50 @@
     .pcard.conn-failed { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
     .pfailed { color: #ff9b9b; font-size: var(--fs); margin: 6px 0 0; }
     .pctl { display: flex; gap: 10px; margin-top: 12px; }
+    /* mixer strip (player cards + master): a row of wide vertical
+       faders — label on top, value under the fader */
+    .mixstrip {
+      display: flex; gap: 10px; margin-top: 14px;
+      font: var(--fs-s) var(--mono); user-select: none;
+    }
+    .mixch { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .mixch.mix-volume { flex: 1.3; border-right: 1px solid var(--border); padding-right: 10px; }
+    .mixname { color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; font-size: 12px; }
+    .mixval { color: var(--ok); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .mixstrip input[type="range"] {
+      writing-mode: vertical-lr; direction: rtl;
+      -webkit-appearance: none; appearance: none;
+      width: 52px; height: 160px; margin: 0; padding: 0; cursor: pointer;
+      background: transparent; touch-action: none;
+    }
+    .mixstrip input[type="range"]:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; border-radius: var(--radius-s); }
+    /* the groove: a wide rounded channel down the middle */
+    .mixstrip input[type="range"]::-webkit-slider-runnable-track {
+      width: 100%; height: 100%; border-radius: 7px;
+      background: linear-gradient(90deg, transparent calc(50% - 7px), #0b0b0e calc(50% - 7px),
+        #24242a calc(50% + 7px), transparent calc(50% + 7px));
+    }
+    .mixstrip input[type="range"]::-moz-range-track {
+      width: 14px; height: 100%; border-radius: 7px; background: #1a1a1f;
+    }
+    /* the cap: a wide fader knob with a lit center line */
+    .mixstrip input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 52px; height: 26px; border-radius: 6px; border: 1px solid #0a0a0a;
+      background: linear-gradient(180deg, #5c5c62 0, #34343a 44%, var(--ok) 44%, var(--ok) 56%, #2a2a2f 56%, #1f1f24 100%);
+      box-shadow: 0 4px 10px rgba(0,0,0,.6), inset 0 1px 1px rgba(255,255,255,.2);
+    }
+    .mixstrip input[type="range"]::-moz-range-thumb {
+      width: 50px; height: 24px; border-radius: 6px; border: 1px solid #0a0a0a;
+      background: linear-gradient(180deg, #5c5c62 0, #34343a 44%, var(--ok) 44%, var(--ok) 56%, #2a2a2f 56%, #1f1f24 100%);
+      box-shadow: 0 4px 10px rgba(0,0,0,.6), inset 0 1px 1px rgba(255,255,255,.2);
+    }
+    .mixstrip input[type="range"]:active::-webkit-slider-thumb { filter: brightness(1.25); }
+    #master { margin-top: var(--gap); }
+    .mixtitle {
+      font-size: var(--fs-s); color: var(--text-mute);
+      text-transform: uppercase; letter-spacing: 2px;
+    }
     /* click-to-start: browsers keep the AudioContext suspended until the
        first user gesture — this covers the page until then */
     #startOverlay {
@@ -202,6 +247,7 @@
       <section class="panel">
         <h2>Audio</h2>
         <pre id="audioState">context: —</pre>
+        <div id="master"><span class="mixtitle">Master</span></div>
       </section>
       <section class="panel">
         <h2>Tempo <span class="hint">shared by everyone — the loops align to it</span></h2>

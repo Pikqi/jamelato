@@ -1,5 +1,5 @@
-// Pedal phone UI: a shared FX unit — the player turns knobs (Drive, Tone,
-// Delay, Reverb) and a Bypass footswitch; the whole jam's audio runs
+// Pedal phone UI: a shared FX unit — the player turns knobs (grouped by
+// effect stage, src/shared/pedal.ts) and a Bypass footswitch; the whole jam's audio runs
 // through the host-side chain. Unlike note instruments the HOST owns the
 // state: knob turns go out as param messages (live updates on events
 // while dragging, ONE commit on release over ctrl), the host pushes the
@@ -7,7 +7,7 @@
 // one under the user's finger.
 
 import type { ClientMsg, ParamMsg } from '../shared/protocol'
-import { PEDAL_KNOBS, clampPedalValue, formatPedalValue, knobAngle, knobDragValue, pedalKnob } from '../shared/pedal.ts'
+import { PEDAL_GROUPS, PEDAL_KNOBS, clampPedalValue, formatPedalValue, knobAngle, knobDragValue, pedalKnob } from '../shared/pedal.ts'
 import type { InstrumentIO, MountedHandle } from './instruments'
 
 export interface PedalIO {
@@ -54,7 +54,10 @@ export class Pedal {
     const knob = pedalKnob(id)
     if (!knob) return
     if (commit) this.dragging.delete(id)
-    this.values[id] = clampPedalValue(knob, value)
+    const v = clampPedalValue(knob, value)
+    // a stepped knob holds its value over most of a drag — no repeat sends
+    if (!commit && v === this.values[id]) return
+    this.values[id] = v
     this.io.send({
       type: 'param',
       id: 'pedal',
@@ -96,20 +99,25 @@ export class Pedal {
   }
 }
 
-/** Mounts the pedal onto the phone screen: one amp-style knob per effect
- * (rotating indicator, the value in the middle of the dial, drag either
- * axis to turn) and a footswitch for bypass. */
+/** Mounts the pedal onto the phone screen: one labeled box per effect
+ * stage holding its amp-style knobs (rotating indicator, the value in the
+ * middle of the dial, drag either axis to turn), and a bypass footswitch. */
 export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
   const pedal = new Pedal(io)
 
   const style = document.createElement('style')
   style.textContent = `
     .pedal { position: absolute; inset: 0; display: flex; flex-wrap: wrap;
-      gap: 20px; justify-content: center; align-content: center;
+      gap: 10px; justify-content: center; align-content: center; overflow-y: auto;
       padding: var(--header-h) var(--edge) var(--edge); z-index: 1; }
-    .pedal-knob { width: 96px; text-align: center; touch-action: none;
+    .pedal-stage { display: flex; gap: 8px; padding: 18px 8px 8px; position: relative;
+      border: 1px solid var(--border); border-radius: var(--radius); }
+    .pedal-stage-name { position: absolute; top: 4px; left: 8px;
+      font-size: var(--fs-xs); color: var(--accent); letter-spacing: .1em; }
+    .pedal-knob { width: 68px; text-align: center; touch-action: none;
       user-select: none; -webkit-user-select: none; }
-    .pedal-switch { width: 96px; height: 56px; align-self: center; }
+    .pedal .dial { --size: 62px; }
+    .pedal-switch { width: 84px; height: 56px; align-self: center; }
     .pedal-switch.on { --accent: var(--danger); }
   `
   document.head.append(style)
@@ -121,7 +129,22 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
   const inds = new Map<string, HTMLElement>()
   const vals = new Map<string, HTMLElement>()
 
+  const stages = new Map<string, HTMLElement>()
+  for (const g of PEDAL_GROUPS) {
+    if (!g.label) continue
+    const stage = document.createElement('div')
+    stage.className = 'pedal-stage'
+    stage.dataset.stage = g.id
+    const name = document.createElement('div')
+    name.className = 'pedal-stage-name'
+    name.textContent = g.label
+    stage.append(name)
+    stages.set(g.id, stage)
+    ui.append(stage)
+  }
+
   for (const knob of PEDAL_KNOBS) {
+    const parent = stages.get(knob.group) ?? ui
     if (knob.toggle) {
       const btn = document.createElement('button')
       btn.className = 'ctl pedal-switch'
@@ -130,7 +153,7 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
       btn.addEventListener('click', () => {
         pedal.turn(knob.id, pedal.value(knob.id) >= 0.5 ? 0 : 1, true)
       })
-      ui.append(btn)
+      parent.append(btn)
     } else {
       const el = document.createElement('div')
       el.className = 'pedal-knob'
@@ -148,7 +171,7 @@ export function mountPedal(root: HTMLElement, io: InstrumentIO): MountedHandle {
       el.append(dial, name)
       inds.set(knob.id, ind)
       vals.set(knob.id, val)
-      ui.append(el)
+      parent.append(el)
     }
   }
 

@@ -4,7 +4,7 @@
 // translate a key into the same note flow a touch uses, so the host
 // cannot tell a key press from a finger.
 
-/** Lower-case e.key per drum, in DRUM_LABELS order — the 4×2 pad grid:
+/** Lower-case e.key per drum lane, in lane order — the 4×2 pad grid:
  *  top row Q W E R, bottom row A S D F. */
 export const DRUM_KEYS: readonly string[] = ['q', 'w', 'e', 'r', 'a', 's', 'd', 'f']
 

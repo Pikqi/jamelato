@@ -2,8 +2,11 @@
 // exclusive-ownership decision, and the phone pedal's param protocol shape.
 // node --experimental-strip-types test/pedal.test.ts
 import {
+  DELAY_DIVISIONS,
+  PEDAL_GROUPS,
   PEDAL_KNOBS,
   applyPedalValues,
+  delaySeconds,
   clampPedalValue,
   defaultPedalState,
   formatPedalValue,
@@ -11,7 +14,9 @@ import {
   knobDragValue,
   pedalKnob,
 } from '../src/shared/pedal.ts'
-import { confirmPedalOwner, loadPedalState, storePedalState } from '../src/host/pedal.ts'
+import { Pedal as PedalEngine, confirmPedalOwner, loadPedalState, storePedalState } from '../src/host/pedal.ts'
+import { Transport } from '../src/host/transport.ts'
+import { FakeContext, fakeAudioHost } from './fakeAudio.ts'
 import { Pedal } from '../src/phone/pedal.ts'
 import type { ParamMsg } from '../src/shared/protocol.ts'
 import { channelFor, CH_CTRL, CH_EVENTS } from '../src/shared/rtc.ts'
@@ -27,15 +32,21 @@ function eq(name: string, actual: unknown, expected: unknown): void {
 }
 
 // --- knob registry: the shared list both ends iterate ---
-eq('four knobs plus the bypass footswitch', PEDAL_KNOBS.map((k) => k.id), [
+eq('nine knobs plus the bypass footswitch, in chain order', PEDAL_KNOBS.map((k) => k.id), [
   'drive',
+  'crush',
   'tone',
+  'chorus',
   'delay',
+  'time',
+  'feedback',
   'reverb',
+  'size',
   'bypass',
 ])
+eq('every knob sits in a known stage', PEDAL_KNOBS.every((k) => PEDAL_GROUPS.some((g) => g.id === k.group)), true)
 eq('pedalKnob finds by id', pedalKnob('drive')?.max, 1)
-eq('pedalKnob misses unknown ids', pedalKnob('crush'), undefined)
+eq('pedalKnob misses unknown ids', pedalKnob('flanger'), undefined)
 eq('bypass is the only toggle', PEDAL_KNOBS.filter((k) => k.toggle).map((k) => k.id), ['bypass'])
 
 // --- clamping/validation ---
@@ -44,6 +55,18 @@ eq('above max clamps to max', clampPedalValue(pedalKnob('drive')!, 5), 1)
 eq('below min clamps to min', clampPedalValue(pedalKnob('tone')!, 10), 200)
 eq('NaN falls back to the default', clampPedalValue(pedalKnob('tone')!, NaN), 12000)
 eq('Infinity clamps to max', clampPedalValue(pedalKnob('reverb')!, Infinity), 1)
+eq('a stepped knob snaps to its step', clampPedalValue(pedalKnob('time')!, 3.4), 3)
+eq('a fractional step snaps without float noise', clampPedalValue(pedalKnob('size')!, 1.7999), 1.8)
+eq('a stepped knob still clamps to its range', clampPedalValue(pedalKnob('time')!, 99), DELAY_DIVISIONS.length - 1)
+
+// --- tempo-synced delay ---
+eq('the time knob defaults to an eighth note', formatPedalValue(pedalKnob('time')!, pedalKnob('time')!.default), '1/8')
+eq('1/8 at 120 BPM = 250 ms', delaySeconds(2, 120), 0.25)
+eq('1/4 at 60 BPM = 1 s', delaySeconds(4, 60), 1)
+eq('dotted 1/8 at 100 BPM = 450 ms', delaySeconds(3, 100), 0.45)
+eq('an out-of-range division clamps to the ends', [delaySeconds(-3, 120), delaySeconds(50, 120)], [0.125, 1])
+eq('feedback stays below runaway', pedalKnob('feedback')!.max < 1, true)
+eq('size format in seconds', formatPedalValue(pedalKnob('size')!, 2.5), '2.5 s')
 
 // state apply: known knobs clamped, unknown keys and non-numerics ignored
 {
@@ -54,6 +77,13 @@ eq('Infinity clamps to max', clampPedalValue(pedalKnob('reverb')!, Infinity), 1)
     0,
     0,
   ])
+  eq('default state: the new knobs are neutral (no crush, no chorus)', [state.crush, state.chorus, state.time, state.feedback, state.size], [
+    0,
+    0,
+    2,
+    0.35,
+    1.8,
+  ])
   applyPedalValues(state, { drive: 3, tone: 900, delay: 0.4, reverb: -2 })
   eq('apply clamps every knob', [state.drive, state.tone, state.delay, state.reverb], [
     1,
@@ -61,10 +91,10 @@ eq('Infinity clamps to max', clampPedalValue(pedalKnob('reverb')!, Infinity), 1)
     0.4,
     0,
   ])
-  applyPedalValues(state, { drive: NaN, crush: 5, reverb: 'loud' as unknown as number })
+  applyPedalValues(state, { drive: NaN, flanger: 5, reverb: 'loud' as unknown as number })
   eq('apply ignores unknown and non-numeric values, non-finite falls back to the default', [
     state.drive,
-    (state as Record<string, unknown>).crush,
+    (state as Record<string, unknown>).flanger,
     state.reverb,
   ], [0, undefined, 0])
 }
@@ -146,8 +176,17 @@ eq('freed pedal goes to the next declarer', confirmPedalOwner(null, 'p3', 'pedal
   // clamped before sending — a bad gesture never leaves the knob's range
   pedal.turn('tone', 99999, true)
   eq('turn clamps the outgoing value', sent.at(-1)!.values, { tone: 12000 })
-  pedal.turn('crush', 1, true)
+  pedal.turn('flanger', 1, true)
   eq('unknown knob id is ignored', sent.at(-1)!.values, { tone: 12000 })
+
+  // a stepped knob: the drag holds a value — repeats are not re-sent live
+  const n0 = sent.length
+  pedal.turn('time', 4.1, false)
+  pedal.turn('time', 4.3, false)
+  pedal.turn('time', 4.6, false)
+  eq('stepped knob: only value changes go out live', sent.slice(n0).map((m) => m.values.time), [4, 5])
+  pedal.turn('time', 5, true)
+  eq('stepped knob: the release commit always goes out', [sent.at(-1)!.values, sent.at(-1)!.commit], [{ time: 5 }, true])
 
   // host push: every knob except the one mid-drag
   pedal.dragStart('drive')
@@ -197,25 +236,25 @@ eq('a fresh tab has no stored pedal state', loadPedalState(new FakeStore()), nul
 eq('no storage at all reads as nothing stored', loadPedalState(null), null)
 {
   const s = new FakeStore()
-  storePedalState(s, { drive: 0.5, tone: 3000, delay: 0.3, reverb: 0.7, bypass: 1 })
-  eq('a stored state survives a reload', loadPedalState(s), {
+  const stored = { ...defaultPedalState(), drive: 0.5, tone: 3000, delay: 0.3, reverb: 0.7, time: 4, size: 3.2, bypass: 1 }
+  storePedalState(s, stored)
+  eq('a stored state survives a reload', loadPedalState(s), stored)
+}
+{
+  const s = new FakeStore()
+  s.setItem('elato-pedal', '{"drive": 0.5, "tone": 3000, "delay": 0.3, "reverb": 0.7, "bypass": 0}')
+  eq('a state stored before the new knobs loads them at their defaults', loadPedalState(s), {
+    ...defaultPedalState(),
     drive: 0.5,
     tone: 3000,
     delay: 0.3,
     reverb: 0.7,
-    bypass: 1,
   })
 }
 {
   const s = new FakeStore()
-  s.setItem('elato-pedal', '{"drive": 9, "crush": 5, "tone": "loud", "reverb": -2}')
-  eq('a corrupt entry is filtered to known clamped knobs', loadPedalState(s), {
-    drive: 1,
-    tone: 12000,
-    delay: 0,
-    reverb: 0,
-    bypass: 0,
-  })
+  s.setItem('elato-pedal', '{"drive": 9, "flanger": 5, "tone": "loud", "reverb": -2}')
+  eq('a corrupt entry is filtered to known clamped knobs', loadPedalState(s), { ...defaultPedalState(), drive: 1 })
 }
 {
   const s = new FakeStore()
@@ -226,6 +265,56 @@ eq('no storage at all reads as nothing stored', loadPedalState(null), null)
 }
 eq('an unavailable storage reads as nothing stored', loadPedalState(throwingStore), null)
 storePedalState(throwingStore, { drive: 1 }) // storing without available storage must not throw
+
+// --- host engine: the knobs reach the Web Audio chain ---
+{
+  const ctx = new FakeContext()
+  let now = 0
+  const transport = new Transport(() => now)
+  const engine = new PedalEngine(fakeAudioHost(ctx), transport)
+  const set = (values: Record<string, number>) => engine.setParam('p1', { type: 'param', id: 'pedal', values, t: 0 })
+  set({ delay: 0.5 })
+  const [shaper, crusher] = ctx.of('shaper')
+  const [chorus, echo] = ctx.of('delay')
+  const lfo = ctx.of('osc')[0]
+  const conv = ctx.of('convolver')[0]
+  eq('chain built: two shapers, chorus + echo delays, LFO running, convolver loaded', [
+    ctx.of('shaper').length,
+    ctx.of('delay').length,
+    lfo.startedAt,
+    conv.buffer !== null,
+  ], [2, 2, 0, true])
+  eq('crush 0 and drive 0 are clean (no curve)', [shaper.curve, crusher.curve], [null, null])
+  eq('the synced delay starts at the default division (1/8 at 100 BPM = 300 ms)', echo.delayTime.value, 0.3)
+
+  set({ crush: 1 })
+  const steps = new Set(Array.from(crusher.curve ?? [])).size
+  eq('crush 1 quantizes to a coarse staircase (5 levels)', steps, 5)
+
+  set({ chorus: 0.5 })
+  const chorusMix = chorus.connections[0] as { gain: { value: number } }
+  eq('chorus knob opens the wet mix', chorusMix.gain.value, 0.4)
+
+  set({ time: 4 })
+  eq('a time change glides the delay line (no jump)', echo.delayTime.events.at(-1)?.slice(0, 2), ['target', 0.6])
+
+  transport.setBpm(120)
+  engine.syncTempo()
+  eq('a BPM change re-times the delay (1/4 at 120 = 500 ms)', echo.delayTime.events.at(-1)?.slice(0, 2), ['target', 0.5])
+
+  const buf = conv.buffer
+  set({ size: 4 })
+  eq('a size change regenerates the impulse', conv.buffer !== buf, true)
+  const buf2 = conv.buffer
+  set({ drive: 0.2 })
+  eq('another knob does not regenerate the impulse', conv.buffer === buf2, true)
+
+  const feedback = echo.connections.find((n) => n !== echo && (n as { connections: unknown[] }).connections.includes(echo)) as
+    | { gain: { value: number } }
+    | undefined
+  set({ feedback: 0.8 })
+  eq('feedback knob sets the loop gain', feedback?.gain.value, 0.8)
+}
 
 console.log(fail.length === 0 ? `PASS ${pass}/${pass}` : `FAIL:\n${fail.join('\n')}\nonly ${pass} passed`)
 process.exit(fail.length === 0 ? 0 : 1)

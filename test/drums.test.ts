@@ -7,7 +7,7 @@ import { Drums, xToDrum } from '../src/host/drums.ts'
 import { AudioHost } from '../src/host/audio.ts'
 import { Transport } from '../src/host/transport.ts'
 import { FakeContext, fakeAudioHost, tick } from './fakeAudio.ts'
-import type { DrumLoopMsg, NoteMsg } from '../src/shared/protocol.ts'
+import type { DrumLoopMsg, NoteMsg, ParamMsg } from '../src/shared/protocol.ts'
 import type { DrumsIO } from '../src/phone/drums.ts'
 
 let pass = 0
@@ -28,7 +28,7 @@ eq('xToDrum clamps', [xToDrum(-1), xToDrum(2)], [0, 7])
 
 // --- DrumPads: notes (free play) ---
 
-const sent: (NoteMsg | DrumLoopMsg)[] = []
+const sent: (NoteMsg | DrumLoopMsg | ParamMsg)[] = []
 let vibes = 0
 let t = 1000
 // the grid sample: at wall time 1000 the grid is at step 8 — 120 bpm
@@ -113,17 +113,39 @@ eq('live preview grows locally', pads.patternHits().length, 3)
 pads.advance()
 eq('still recording mid-window', pads.phase, 'rec')
 eq('rec position sweeps the window', Math.round(pads.pos() * 100), 54)
-t = 1000 + 24 * 125 // g = 32 — the window closes
-pads.hit(13, 1) // exactly at the end → outside, not recorded
+eq('nothing sent before the first wrap', sent.length, notesBefore + 3)
+t = 1000 + 24 * 125 + 5 // g = 32.36 — the cycle wraps
 pads.advance()
-eq('window closes on the local clock', pads.phase, 'loop')
+eq('the recording keeps going after the wrap', pads.phase, 'rec')
 const loopMsg = sent.at(-1) as DrumLoopMsg
-eq('drumloop sent when the window closes', loopMsg.type, 'drumloop')
-eq('loop starts at the window end (seamless phase)', loopMsg.startStep, 32)
+eq('drumloop sent at the wrap', loopMsg.type, 'drumloop')
+eq('loop starts at the wrap (seamless phase)', loopMsg.startStep, 32)
 eq('loop carries the quantized pattern', loopMsg.hits, [[0, 0], [0, 4], [1, 2]])
-eq('loop is on', loopMsg.on, true)
+eq('loop is on', [loopMsg.on, pads.loopOn], [true, true])
 eq('loop bars follow the recording length', loopMsg.bars, 1)
-eq('loop playhead wraps the cycle', Math.round(pads.pos() * 1000) / 1000, 0.02)
+eq('rec playhead restarts from the cycle start', Math.round(pads.pos() * 100) / 100, 0.02)
+
+// --- overdub: the second pass records on top while the host plays ---
+
+t = 1000 + 28 * 125 // g = 36.32 → loop step 4
+pads.hit(14, 1)
+t = 1000 + 24.2 * 125 // g = 32.52 → step 1 already has drum 2
+pads.hit(16, 2)
+t = 1000 + 24 * 125 // g = 32.32 → step 0 already has drum 0
+pads.hit(15, 0)
+eq('overdub merges into the existing pattern (no duplicates)', pads.patternHits(), [[0, 0], [0, 4], [1, 2], [4, 1]])
+const beforeWrap = sent.length
+t = 1000 + 40 * 125 + 5 // g = 48.36 — second wrap
+pads.advance()
+const dub = sent.at(-1) as DrumLoopMsg
+eq('the overdub goes out at the next wrap, same anchor', [sent.length, dub.startStep, dub.hits, dub.on], [beforeWrap + 1, 32, [[0, 0], [0, 4], [1, 2], [4, 1]], true])
+t = 1000 + 44 * 125 // g = 52.32 → step 4
+pads.hit(17, 6)
+pads.stopRec()
+const stopMsg = sent.at(-1) as DrumLoopMsg
+eq('REC again stops: the take is sent, the loop keeps playing', [pads.phase, stopMsg.on, stopMsg.startStep, stopMsg.hits.length], ['loop', true, 32, 5])
+eq('loop playhead follows the cycle', Math.round(pads.pos() * 1000) / 1000, 0.27)
+for (const id of [10, 11, 12, 14, 15, 16, 17]) pads.lift(id)
 
 // --- LOOP button: hold ↔ loop ---
 
@@ -141,26 +163,58 @@ eq('loop idempotent', (sent.at(-1) as DrumLoopMsg).on, true)
 
 pads.setLoop(false) // hold
 const holdPattern = pads.patternHits().length
+pads.setBars(4)
 pads.startRec()
-eq('re-recording armed over a held pattern', pads.phase, 'wait')
-pads.advance()
-pads.hit(20, 3)
-pads.cancelRec()
-eq('cancel returns to hold, the old pattern survives', [pads.phase, pads.patternHits().length], ['hold', holdPattern])
+const holdStart = sent.at(-1) as DrumLoopMsg
+eq('REC over a held pattern starts it at the boundary (hear what you record over)', [pads.phase, holdStart.on, holdStart.startStep % 16, holdStart.startStep > pads.gridStep()!], ['wait', true, 0, true])
+eq('the overdub keeps the pattern length, not the selector', [pads.patternBars, pads.viewBars()], [1, 1])
+pads.stopRec()
+eq('cancel while armed returns to hold, the old pattern survives', [pads.phase, pads.loopOn, (sent.at(-1) as DrumLoopMsg).on, pads.patternHits().length], ['hold', false, false, holdPattern])
+pads.setBars(1)
 
-// --- REC over a PLAYING loop stops it on the host (re-record) ---
+// --- REC over a PLAYING loop keeps it playing (overdub) ---
 
 {
-  const m2: (NoteMsg | DrumLoopMsg)[] = []
+  const m2: (NoteMsg | DrumLoopMsg | ParamMsg)[] = []
+  let now = 1000
   const p = new DrumPads(
-    { send: (m) => m2.push(m), now: () => 1000, transport: { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true } },
-    { bars: 1, pattern: [[0, 0]], on: true, startStep: 32 },
+    { send: (m) => m2.push(m), now: () => now, transport: { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true } },
+    { bars: 2, pattern: [[0, 0]], on: true, startStep: 0 },
   )
   eq('hydrated loop is playing', [p.phase, p.loopOn], ['loop', true])
-  p.startRec()
-  eq('REC over a playing loop stops it on the host', [(m2.at(-1) as DrumLoopMsg).on, p.loopOn, p.phase], [false, false, 'wait'])
-  p.cancelRec()
-  eq('cancel after a stopped re-record → hold, pattern intact', [p.phase, p.loopOn, p.patternHits()], ['hold', false, [[0, 0]]])
+  p.startRec() // g = 8 → opens at 16, mid-cycle of the 32-step loop
+  eq('REC over a playing loop sends nothing (the loop keeps playing)', [m2.length, p.loopOn, p.phase], [0, true, 'wait'])
+  eq('armed over a playing loop: the playhead keeps moving', p.pos(), 0.25)
+  now = 1000 + 8 * 125 // g = 16
+  p.advance()
+  p.hit(1, 3) // loop step 16
+  now = 1000 + 24 * 125 + 5 // g = 32.04 — the loop's own wrap
+  p.advance()
+  const m = m2.at(-1) as DrumLoopMsg
+  eq('first wrap after a mid-cycle start: overdub sent on the loop anchor', [m.startStep, m.hits, m.on], [0, [[0, 0], [16, 3]], true])
+  p.stopRec()
+  eq('stop keeps the loop playing', [p.phase, p.loopOn], ['loop', true])
+}
+
+// --- a take stopped before its first wrap starts at the cycle end ---
+
+{
+  const m2: (NoteMsg | DrumLoopMsg | ParamMsg)[] = []
+  let now = 1000
+  const p = new DrumPads({ send: (m) => m2.push(m), now: () => now, transport: { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true } })
+  p.setBars(1)
+  p.startRec() // opens at 16
+  now = 1000 + 9 * 125 // g = 17
+  p.hit(1, 2)
+  p.stopRec()
+  const m = m2.at(-1) as DrumLoopMsg
+  eq('early stop: loop on from the end of the cycle', [p.phase, m.on, m.startStep, m.hits], ['loop', true, 32, [[1, 2]]])
+  const q = new DrumPads({ send: (x) => m2.push(x), now: () => now, transport: { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true } })
+  const sentBefore = m2.length
+  q.startRec()
+  q.advance()
+  q.stopRec()
+  eq('an empty take stops back to idle, nothing sent', [q.phase, q.loopOn, m2.length], ['idle', false, sentBefore])
 }
 
 // --- clear ---
@@ -177,8 +231,9 @@ t = 1000 + 42 * 125 // g = 50 — the window opens
 pads.advance()
 eq('window opens on the local clock', pads.phase, 'rec')
 pads.hit(30, 5) // loop step 2
-t = 1000 + 60 * 125 // g = 68 ≥ 64 — closes
+t = 1000 + 60 * 125 // g = 68 ≥ 64 — wraps
 pads.advance()
+pads.stopRec()
 const cached = pads.cache()
 eq('cache carries pattern + phase anchor', [cached.bars, cached.on, cached.pattern], [1, true, [[2, 5]]])
 const pads2 = new DrumPads(io, cached)
@@ -191,18 +246,19 @@ eq('hydrated instance can stop the host loop', (sent.at(-1) as DrumLoopMsg).on, 
 t = 1000 + 300 * 125 // deep into a loop whose cycle is 16 steps
 const g = pads2.gridStep()!
 const snap = pads2.snapshot()
-const snapMsg = snap[0]
+eq('snapshot re-declares the kit first', [snap.length, snap[0].type, (snap[0] as ParamMsg).id], [2, 'param', 'kit'])
+const snapMsg = snap[1] as DrumLoopMsg
 const span = 16
 eq('snapshot keeps the loop phase (start ≡ original, at/just before now)', ((snapMsg.startStep - 64) % span + span) % span, 0)
 eq('snapshot start is not in the future', snapMsg.startStep <= g, true)
 eq('snapshot carries pattern and state', [snapMsg.on, snapMsg.hits], [false, [[2, 5]]])
 pads2.clear()
-eq('empty pattern → empty snapshot', pads2.snapshot(), [])
+eq('empty pattern → the snapshot carries only the kit', pads2.snapshot().map((m) => m.type), ['param'])
 
 // --- seq via io.nextSeq: page-level, shared with notes ---
 
 {
-  const sw: (NoteMsg | DrumLoopMsg)[] = []
+  const sw: (NoteMsg | DrumLoopMsg | ParamMsg)[] = []
   let sharedSeq = 0
   const mk = () =>
     new DrumPads({
@@ -223,7 +279,7 @@ eq('empty pattern → empty snapshot', pads2.snapshot(), [])
 // --- timeline taps: toggle a note in the pattern ---
 
 {
-  const m: (NoteMsg | DrumLoopMsg)[] = []
+  const m: (NoteMsg | DrumLoopMsg | ParamMsg)[] = []
   const tr = { bpm: 120, t: 1000, step: 8, outMs: 0, ready: true }
   const p = new DrumPads({ send: (x) => m.push(x), now: () => 1000, transport: tr })
   p.setBars(1)
@@ -251,7 +307,7 @@ eq('empty pattern → empty snapshot', pads2.snapshot(), [])
   const rec = m.length
   p.toggleStep(9, 1)
   eq('no edits while a take is armed', m.length, rec)
-  p.cancelRec()
+  p.stopRec()
   eq('the pattern is untouched after the cancel', p.patternHits(), [[3, 5], [7, 1]])
   p.toggleStep(3, 5)
   p.toggleStep(7, 1)
@@ -318,7 +374,7 @@ eq('empty pattern → empty snapshot', pads2.snapshot(), [])
 // --- phone: a hit in the window's last half step wraps to step 0 ---
 
 {
-  const m: (NoteMsg | DrumLoopMsg)[] = []
+  const m: (NoteMsg | DrumLoopMsg | ParamMsg)[] = []
   let now = 1000
   const p = new DrumPads({
     send: (msg) => m.push(msg),
@@ -335,6 +391,11 @@ eq('empty pattern → empty snapshot', pads2.snapshot(), [])
   now = 1000 + 24 * 125
   p.advance()
   eq('last-half-step hit wraps to loop step 0', (m.at(-1) as DrumLoopMsg).hits, [[0, 5]])
+  now = 1000 + 39.7 * 125 // g = 47.7 — the next cycle's last half step
+  p.hit(2, 1)
+  now = 1000 + 40 * 125
+  p.advance()
+  eq('…on every recording cycle', (m.at(-1) as DrumLoopMsg).hits, [[0, 5], [0, 1]])
 }
 
 // --- host Drums with a fake AudioContext: suspended clock, same run,

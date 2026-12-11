@@ -40,12 +40,13 @@ Why this transport looks the way it does: phones play live music over LAN WiFi. 
 ## Signaling (src/server/signaling.ts, src/shared/sig.ts)
 
 - Stateless server: knows rooms only per-socket, relays ONLY offer/answer/ice (whitelist — `peer`/`leave` are server-originated), tells the other side about joins/leaves, caps a room at 32 phones. First message on a socket must be `join`.
+- `attachSignaling` hooks the `/sig` upgrade of whatever HTTP server it gets — vite in dev (plugin in `vite.config.ts`), `src/server/serve.ts` in prod — so both paths run the same code; it must leave other upgrade paths alone (vite's HMR socket).
 - Keepalive: the server sends a WS ping every `SIG_PING_MS` (25 s) and drops a socket silent for a whole interval — the /sig socket is otherwise idle for the whole jam and proxies close idle sockets.
 - ICE servers (`ICE_SERVERS` in rtc.ts): mDNS `*.local` host candidates are the LAN fast path; public STUN is configured as a fallback for hostile networks (guest SSIDs, client isolation), plus TURN only when vite injects it from `TURN_URL`.
 - ICE candidates arriving before the remote description are buffered (`IceQueue`) — never `addIceCandidate` before `setRemoteDescription` resolves.
 
 ## When you change any of this
 
-- Full check: `nix-shell shell.nix --run 'pnpm check'` + `pnpm test` + `pnpm test:e2e` (or a subset: `node scripts/e2e-all.mjs e2e-sig e2e-rtc e2e-pedal`; chromium from the PATH, nix-store fallback; ports 3001/5173/9222+ free, or shift them with `SIG_PORT`/`HTTP_PORT`/`CDP_BASE` — check `ss -tlnp` first, kill leftovers by pid, never `pkill -f`).
+- Full check: `nix-shell shell.nix --run 'pnpm check'` + `pnpm test` + `pnpm test:e2e` (or a subset: `node scripts/e2e-all.mjs e2e-sig e2e-rtc e2e-pedal`; chromium from the PATH, nix-store fallback; ports 3001/5173/9222+ free, or shift them with `SIG_PORT` (prod server)/`HTTP_PORT` (vite)/`CDP_BASE` — check `ss -tlnp` first, kill leftovers by pid, never `pkill -f`).
 - E2E asserts the RENDERED DOM (`#players`, `#audioState`, `#log`, `#status`), not internal objects (held notes are read via `window.__elato.mounted.activeIds()`). The CDP pattern is mandatory: spawn chromium with `about:blank` → find THAT target → `Page.navigate` → wait for `window.__elato`.
 - Instrument-specific rules (what a new instrument must keep) are in the `add-instrument` skill.

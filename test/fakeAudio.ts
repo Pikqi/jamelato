@@ -39,6 +39,12 @@ export class FakeNode {
   readonly frequency = new FakeParam()
   readonly Q = new FakeParam()
   readonly detune = new FakeParam()
+  readonly threshold = new FakeParam()
+  readonly ratio = new FakeParam()
+  readonly delayTime = new FakeParam()
+  curve: Float32Array | null = null
+  oversample = 'none'
+  fftSize = 0
   /** Every connect() target, in order — nodes and params alike. */
   readonly connections: unknown[] = []
   periodicWave: { real: number[]; imag: number[] } | null = null
@@ -89,8 +95,23 @@ export class FakeContext {
   createBiquadFilter(): FakeNode {
     return this.make('biquad')
   }
+  createDynamicsCompressor(): FakeNode {
+    return this.make('compressor')
+  }
+  createAnalyser(): FakeNode {
+    return this.make('analyser')
+  }
   createBufferSource(): FakeNode {
     return this.make('source')
+  }
+  createWaveShaper(): FakeNode {
+    return this.make('shaper')
+  }
+  createDelay(): FakeNode {
+    return this.make('delay')
+  }
+  createConvolver(): FakeNode {
+    return this.make('convolver')
   }
   createOscillator(): FakeNode {
     return this.make('osc')
@@ -116,6 +137,7 @@ export function fakeAudioHost(ctx: FakeContext): AudioHost {
     channel: () => channel,
     output: channel,
     outputLatencyMs: 0,
+    insertFx: () => {},
   } as unknown as AudioHost
 }
 

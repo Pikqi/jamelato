@@ -15,9 +15,9 @@
 // advance without a user gesture). Assertions read the rendered DOM and
 // the documented debug handles (window.__elato), not internals.
 //
-// Standalone: starts signaling + vite itself. Ports are configurable via
-// env so parallel worktrees do not fight over the defaults: SIG_PORT
-// (default 3001), HTTP_PORT (default 5173, vite), CDP_BASE (default
+// Standalone: starts vite itself (signaling rides its server on /sig).
+// Ports are configurable via env so parallel worktrees do not fight over
+// the defaults: HTTP_PORT (default 5173, vite), CDP_BASE (default
 // 9222; one debug port per browser, +1 each). Ports must be free.
 // Run: node test/e2e-drums.mjs  (CHROME=… for a different binary).
 
@@ -26,7 +26,6 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const SIG_PORT = Number(process.env.SIG_PORT) || 3001
 const HTTP_PORT = Number(process.env.HTTP_PORT) || 5173
 const CDP_BASE = Number(process.env.CDP_BASE) || 9222
 const BASE = `http://localhost:${HTTP_PORT}`
@@ -52,27 +51,21 @@ async function portFree(port) {
 }
 
 for (const [port, name] of [
-  [SIG_PORT, 'signaling'],
   [HTTP_PORT, 'vite'],
   [CDP_BASE, 'host CDP'],
   [CDP_BASE + 1, 'phone CDP'],
 ]) {
   if (!(await portFree(port))) {
     console.log(
-      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set SIG_PORT/HTTP_PORT/CDP_BASE)`,
+      `FAIL  port ${port} (${name}) is busy — kill leftover servers/chromium before running (or set HTTP_PORT/CDP_BASE)`,
     )
     process.exit(1)
   }
 }
 
 // --- servers ---
-const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
-  stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
-})
 const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(HTTP_PORT), '--strictPort'], {
   stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
 async function waitHttp(url, ms = 20000) {
   const t0 = Date.now()
@@ -86,7 +79,6 @@ async function waitHttp(url, ms = 20000) {
 }
 if (!(await waitHttp(`${BASE}/play`))) {
   console.log(`FAIL  vite did not come up on :${HTTP_PORT}`)
-  sig.kill('SIGKILL')
   vite.kill('SIGKILL')
   process.exit(1)
 }
@@ -337,6 +329,13 @@ try {
   check(`host: drumloop arrived with the pattern (hits sent: ${liveHits})`, liveHits >= 3, `liveHits=${liveHits}`)
   check('phone: preview blocks appear live while recording (local)', sawLiveBlock === true)
 
+  // the take keeps cycling after the wrap — only REC again stops it
+  const stillRec = await phone.evalJs('document.querySelector(".drum-phase").textContent')
+  check('the recording keeps going after the loop wraps', stillRec === 'RECORDING — play!', stillRec)
+  await phone.evalJs('document.querySelector(".drum-rec").click()') // stop
+  await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "LOOP"', 3000)
+  await sleep(400) // the stop's drumloop lands on the host
+
   // the host now has the loop and plays it back
   const recState = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
   check('host: pattern stored, loop on', recState.loopOn === true && recState.recorded >= 3, JSON.stringify(recState))
@@ -386,10 +385,27 @@ try {
   const replayed = await hostDrums(host, `window.__elato.instruments.get("drums").debugState("p1").played >= ${playedBefore + recState.recorded}`, 6000)
   check(`host: the loop replays the recorded hits (played ${playedBefore} → grows by ${recState.recorded})`, replayed === true)
 
-  // --- re-record: REC over a playing loop stops it on the host ---
+  // --- overdub: REC over a playing loop records on top while the host
+  // keeps playing; the new hits reach the host at the next wrap ---
+  const dubBefore = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
   await phone.evalJs('document.querySelector(".drum-rec").click()')
-  const recStopped = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === false', 3000)
-  check('REC again stops the host loop from this phone', recStopped === true)
+  await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "RECORDING — play!"', 3000)
+  const dubMid = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
+  check('REC over a playing loop keeps it playing on the host (overdub)',
+    dubMid.loopOn === true && dubMid.recorded === dubBefore.recorded, JSON.stringify(dubMid))
+  for (let i = 0; i < 4; i++) {
+    await phone.evalJs(`window.__elato.mounted.hit(${pid}, ${i * 2 + 1})`)
+    await phone.evalJs(`window.__elato.mounted.lift(${pid})`)
+    pid++
+    await sleep(230)
+  }
+  const dubbed = await hostDrums(host, `window.__elato.instruments.get("drums").debugState("p1").recorded > ${dubBefore.recorded}`, 4000)
+  check('overdub: the merged pattern reaches the host at the wrap', dubbed === true)
+  await phone.evalJs('document.querySelector(".drum-rec").click()') // stop
+  const dubStopped = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "LOOP"', 3000)
+  const dubStoppedHost = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").loopOn')
+  check('REC again ends the overdub, the loop plays on', dubStopped === true && dubStoppedHost === true)
+  await phone.evalJs('document.querySelector(".drum-rec").click()') // arm again for the countdown
 
   // countdown to the recording start: while armed the phone shows big
   // 2-decimal seconds ticking down until the window opens, hidden in
@@ -422,11 +438,9 @@ try {
   }
   check('phone: countdown to the recording start (2 decimals, decreasing)', cdOk === true, cdDetail)
   await phone.evalJs('document.querySelector(".drum-rec").click()') // cancel
-  const holdBack = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "recorded — press LOOP"', 3000)
-  check('cancel returns to hold with the old pattern', holdBack === true)
-  await phone.evalJs('document.querySelector(".drum-loop").click()') // LOOP back on
-  const loopRestored = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === true', 3000)
-  check('LOOP brings the old pattern back', loopRestored === true)
+  const loopBackUi = await pollJs(phone, 'document.querySelector(".drum-phase").textContent === "LOOP"', 3000)
+  const loopBackHost = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").loopOn')
+  check('cancel leaves the old pattern looping', loopBackUi === true && loopBackHost === true)
 
   // --- LOOP off/on via the real button (absolute state over ctrl) ---
   await phone.evalJs('document.querySelector(".drum-loop").click()')
@@ -441,6 +455,35 @@ try {
   await phone.evalJs('document.querySelector(".drum-loop").click()')
   const loopBack = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").loopOn === true', 3000)
   check('LOOP button starts the loop again (next bar boundary)', loopBack === true)
+
+  // --- drum kits: the KIT button cycles the player's kit; the pads
+  // relabel, the host voices free play AND the playing loop with it ---
+  const padLabels = `[...document.querySelectorAll('.drum-pad .drum-label')].map((el) => el.textContent).join(',')`
+  const kit0 = await phone.evalJs(`({ btn: document.querySelector('.drum-kit').textContent, labels: ${padLabels} })`)
+  const kitRecorded = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").recorded')
+  check('kit: Classic by default, pads labelled with its lanes',
+    kit0.btn === 'Classic' && kit0.labels === 'kick,snare,hihat,open hihat,clap,high tom,low tom,cowbell', JSON.stringify(kit0))
+  await phone.evalJs('document.querySelector(".drum-kit").click()')
+  const kit1 = await pollJs(phone, `document.querySelector('.drum-kit').textContent === '808' ? { labels: ${padLabels}, caps: document.querySelectorAll('.drum-pad .keycap').length } : null`, 2000)
+  check('kit: KIT switches to 808 and relabels the pads (keycaps kept)',
+    kit1?.labels === 'boom,snare,hat,open hat,clap,conga hi,conga lo,rim' && kit1?.caps === 8, JSON.stringify(kit1))
+  const hostKit = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p1").kit === "808"', 3000)
+  check('kit: the host keeps the player kit (param commit over ctrl)', hostKit === true)
+  const cardKit = await pollJs(host, 'document.querySelector("#players .loopkit")?.textContent === "kit: 808"', 3000)
+  check('kit: the host card names the loop kit', cardKit === true)
+  {
+    const p0 = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
+    const regrown = await hostDrums(host, `(() => { const s = window.__elato.instruments.get("drums").debugState("p1"); return s.loopOn && s.played > ${p0} })()`, 4000)
+    const s = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1")')
+    check('kit: the loop keeps playing through the switch, pattern untouched', regrown === true && s.recorded === kitRecorded, JSON.stringify(s))
+  }
+  {
+    const p0 = await host.evalJs('window.__elato.instruments.get("drums").debugState("p1").played')
+    await phone.evalJs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' }))`)
+    await phone.evalJs(`window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w' }))`)
+    const keyed = await hostDrums(host, `window.__elato.instruments.get("drums").debugState("p1").played > ${p0}`, 2000)
+    check('kit: keyboard bindings still play after the switch', keyed === true)
+  }
 
   // --- mid-jam instrument switch: the loop KEEPS playing while the
   // player is on another instrument (the phone caches the pattern for
@@ -459,6 +502,8 @@ try {
   await switchTo('drums')
   const backLoop = await pollJs(phone, 'window.__elato.instrument === "drums" && document.querySelector(".drum-phase").textContent === "LOOP"', 5000)
   check('switch back: the cached pattern re-mounts into LOOP', backLoop === true)
+  const kitBack = await phone.evalJs('document.querySelector(".drum-kit").textContent')
+  check('switch back: the kit survives the instrument switch', kitBack === '808', JSON.stringify(kitBack))
 
   // --- phone reload: the pattern cache + snapshot restore the loop ---
   // The reloaded phone is a NEW peer (fresh sid → p2); its drums cache
@@ -473,6 +518,10 @@ try {
   check('phone reload: snapshot restores the loop on the new peer (p2)', reloadedLoop === true)
   const uiKept = await pollJs(phone, 'document.querySelectorAll(".drum-hit").length > 0 && document.querySelector(".drum-phase").textContent === "LOOP"', 5000)
   check('phone reload: the cached pattern redraws the phone timeline', uiKept === true)
+  const kitReloaded = await phone.evalJs('document.querySelector(".drum-kit").textContent')
+  const hostKitReloaded = await hostDrums(host, 'window.__elato.instruments.get("drums").debugState("p2").kit === "808"', 5000)
+  check('phone reload: the kit survives (cache) and the snapshot re-declares it to the host',
+    kitReloaded === '808' && hostKitReloaded === true, JSON.stringify(kitReloaded))
 
   // --- CLEAR: the loop is dropped ---
   await phone.evalJs('document.querySelector(".drum-clear").click()')
@@ -503,6 +552,7 @@ try {
     }
     const s = await host.evalJs('window.__elato.instruments.get("drums").debugState("p2")')
     check('re-record: the loop plays again on the host', s.loopOn === true && s.recorded >= 3, JSON.stringify(s))
+    await phone.evalJs('document.querySelector(".drum-rec").click()') // stop
   }
 
   // --- phone drop → bye → the player's loop state is released ---
@@ -528,7 +578,6 @@ try {
 
   host.chrome.kill('SIGKILL')
 } finally {
-  sig.kill('SIGKILL')
   vite.kill('SIGKILL')
 }
 

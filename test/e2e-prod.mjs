@@ -63,7 +63,7 @@ if (!existsSync('dist/play.html')) {
 }
 
 // --- server: signaling, which also serves dist/ in production ---
-const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/signaling.ts'], {
+const sig = spawn(process.execPath, ['--experimental-strip-types', 'src/server/serve.ts'], {
   stdio: ['ignore', 'ignore', 'inherit'],
   env: { ...process.env, SIG_PORT: String(SIG_PORT) },
 })
@@ -129,7 +129,7 @@ async function openPage(url, debugPort) {
       cdp.send(JSON.stringify({ id: my, method, params }))
     })
   const evalJs = async (expression) => {
-    const r = await send('Runtime.evaluate', { expression, returnByValue: true })
+    const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
     return r.result?.value
   }
   await send('Runtime.enable')
@@ -163,6 +163,11 @@ try {
   check('host: room code shown (6 chars)', /^[A-Z0-9]{6}$/.test(String(room)), String(room))
   const joinUrl = await host.evalJs('document.querySelector("#joinUrl").textContent')
   check('host: join URL with #hash', String(joinUrl).endsWith(`#${room}`), String(joinUrl))
+  const homeCta = await host.evalJs(`fetch('/').then((r) => r.text()).then((html) => {
+    const a = new DOMParser().parseFromString(html, 'text/html').querySelector('#hostJam')
+    return a ? a.textContent + ' -> ' + a.getAttribute('href') : 'missing'
+  })`)
+  check('home page: "Host A Jam" links to /host', homeCta === 'Host A Jam -> /host', String(homeCta))
 
   // --- two phones simultaneously: the multi-device field case ---
   const phone1 = await openPage(`${BASE}/play#${room}`, CDP_BASE + 1)

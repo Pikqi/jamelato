@@ -59,6 +59,15 @@ ok('param value non-finite', bad({ type: 'param', id: 'tone', values: { a: NaN }
 ok('param too many keys', bad({ type: 'param', id: 'tone', t: 1,
   values: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`k${i}`, 1])) }))
 ok('param id/t bad', bad({ type: 'param', id: 5, values: {}, t: 1 }) && bad({ type: 'param', id: 'tone', values: {}, t: null }))
+// the drums kit choice: shape-checked here, an unknown index is the
+// engine's business (it falls back to the default kit)
+ok('kit param ok', good({ type: 'param', id: 'kit', values: { kit: 2 }, t: 1, seq: 4, commit: true }) &&
+  good({ type: 'param', id: 'kit', values: { kit: 99 }, t: 1 }))
+ok('kit param garbage', bad({ type: 'param', id: 'kit', values: {}, t: 1 }) &&
+  bad({ type: 'param', id: 'kit', values: { wave: 1 }, t: 1 }) &&
+  bad({ type: 'param', id: 'kit', values: { kit: '808' }, t: 1 }) &&
+  bad({ type: 'param', id: 'kit', values: { kit: null }, t: 1 }) &&
+  bad({ type: 'param', id: 'kit', values: { kit: Infinity }, t: 1 }))
 
 // loops
 const hdr = { bars: 2, startStep: 16, on: true, t: 1 }

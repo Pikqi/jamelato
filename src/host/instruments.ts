@@ -93,7 +93,7 @@ export function createInstruments(audio: AudioHost, transport: Transport): Instr
   return new Instruments(DEFAULT_INSTRUMENT, [
     ['pad', new Engine(audio, transport)],
     ['drums', new Drums(audio, transport)],
-    ['pedal', new Pedal(audio)],
+    ['pedal', new Pedal(audio, transport)],
     ['bass', new Bass(audio, transport)],
     ['shaker', new Shaker(audio, transport)],
     ['piano', new Piano(audio, transport)],

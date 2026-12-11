@@ -7,9 +7,9 @@
   },
   "packageManager": "pnpm@11.27.0",
   "scripts": {
-    "dev": "node scripts/dev.mjs",
+    "dev": "vite",
     "build": "vite build",
-    "start": "node --experimental-strip-types src/server/signaling.ts",
+    "start": "node --experimental-strip-types src/server/serve.ts",
     "check": "tsc --noEmit",
     "test": "for f in test/*.test.ts; do echo \"== $f\"; node --experimental-strip-types \"$f\" || exit 1; done",
     "test:e2e": "node scripts/e2e-all.mjs"

@@ -7,16 +7,19 @@
 //
 // As with the drums, ALL looper timing is LOCAL: the grid comes from the
 // transport broadcast + the Cristian offset, the phase machine runs on the
-// UI timer and the host only ever learns the finished pattern (the loop
-// message, ctrl). One recorded step holds one note; a later touch at the
-// same quantized step wins. A key still down when the recording window
-// OPENS is part of the take from step 0 (hold the first note, press REC).
+// UI timer and the host only ever learns the pattern (the loop message,
+// ctrl) — at every loop wrap while recording and when the recording stops.
+// Recording overdubs the existing line and cycles until REC is pressed
+// again, exactly like the drums. The line is MONO, so one recorded step
+// holds one note: a later touch at the same quantized step wins, and a
+// recorded note cuts short the note it lands in and replaces the notes it
+// covers. A key still down when the recording OPENS is part of the take
+// from that step (hold the first note, press REC).
 //
 // Phase machine (identical to DrumPads):
 //   idle → wait (REC armed at the next bar boundary)
-//        → rec (window open, touches and lifts recorded)
-//        → loop (window closed, pattern sent; the host takes over
-//                seamlessly from the grid step the window ended on)
+//        → rec (cycling; touches and lifts merged, sent at each wrap)
+//        → loop (REC again: line sent, the host keeps playing it)
 //   loop ↔ hold (LOOP button), hold/idle ← clear
 
 import type { NoteMsg } from '../shared/protocol.ts'
@@ -62,6 +65,25 @@ export interface LineLoopFields {
   t: number
 }
 
+interface HeldKey {
+  pitch: number
+  /** Loop step of the note this key is recording, null when none. */
+  step: number | null
+  /** Pressed in the cycle's last half step: its note starts the NEXT
+   *  cycle, so the coming wrap must not end it. */
+  nextCycle: boolean
+}
+
+/** Puts a mono note into a line: it cuts short the note it starts inside
+ *  of and replaces every note that starts under it. */
+function placeNote(line: Map<number, [number, number]>, step: number, pitch: number, len: number): void {
+  for (const [s0, [p0, l0]] of line) {
+    if (s0 < step && s0 + l0 > step) line.set(s0, [p0, step - s0])
+    else if (s0 > step && s0 < step + len) line.delete(s0)
+  }
+  line.set(step, [pitch, len])
+}
+
 export abstract class LineLooper<M> {
   /** Length of the NEXT recording, in bars (1 | 2 | 4) — local only. */
   bars = 2
@@ -73,17 +95,24 @@ export abstract class LineLooper<M> {
   protected readonly io: LineIO<M>
   /** Rows of the line: the pitch strip / chord tile count. */
   private readonly rows: number
-  /** pointerId → { pitch, recorded loop step (null outside the window) }. */
-  private readonly active = new Map<number, { pitch: number; step: number | null }>()
+  /** pointerId → the held key and its recorded note (step null when it
+   *  records nothing). */
+  private readonly active = new Map<number, HeldKey>()
   private seqCounter = 0
   protected readonly now: () => number
   /** The committed line: loop step → [pitch, lenSteps]. */
   private pattern = new Map<number, [number, number]>()
-  /** The line being recorded (committed to `pattern` when the window
-   * closes; a cancel throws it away and keeps the old line). */
+  /** The line being recorded: a copy of `pattern` plus the overdubbed
+   * notes, committed at every wrap and when the recording stops. */
   private recPattern: Map<number, [number, number]> | null = null
+  /** Grid step where the recording opens (a bar boundary). */
   private recStartStep = 0
-  private recEndStep = 0
+  /** Grid step where the current recording cycle began (congruent with
+   *  startStep once the loop plays). */
+  private recCycleStart = 0
+  /** REC over a held line turned the loop on — a cancel while armed
+   *  turns it back off. */
+  private recStartedLoop = false
   /** Grid step where the pattern's step 0 plays first (phase anchor). */
   private startStep = 0
   /** Loop cycle index already ticked — the haptic fires once per wrap. */
@@ -154,12 +183,11 @@ export abstract class LineLooper<M> {
   pos(): number {
     const g = this.gridStep()
     if (g === null) return -1
-    if (this.phase === 'wait') return 0
+    if (this.phase === 'wait' && !this.loopOn) return 0
     if (this.phase === 'rec') {
-      const span = this.recEndStep - this.recStartStep
-      return Math.min(1, Math.max(0, (g - this.recStartStep) / span))
+      return Math.min(1, Math.max(0, (g - this.recCycleStart) / this.loopSteps()))
     }
-    if (this.phase === 'loop') {
+    if (this.loopOn) {
       const span = this.loopSteps()
       return (((g - this.startStep) % span) + span) % span / span
     }
@@ -190,47 +218,119 @@ export abstract class LineLooper<M> {
 
   // --- phase machine (drive from the UI timer) ---
 
-  /** REC: arm at the next bar boundary — instant, local. A playing loop
-   *  from THIS phone is stopped on the host right away (the new take
-   *  replaces it; cancel afterwards leaves it in hold). */
+  /** REC: arm at the next bar boundary — instant, local. The take
+   *  overdubs the existing line at its own length (the bars selector only
+   *  sizes a take on an empty line); a playing loop keeps playing, a held
+   *  one starts at the boundary so the player hears what they record
+   *  over. */
   startRec(): void {
     const g = this.gridStep()
     if (g === null || this.phase === 'wait' || this.phase === 'rec') return
-    if (this.loopOn) {
-      this.loopOn = false
-      this.sendLoop()
-    }
-    this.patternBars = this.bars
+    if (this.pattern.size === 0) this.patternBars = this.bars
+    const span = this.loopSteps()
     this.recStartStep = nextBarStep(g)
-    this.recEndStep = this.recStartStep + this.bars * BAR_STEPS
-    this.recPattern = new Map()
+    this.recStartedLoop = false
+    if (this.loopOn) {
+      this.recCycleStart = this.startStep + Math.floor((this.recStartStep - this.startStep) / span) * span
+    } else {
+      this.recCycleStart = this.recStartStep
+      if (this.pattern.size > 0) {
+        this.startStep = this.recStartStep
+        this.loopOn = true
+        this.recStartedLoop = true
+        this.sendLoop()
+      }
+    }
+    this.recPattern = new Map(this.pattern)
     this.phase = 'wait'
     this.io.haptic?.('rec')
   }
 
-  /** REC while recording: cancel — the old line is untouched. */
-  cancelRec(): void {
-    if (this.phase !== 'wait' && this.phase !== 'rec') return
+  /** REC while armed: cancel (nothing was recorded). REC while recording:
+   *  stop — keys still down end here, the take is committed and sent; a
+   *  take stopped before its first wrap starts playing at the end of that
+   *  cycle. */
+  stopRec(): void {
+    if (this.phase === 'wait') {
+      this.recPattern = null
+      if (this.recStartedLoop) {
+        this.loopOn = false
+        this.sendLoop()
+      }
+      this.phase = this.pattern.size > 0 ? (this.loopOn ? 'loop' : 'hold') : 'idle'
+      return
+    }
+    if (this.phase !== 'rec') return
+    const g = this.gridStep()
+    if (g !== null) {
+      this.syncRec(g)
+      for (const entry of this.active.values()) this.endHeld(entry, Math.round(g - this.recCycleStart))
+    }
+    this.pattern = this.recPattern ?? new Map()
     this.recPattern = null
-    this.phase = this.pattern.size > 0 ? (this.loopOn ? 'loop' : 'hold') : 'idle'
+    if (this.pattern.size === 0) {
+      this.phase = 'idle'
+      return
+    }
+    if (!this.loopOn) {
+      this.loopOn = true
+      this.startStep = this.recCycleStart + this.loopSteps()
+    }
+    this.phase = 'loop'
+    this.sendLoop()
+  }
+
+  /** The armed take opens at its bar boundary (keys already down join it
+   *  there); a recording cycle that ran out wraps to the next one — notes
+   *  still held run to the end of the loop, the merged line is committed
+   *  and sent, the loop plays it from the wrap step on (the same anchor
+   *  every wrap, so the host keeps its scheduler cursor). */
+  private syncRec(g: number): void {
+    if (this.phase === 'wait' && g >= this.recStartStep) {
+      // this also re-pins any stale step a still-held pointer carries
+      // from an earlier take
+      const step = this.recStartStep - this.recCycleStart
+      for (const entry of this.active.values()) {
+        if (this.recPattern) placeNote(this.recPattern, step, entry.pitch, 1)
+        entry.step = step
+        entry.nextCycle = false
+      }
+      this.phase = 'rec'
+    }
+    if (this.phase !== 'rec') return
+    const span = this.loopSteps()
+    if (g < this.recCycleStart + span) return
+    for (const entry of this.active.values()) {
+      if (entry.nextCycle) entry.nextCycle = false
+      else this.endHeld(entry, span)
+    }
+    while (g >= this.recCycleStart + span) this.recCycleStart += span
+    this.pattern = new Map(this.recPattern ?? [])
+    this.io.haptic?.('tick')
+    if (this.pattern.size === 0) return
+    if (!this.loopOn) {
+      this.loopOn = true
+      this.startStep = this.recCycleStart
+    }
+    this.sendLoop()
+  }
+
+  /** Finalizes a held key's recorded note at loop position `end` (a lift,
+   *  the wrap or the stop); the key records nothing more after it. */
+  private endHeld(entry: HeldKey, end: number): void {
+    if (entry.step === null || this.recPattern === null) return
+    const span = this.loopSteps()
+    const stop = entry.nextCycle ? end - span : end
+    placeNote(this.recPattern, entry.step, entry.pitch, Math.min(span - entry.step, Math.max(1, stop - entry.step)))
+    entry.step = null
+    entry.nextCycle = false
   }
 
   /** Phase transitions on the local clock; called by the UI timer. */
   advance(): void {
     const g = this.gridStep()
     if (g === null) return
-    if (this.phase === 'wait' && g >= this.recStartStep) {
-      // keys already down when the window opens are part of the take from
-      // step 0 (hold the first note, press REC, the pattern starts right
-      // on the bar) — this also re-pins any stale step a still-held
-      // pointer carries from a cancelled take
-      for (const entry of this.active.values()) {
-        this.recPattern?.set(0, [entry.pitch, 1])
-        entry.step = 0
-      }
-      this.phase = 'rec'
-    }
-    if (this.phase === 'rec' && g >= this.recEndStep) this.finishRec()
+    this.syncRec(g)
     if (this.phase === 'loop') {
       const cycle = Math.floor((g - this.startStep) / this.loopSteps())
       if (this.lastCycle !== null && cycle > this.lastCycle) this.io.haptic?.('tick')
@@ -238,24 +338,6 @@ export abstract class LineLooper<M> {
     } else {
       this.lastCycle = null
     }
-  }
-
-  /** Window closed: notes still held run to the end of the loop, the
-   *  pattern is committed and the host is told to start it at the exact
-   *  grid step the window ended on — seamless takeover. */
-  private finishRec(): void {
-    const rec = this.recPattern
-    if (rec) {
-      for (const entry of this.active.values()) {
-        if (entry.step !== null) rec.set(entry.step, [entry.pitch, this.loopSteps() - entry.step])
-      }
-    }
-    this.pattern = rec ?? new Map()
-    this.recPattern = null
-    this.loopOn = true
-    this.phase = 'loop'
-    this.startStep = this.recEndStep
-    this.sendLoop()
   }
 
   /** LOOP button: stop (pattern kept, `hold`) / start (at the next bar
@@ -370,7 +452,7 @@ export abstract class LineLooper<M> {
   hit(pointerId: number, pitch: number): void {
     if (this.active.has(pointerId)) return
     const p = Math.min(this.rows - 1, Math.max(0, Math.round(pitch)))
-    this.active.set(pointerId, { pitch: p, step: null })
+    this.active.set(pointerId, { pitch: p, step: null, nextCycle: false })
     this.io.vibrate?.()
     this.io.send({
       type: 'note',
@@ -381,29 +463,33 @@ export abstract class LineLooper<M> {
       t: this.now(),
       seq: this.nextSeq(),
     })
-    if (this.phase !== 'rec') return
     const g = this.gridStep()
     if (g === null) return
-    const step = Math.round(g - this.recStartStep)
+    this.syncRec(g)
+    if (this.phase !== 'rec' || this.recPattern === null) return
+    const entry = this.active.get(pointerId)!
+    if (entry.step !== null) return // joined the take at its opening
+    const raw = Math.round(g - this.recCycleStart)
+    const step = raw === this.loopSteps() ? 0 : raw
     if (step < 0 || step >= this.loopSteps()) return
-    this.recPattern?.set(step, [p, 1])
-    this.active.get(pointerId)!.step = step
+    placeNote(this.recPattern, step, p, 1)
+    entry.step = step
+    entry.nextCycle = raw === this.loopSteps()
   }
 
   /** Key up: note off (ctrl — the invariant) + the gate length finalized
-   *  from the quantized lift. After the window closed (finishRec already
-   *  clamped a still-held note) only the off is sent. */
+   *  from the quantized lift. After a wrap or the stop (which already
+   *  ended a still-held note) only the off is sent. */
   lift(pointerId: number): void {
     const entry = this.active.get(pointerId)
     if (entry === undefined) return
-    this.active.delete(pointerId)
     this.io.send({ type: 'note', id: String(pointerId), on: false, t: this.now(), seq: this.nextSeq() })
-    if (entry.step === null || this.phase !== 'rec') return
     const g = this.gridStep()
-    if (g === null) return
-    const len = Math.round(g - this.recStartStep) - entry.step
-    const maxLen = this.loopSteps() - entry.step
-    this.recPattern?.set(entry.step, [entry.pitch, Math.min(maxLen, Math.max(1, len))])
+    if (g !== null) {
+      this.syncRec(g)
+      if (this.phase === 'rec') this.endHeld(entry, Math.round(g - this.recCycleStart))
+    }
+    this.active.delete(pointerId)
   }
 
   private sendLoop(): void {
