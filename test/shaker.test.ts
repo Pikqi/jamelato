@@ -217,12 +217,12 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   s.advance()
   t = 1000 + 23 * 125 // g = 31.12 → step 15 (released, near zero)
   s.advance()
-  t = 1000 + 24 * 125 // g = 32.32 — the window closes
+  t = 1000 + 24 * 125 // g = 32.32 — the cycle wraps
   s.advance()
-  eq('window closes on the local clock', s.phase, 'loop')
+  eq('the recording keeps going after the wrap', s.phase, 'rec')
   const loopMsg = LOOP(sent.at(-1))
-  eq('shakeloop sent when the window closes', loopMsg.type, 'shakeloop')
-  eq('loop starts at the window end (seamless phase)', loopMsg.startStep, 32)
+  eq('shakeloop sent at the wrap', loopMsg.type, 'shakeloop')
+  eq('loop starts at the wrap (seamless phase)', loopMsg.startStep, 32)
   eq('loop bars follow the recording length', loopMsg.bars, 1)
   eq('loop is on', loopMsg.on, true)
   eq('envelope has one value per 16th step', loopMsg.env.length, 16)
@@ -234,6 +234,19 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
     loopMsg.env[1],
   ], [true, true, true, true, 0])
 
+  // overdub: the second pass keeps each step's peak — a shake in step 8
+  // adds, the loud step 0 is not lowered by the quiet pass
+  t = 1000 + 32.5 * 125 // g = 40.82 → step 8
+  s.tap(t)
+  s.advance()
+  t = 1000 + 40 * 125 // g = 48.32 — the second wrap
+  s.advance()
+  const dub = LOOP(sent.at(-1))
+  eq('overdub sent at the next wrap, same anchor', [dub.startStep, dub.on, s.phase], [32, true, 'rec'])
+  eq('overdub merges the peaks', [dub.env[8] > 0.2, dub.env[0] === loopMsg.env[0]], [true, true])
+  s.stopRec()
+  eq('REC again stops, the loop keeps playing', [s.phase, s.loopOn, LOOP(sent.at(-1)).startStep], ['loop', true, 32])
+
   // --- LOOP button: hold ↔ loop ---
   t = 1000 + 26 * 125
   s.setLoop(false)
@@ -243,7 +256,7 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   const onMsg = LOOP(sent.at(-1))
   eq('LOOP on restarts at the next bar boundary', [s.phase, onMsg.on, onMsg.startStep >= 33], ['loop', true, true])
 
-  // --- REC over a playing loop stops it on the host (re-record) ---
+  // --- REC over a playing loop keeps it playing (overdub) ---
   {
     const sent2: (NoteMsg | ShakeLoopMsg)[] = []
     const io2: ShakerIO = {
@@ -254,20 +267,18 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
     const p = new Shaker(io2, { bars: 1, env: new Array(16).fill(0.5), on: true, startStep: 32 })
     eq('hydrated loop is playing', [p.phase, p.loopOn], ['loop', true])
     p.startRec()
-    eq('REC over a playing loop stops it on the host', [LOOP(sent2.at(-1)).on, p.loopOn, p.phase], [false, false, 'wait'])
-    p.cancelRec()
-    eq('cancel after a stopped re-record → hold, pattern intact', [p.phase, p.loopOn, p.patternEnv().length], ['hold', false, 16])
+    eq('REC over a playing loop sends nothing, the loop plays on', [sent2.length, p.loopOn, p.phase], [0, true, 'wait'])
+    p.stopRec()
+    eq('cancel while armed → still looping, pattern intact', [p.phase, p.loopOn, p.patternEnv().length, sent2.length], ['loop', true, 16, 0])
   }
 
-  // --- cancel keeps the old pattern ---
+  // --- REC over a held pattern: it starts with the take; cancel undoes it ---
   s.setLoop(false) // hold
   const holdEnv = s.patternEnv()
   s.startRec()
-  eq('re-recording armed over a held pattern', s.phase, 'wait')
-  t = 1000 + 42 * 125
-  s.advance()
-  s.cancelRec()
-  eq('cancel returns to hold, the old pattern survives', [s.phase, s.patternEnv()], ['hold', holdEnv])
+  eq('REC over a held pattern starts it at the boundary', [s.phase, LOOP(sent.at(-1)).on, LOOP(sent.at(-1)).startStep % 16], ['wait', true, 0])
+  s.stopRec()
+  eq('cancel while armed → hold, the old pattern survives', [s.phase, s.loopOn, LOOP(sent.at(-1)).on, s.patternEnv()], ['hold', false, false, holdEnv])
 
   // --- clear ---
   s.clear()
@@ -282,8 +293,9 @@ const mkIO = (): { io: ShakerIO; sent: (NoteMsg | ShakeLoopMsg)[] } => {
   s.tap(t)
   s.advance()
   eq('window opens on the local clock', s.phase, 'rec')
-  t = 1000 + 120 * 125 // g = 128.32 — closes
+  t = 1000 + 120 * 125 // g = 128.32 — wraps
   s.advance()
+  s.stopRec()
   const cached = s.cache()
   eq('cache carries envelope + phase anchor', [cached!.bars, cached!.on, cached!.env.length, cached!.env.some((v) => v > 0)], [1, true, 16, true])
   const s2 = new Shaker(io, cached!)

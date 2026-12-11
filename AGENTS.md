@@ -271,14 +271,20 @@ stays in the POC repo as a reference.
   a full ping interval) and evaluates the grid at (now − offset − outMs),
   so the playhead tracks the host's AUDIBLE output, not the raw schedule.
   The phone decides everything itself — recording start at the next bar
-  boundary, window length, 16th quantization at the true touch time,
-  live preview, playhead. The host learns only the finished pattern:
+  boundary, loop length, 16th quantization at the true touch time,
+  live preview, playhead. Recording OVERDUBS and cycles: a take starts
+  from the existing pattern (at its length — the bars select only sizes
+  a take on an empty looper and is locked otherwise), a playing loop
+  keeps playing (a held one starts at the take's bar boundary), and at
+  every loop wrap the merged pattern goes to the host while recording
+  continues on top; only a second REC press stops it (while still armed
+  it cancels). The host learns only whole patterns:
   `drumloop` (ctrl, reliable — losing it loses the recording) with bars,
   start step (loop phase on the grid) and hits; it validates, stores and
   schedules playback on the AudioContext clock (per-tick grid→ctx
-  conversion, late-grace for the transport delay). REC over a playing
-  loop stops it on the host first (the new take replaces it; cancel
-  leaves the old pattern in hold). A tap on the timeline toggles one
+  conversion, late-grace for the transport delay). Every send of one
+  take carries the SAME startStep, so the host treats the wrap sends as
+  edits of the playing loop. A tap on the timeline toggles one
   note (`toggleStep`; the bass does the same with `bassloop`, one pitch
   row per key, mono; press + drag right sets the length, sent on release) and re-sends the whole loop with the SAME startStep; the host keeps its scheduler cursor for such an edit (same
   start + length) — rewinding it would replay already-scheduled hits.

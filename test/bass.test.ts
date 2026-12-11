@@ -123,20 +123,29 @@ t = 3050 // g = 24.72 — still inside the window
 eq('still recording mid-window', bass.phase, 'rec')
 eq('rec position sweeps the window', Math.round(bass.pos() * 100), 54)
 
-t = 4050 // g = 32.72 — the window closes
+t = 4050 // g = 32.72 — the cycle wraps
 bass.advance()
-eq('window closes on the local clock', bass.phase, 'loop')
+eq('the recording keeps going after the wrap', bass.phase, 'rec')
 const loopMsg = sent.at(-1) as BassLoopMsg
-eq('bassloop sent when the window closes', loopMsg.type, 'bassloop')
-eq('loop starts at the window end (seamless phase)', loopMsg.startStep, 32)
-eq('a note held across the close runs to the loop end', loopMsg.hits, [[0, 0, 2], [2, 2, 1], [4, 9, 12]])
-eq('loop is on', loopMsg.on, true)
+eq('bassloop sent at the wrap', loopMsg.type, 'bassloop')
+eq('loop starts at the wrap (seamless phase)', loopMsg.startStep, 32)
+eq('a note held across the wrap runs to the loop end', loopMsg.hits, [[0, 0, 2], [2, 2, 1], [4, 9, 12]])
+eq('loop is on', [loopMsg.on, bass.loopOn], [true, true])
 eq('loop bars follow the recording length', loopMsg.bars, 1)
-// the held pointer lifts AFTER the commit — only its off goes out, the
+// the held pointer lifts AFTER the wrap — only its off goes out, the
 // pattern is untouched
 bass.lift(12)
 eq('late lift only releases the voice', (sent.at(-1) as NoteMsg).on, false)
 eq('late lift does not touch the committed pattern', bass.patternNotes(), [[0, 0, 2], [2, 2, 1], [4, 9, 12]])
+// a key pressed in the cycle's last half step starts the NEXT cycle: the
+// coming wrap must not stretch it over the whole loop
+t = 4050 + 15 * 125 // g = 47.72 → rounds onto the next cycle's step 0
+bass.hit(13, 7)
+t = 4050 + 15.6 * 125 // g = 48.32 → past the wrap
+bass.lift(13)
+eq('a last-half-step key wraps to step 0 with its own gate', bass.patternNotes(), [[0, 7, 1], [2, 2, 1], [4, 9, 12]])
+bass.stopRec()
+eq('REC again stops, the loop keeps playing', [bass.phase, bass.loopOn, (sent.at(-1) as BassLoopMsg).startStep], ['loop', true, 32])
 
 // --- LOOP button: hold ↔ loop ---
 
@@ -150,30 +159,38 @@ eq('LOOP on restarts at the next bar boundary', [bass.phase, onMsg.on, onMsg.sta
 bass.setLoop(true) // already on — idempotent absolute command
 eq('loop idempotent', (sent.at(-1) as BassLoopMsg).on, true)
 
-// --- cancel: REC while recording keeps the old pattern ---
+// --- REC over a held line: cancel while armed, overdub, stop ---
 
 bass.setLoop(false) // hold
 const holdPattern = bass.patternNotes()
-bass.startRec() // g = 34.32 → window [48, 64)
-eq('re-recording armed over a held pattern', bass.phase, 'wait')
-t = 7000 // g = 56.32 — the window is open
+bass.startRec() // g = 34.32 → opens at 48
+const holdStart = sent.at(-1) as BassLoopMsg
+eq('REC over a held line starts it at the boundary', [bass.phase, holdStart.on, holdStart.startStep], ['wait', true, 48])
+bass.stopRec()
+eq('cancel while armed → hold, line untouched', [bass.phase, bass.loopOn, (sent.at(-1) as BassLoopMsg).on, bass.patternNotes()], ['hold', false, false, holdPattern])
+bass.startRec() // opens at 48 again, the loop anchored there
+t = 7000 // g = 56.32 → loop step 8
 bass.advance()
-eq('second window opens', bass.phase, 'rec')
-bass.hit(20, 3) // loop step 8 — the pointer stays DOWN through the cancel
-bass.cancelRec()
-eq('cancel returns to hold, the old pattern survives', [bass.phase, bass.patternNotes()], ['hold', holdPattern])
-// the still-held pointer carries a stale step from the cancelled take —
-// the next window must re-pin it to step 0 (part of the new take), not
-// resurrect it at the old position
-bass.startRec() // g = 56.32 → window [64, 80)
-t = 7960 // g = 64.32 — the window opens, pointer 20 still down
+eq('the overdub opens', bass.phase, 'rec')
+bass.hit(20, 3) // lands inside [4, 9, 12] — the pointer stays DOWN through the stop
+eq('overdub: a new note cuts short the note it lands in', bass.patternNotes(), [[0, 7, 1], [2, 2, 1], [4, 9, 4], [8, 3, 1]])
+t = 7250 // g = 58.32 → loop step 10
+bass.stopRec()
+const stopMsg = sent.at(-1) as BassLoopMsg
+eq('stop: a held key ends at the stop, the loop keeps playing', [bass.phase, bass.loopOn, stopMsg.startStep, stopMsg.hits], ['loop', true, 48, [[0, 7, 1], [2, 2, 1], [4, 9, 4], [8, 3, 2]]])
+// the still-held pointer joins the next take where it opens, not at the
+// position of the old note
+bass.startRec() // g = 58.32 → opens at 64 = the loop's step 0
+t = 7960 // g = 64.32 — the take opens, pointer 20 still down
 bass.advance()
-eq('a pointer held through a cancel starts the next take at step 0', bass.patternNotes(), [[0, 3, 1]])
-bass.cancelRec()
+eq('a key held into the take joins it at the opening step', bass.patternNotes(), [[0, 3, 1], [2, 2, 1], [4, 9, 4], [8, 3, 2]])
+t = 8375 // g = 67.32
 bass.lift(20)
+eq('its lift sets the gate, replacing what it covers', bass.patternNotes(), [[0, 3, 3], [4, 9, 4], [8, 3, 2]])
+bass.stopRec()
 eq('the pointer lifts clean', bass.activeIds(), [])
 
-// --- REC over a PLAYING loop stops it on the host (re-record) ---
+// --- REC over a PLAYING loop keeps it playing (overdub) ---
 
 {
   const m2: (NoteMsg | BassLoopMsg)[] = []
@@ -183,9 +200,9 @@ eq('the pointer lifts clean', bass.activeIds(), [])
   )
   eq('hydrated loop is playing', [p.phase, p.loopOn], ['loop', true])
   p.startRec()
-  eq('REC over a playing loop stops it on the host', [(m2.at(-1) as BassLoopMsg).on, p.loopOn, p.phase], [false, false, 'wait'])
-  p.cancelRec()
-  eq('cancel after a stopped re-record → hold, pattern intact', [p.phase, p.loopOn, p.patternNotes()], ['hold', false, [[0, 0, 1]]])
+  eq('REC over a playing loop sends nothing, the loop plays on', [m2.length, p.loopOn, p.phase], [0, true, 'wait'])
+  p.stopRec()
+  eq('cancel while armed → still looping, line intact', [p.phase, p.loopOn, p.patternNotes(), m2.length], ['loop', true, [[0, 0, 1]], 0])
 }
 
 // --- clear ---
@@ -195,8 +212,6 @@ const clearMsg = sent.at(-1) as BassLoopMsg
 eq('clear drops the pattern and tells the host', [bass.phase, clearMsg.on, clearMsg.hits], ['idle', false, []])
 
 // --- cache: the pattern survives an instrument switch ---
-// Pointer 20 is STILL held from the cancelled window — its stale step
-// must not leak into the new take (startRec resets it).
 
 t = 4050 // g = 32.72
 bass.startRec() // window [48, 64)
@@ -206,8 +221,9 @@ eq('window opens on the local clock', bass.phase, 'rec')
 bass.hit(30, 5) // loop step 2
 t = 6500 // g = 52.32
 bass.lift(30) // len = 2
-t = 8000 // g = 64.32 — closes (pointer 20 held: resurrected only if buggy)
+t = 8000 // g = 64.32 — wraps
 bass.advance()
+bass.stopRec()
 const cached = bass.cache()
 eq('cache carries pattern + phase anchor', [cached.bars, cached.on, cached.pattern], [1, true, [[2, 5, 2]]])
 const bass2 = new Bass(io, cached)
@@ -287,7 +303,7 @@ eq('empty pattern → empty snapshot', bass2.snapshot(), [])
   const rec = m.length
   p.toggleStep(2, 2)
   eq('no edits while a take is armed', m.length, rec)
-  p.cancelRec()
+  p.stopRec()
   eq('the line is untouched after the cancel', p.patternNotes().length, 5)
 }
 
@@ -327,7 +343,7 @@ eq('empty pattern → empty snapshot', bass2.snapshot(), [])
   p.editDrag(5)
   p.editUp()
   eq('no gesture while a take is armed', m.length, rec)
-  p.cancelRec()
+  p.stopRec()
 }
 
 // --- host Bass: pattern validation + held contract (no AudioContext
