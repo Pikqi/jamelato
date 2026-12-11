@@ -42,6 +42,10 @@ export class Dashboard {
     { canvas: HTMLCanvasElement; buf: Float32Array | null; raf: number }
   >()
   private raf = 0
+  /** A pointer is down on a card: a rebuild in between would re-parent the
+   *  pressed element, and the browser then drops the click (or ends the
+   *  native range drag). */
+  private pressed = false
 
   constructor(
     private readonly playersEl: HTMLElement,
@@ -64,7 +68,12 @@ export class Dashboard {
      *  state (a failed connection must be visible mid-party, not just a
      *  line in the log). */
     private readonly getConnFailed: (id: string) => boolean = () => false,
-  ) {}
+  ) {
+    playersEl.addEventListener('pointerdown', () => { this.pressed = true })
+    const release = () => { this.pressed = false }
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+  }
 
   upsert(id: string, name: string, instrument: InstrumentId): PlayerInfo {
     let p = this.players.get(id)
@@ -97,8 +106,7 @@ export class Dashboard {
   }
 
   render(): void {
-    // re-parenting a range input ends its native drag — hold the rebuild
-    for (const c of this.controls.values()) if (c.strip.dragging) return
+    if (this.pressed) return
     this.stopPlayhead()
     const a = this.getAudioState()
     this.audioEl.textContent =
@@ -137,10 +145,10 @@ export class Dashboard {
         head.append(f)
       }
       card.append(head)
+      if (this.mix) card.append(this.mixControls(p.id))
       card.append(this.scope(p.id))
       const loop = this.getLoop(p.id)
       if (loop) card.append(this.loopGrid(p.id, loop))
-      if (this.mix) card.append(this.mixControls(p.id))
       this.playersEl.append(card)
     }
     if (this.playheads.size > 0) this.raf = requestAnimationFrame(this.playheadFrame)

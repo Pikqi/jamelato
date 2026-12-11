@@ -692,6 +692,24 @@ try {
     JSON.stringify(mixedDom.slice(0, 80)),
   )
   await host.evalJs(`document.querySelector('.pcard button.mute').click()`) // back to unmuted
+  await sleep(400)
+
+  // a real press held across several 250 ms dashboard rebuilds still clicks
+  const muteAt = await host.evalJs(`(() => {
+    const b = document.querySelector('.pcard button.mute')
+    b.scrollIntoView({ block: 'center' })
+    const r = b.getBoundingClientRect()
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  })()`)
+  const mouse = (type) =>
+    host.send('Input.dispatchMouseEvent', { type, ...muteAt, button: 'left', clickCount: 1 })
+  await mouse('mousePressed')
+  await sleep(700)
+  await mouse('mouseReleased')
+  await sleep(100)
+  const slowMute = await host.evalJs(`document.querySelector('.pcard button.mute').textContent`)
+  check('mute: a slow press spanning dashboard rebuilds still toggles Mute', slowMute === 'Muted', slowMute)
+  await host.evalJs(`document.querySelector('.pcard button.mute').click()`) // back to unmuted
 
   // --- volume + 3-band EQ strip on the card, and the master strip ---
   const stripKeys = await host.evalJs(`JSON.stringify([

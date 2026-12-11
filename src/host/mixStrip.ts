@@ -52,11 +52,6 @@ export class MixStrip {
     window.removeEventListener('pointercancel', this.release)
   }
 
-  /** True while the user holds one of the sliders. */
-  get dragging(): boolean {
-    return this.held !== null
-  }
-
   update(volume: number, eq: Eq): void {
     this.set('volume', volume)
     for (const b of EQ_BANDS) this.set(b.id, eq[b.id])
